@@ -189,11 +189,11 @@ W.pull = nil
 
 -- 7) preso no lugar: desiste e avisa, sem travar
 reset(12)
-W.frozen = true
+W.frozen, C.Move.FlyWhenStuck = true, false
 T.Farm.set(true)
 runSim(60)
 check("preso: bloqueia a missao em vez de insistir", (S.blocked["Bandit Scout"] or 0) > 0, S.status)
-W.frozen = false
+W.frozen, C.Move.FlyWhenStuck = false, true
 
 -- 8) vida baixa e mortes
 reset(1)

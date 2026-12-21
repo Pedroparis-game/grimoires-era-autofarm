@@ -12,6 +12,15 @@ LocalPlayer:SetAttribute("Level", 1)
 service("CoreGui")
 UIS.MouseEnabled, UIS.TouchEnabled = true, false
 
+-- modulos do jogo, como o executor enxerga
+local moduleData = {}
+local function require(m) return moduleData[m] end
+local function getloadedmodules()
+    local list = {}
+    for m in pairs(moduleData) do table.insert(list, m) end
+    return list
+end
+
 local W = { mobs = {}, npcs = {}, missions = {}, playerHits = 0, clicksOnHub = 0, hits = 0, slot = nil, needSlot = nil, repeats = 0, accepts = 0,
     deaths = 0, mobDps = 0, walls = {}, banner = true, unreadable = false, keys = {} }
 
@@ -214,6 +223,12 @@ local function step(dt)
         local d = Vector3.new(W.moveTarget.X - me.Position.X, 0, W.moveTarget.Z - me.Position.Z)
         local new = d.Magnitude <= 16 * dt and me.Position + d or me.Position + d.Unit * 16 * dt
         if d.Magnitude > 0.01 then me.CFrame = CFrame.lookAt(new, new + d) end
+    end
+    if me.Position.Y > 3 then -- gravidade
+        local fall = (me.AssemblyLinearVelocity and me.AssemblyLinearVelocity.Y or 0) - 196 * dt -- o voo zera isso a cada quadro
+        local lower = me.Position + Vector3.new(0, math.max(3 - me.Position.Y, fall * dt), 0)
+        me.CFrame = CFrame.lookAt(lower, lower + me.CFrame.LookVector)
+        me.AssemblyLinearVelocity = Vector3.new(0, lower.Y > 3 and fall or 0, 0)
     end
     local hurt = false
     for m in pairs(W.mobs) do

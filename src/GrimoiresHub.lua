@@ -1,16 +1,18 @@
 --[[
-    Grimoires Hub v1 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v2 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     PUBLICADO nas wikis de fas (nao medido por este projeto): NPCs, niveis, mobs, quantidades, teclas
     (M1, 2 = magia, Z X C V = skills, E = interagir, L = mapa, M = menu) e o botao "Repeat Quest".
+    VISTO num print do jogo (21/12/2026, "Release V0.4"): interface em portugues ("Fale com o Guardiao da
+    Estrada"), marcador "Mission 1452m" na bussola, barra "Nivel 60 . 3.7M / 4.1M", espada no slot 1, grimorio no 2.
     DESCONHECIDO: remotes, pastas do Workspace, layout da GUI e posicoes. O hub nao chuta nada disso:
     acha NPCs e mobs pelo nome, le a missao pelo texto da tela e aprende posicoes quando voce passa por perto.
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 1
+local VERSION = 2
 -- GameId e PlaceId batem entre si num rastreador publico (dez/2026); o PlaceId tambem aparece nas wikis.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 
@@ -52,7 +54,7 @@ local DEFAULT_CONFIG = {
         LootRadius = 30,
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
-    Move = { Mode = "Walk", FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Side", FlyHeight = 6, SprintKey = "None" },
+    Move = { Mode = "Walk", FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Side", FlyHeight = 6, SprintKey = "None" },
     Combat = {
         Range = 7, Interval = 0.25, NoDamage = 5,
         Slot = "Auto",      -- "Auto" (descobre) | "None" | "1" | "2" (2 = magia, segundo a wiki)
@@ -112,6 +114,27 @@ local Logic = {}
 
 function Logic.trim(s) return (string.gsub(s, "^%s*(.-)%s*$", "%1")) end
 
+-- Tira tags e acentos (a interface do jogo pode estar em portugues); o que sobrar fora do ASCII vira espaco.
+local ACCENTS = {}
+for base, list in pairs({ a = "áàâã", e = "éê", i = "í", o = "óôõ", u = "úü", c = "ç", A = "ÁÀÂÃ", E = "ÉÊ", I = "Í", O = "ÓÔÕ", U = "ÚÜ", C = "Ç" }) do
+    for _, code in utf8.codes(list) do ACCENTS[utf8.char(code)] = base end
+end
+function Logic.plain(s)
+    s = string.gsub(tostring(s), "<[^>]->", " ")
+    s = string.gsub(s, "[\194-\244][\128-\191]+", function(ch) return ACCENTS[ch] or " " end)
+    return s
+end
+local foldCache, foldCount = {}, 0
+function Logic.fold(raw)
+    local s = foldCache[raw]
+    if s then return s end
+    s = Logic.trim((string.gsub(string.lower(Logic.plain(raw)), "%s+", " ")))
+    foldCount += 1
+    if foldCount > 4000 then foldCache, foldCount = {}, 0 end
+    foldCache[raw] = s
+    return s
+end
+
 local function singular(w)
     if string.sub(w, -3) == "men" then return string.sub(w, 1, -4) .. "man" end
     if #w > 3 and string.sub(w, -1) == "s" and string.sub(w, -2) ~= "ss" then return string.sub(w, 1, -2) end
@@ -123,7 +146,7 @@ local keyCache, keyCount = {}, 0
 function Logic.key(raw)
     raw = tostring(raw)
     if keyCache[raw] then return keyCache[raw] end
-    local s = string.gsub(raw, "<[^>]->", " ")
+    local s = Logic.plain(raw)
     s = string.gsub(s, "%-%x%x%x%x%x%x%x%x%-[%x%-]*$", " ")
     s = string.gsub(s, "(%l)(%u)", "%1 %2")
     s = " " .. string.lower(s)
@@ -168,17 +191,76 @@ end
 -- Objetivos que nao sao de matar (falar, coletar, minerar) sao ignorados.
 function Logic.isKillText(text)
     local k = " " .. Logic.key(text) .. " "
-    for _, w in ipairs({ "talk", "speak", "collect", "gather", "mine", "deliver", "return" }) do
+    for _, w in ipairs({ "talk", "speak", "collect", "gather", "mine", "deliver", "return",
+        "fale", "converse", "colete", "minere", "entregue", "volte", "retorne" }) do
         if string.find(k, " " .. w .. " ", 1, true) then return false end
     end
     return true
 end
 
+local VERBS = {
+    talk = { "fale com ", "converse com ", "volte para ", "volte ate ", "retorne para ", "retorne a ", "retorne ao ",
+        "talk to ", "speak to ", "speak with ", "return to ", "report to " },
+    kill = { "derrote ", "mate ", "elimine ", "cace ", "defeat ", "kill ", "slay ", "hunt ", "eliminate " },
+    other = { "colete ", "pegue ", "reuna ", "va ate ", "va para ", "siga ", "encontre ", "procure ", "investigue ", "minere ", "entregue ",
+        "collect ", "gather ", "go to ", "follow ", "find ", "search ", "investigate ", "mine ", "deliver ", "reach " },
+}
+-- "Fale com o Guardiao da Estrada" -> "talk", "guardiao da estrada". Texto que nao comeca por verbo de missao -> nil.
+function Logic.objective(text)
+    local t = string.gsub(Logic.fold(text), "^[^%a]+", "")
+    for kind, list in pairs(VERBS) do
+        for _, v in ipairs(list) do
+            if string.sub(t, 1, #v) == v then
+                local subject = string.gsub(string.sub(t, #v + 1), "^%a+ ", function(w)
+                    return (w == "o " or w == "a " or w == "os " or w == "as " or w == "the ") and "" or w
+                end)
+                subject = string.gsub(subject, "%s*[%(%[]?%d+%s*/%s*%d+[%)%]]?$", "")
+                if #subject >= 2 then return kind, subject end
+            end
+        end
+    end
+    return nil
+end
+
+-- "Mission 1452m", "Missao 1,452 m" ou "Quest 1.4km" -> metros.
+function Logic.markerDistance(text)
+    local word, n, unit = string.match(Logic.fold(text), "^(%a+)%s*:?%s*(%d[%d%.,]*)%s*(k?m)$")
+    if word ~= "mission" and word ~= "missao" and word ~= "quest" and word ~= "objective" and word ~= "objetivo" then return nil end
+    if unit == "km" then
+        n = tonumber((string.gsub(n, ",", ".")))
+        return n and n * 1000
+    end
+    return tonumber((string.gsub(n, "[%.,]", "")))
+end
+
+-- Nivel escrito na tela. O segundo retorno diz se veio da barra de XP ("Nivel 60 . 3.7M / 4.1M"), a fonte mais confiavel.
 function Logic.levelFromText(text)
-    local s = Logic.trim(string.lower((string.gsub(text, "<[^>]->", ""))))
-    s = string.gsub(s, "(%d),(%d%d%d)", "%1%2")
-    local n = string.match(s, "^lvl?%.?%s*(%d+)$") or string.match(s, "^level%s*:?%s*(%d+)$")
-    return tonumber(n)
+    local s = string.gsub(Logic.fold(text), "(%d),(%d%d%d)", "%1%2")
+    local word, n, rest = string.match(s, "^(%a+)%.?%s*:?%s*(%d+)(.*)$")
+    if word ~= "nivel" and word ~= "level" and word ~= "lv" and word ~= "lvl" then return nil end
+    if rest == "" then return tonumber(n), false end
+    if string.find(rest, "%d.*/.*%d") then return tonumber(n), true end
+    return nil
+end
+
+-- Ajusta d = c + gx.x + gz.z nas amostras { x, z, d }. O objetivo fica na direcao -(gx, gz) e o tamanho do vetor
+-- diz quantos "metros" da tela valem 1 stud. nil quando as amostras estao em linha ou nao fazem sentido.
+function Logic.gradient(samples)
+    local n, mx, mz, md = #samples, 0, 0, 0
+    if n < 3 then return nil end
+    for _, p in ipairs(samples) do mx += p.x / n; mz += p.z / n; md += p.d / n end
+    local xx, zz, xz, xd, zd = 0, 0, 0, 0, 0
+    for _, p in ipairs(samples) do
+        local x, z, d = p.x - mx, p.z - mz, p.d - md
+        xx += x * x; zz += z * z; xz += x * z; xd += x * d; zd += z * d
+    end
+    local det, trace = xx * zz - xz * xz, xx + zz
+    local spread = (trace - math.sqrt(math.max(trace * trace - 4 * det, 0))) / 2 -- menor autovalor: abertura fora da linha
+    if spread < 6 then return nil end
+    local gx, gz = (xd * zz - zd * xz) / det, (zd * xx - xd * xz) / det
+    local k = math.sqrt(gx * gx + gz * gz)
+    if k < 0.12 or k > 1.6 then return nil end
+    return gx, gz, k
 end
 
 -- Missao mais alta que o nivel permite. o = { bosses, blocked, now, known = function(entry) }
@@ -195,9 +277,9 @@ end
 
 -- Botoes que o hub nunca aperta (compras, gastos e coisas que apagam progresso).
 function Logic.isSafeButton(text)
-    local s = string.lower(text)
+    local s = Logic.fold(text)
     for _, w in ipairs({ "robux", "r$", "buy", "purchase", "comprar", "gamepass", "reset", "sell", "delete", "spin",
-        "ignore", "decline", "cancel" }) do
+        "ignore", "decline", "cancel", "vender", "resetar", "redefinir", "excluir", "girar", "ignorar", "recusar", "loja", "shop" }) do
         if string.find(s, w, 1, true) then return false end
     end
     return true
@@ -207,8 +289,18 @@ end
 function Logic.pickButton(texts, words)
     for _, w in ipairs(words) do
         for i, t in ipairs(texts) do
-            if Logic.isSafeButton(t) and Logic.trim(string.lower((string.gsub(t, "[%.!>…]+%s*$", "")))) == w then return i end
+            if Logic.isSafeButton(t) and Logic.trim((string.gsub(Logic.fold(t), "[%.!>]+%s*$", ""))) == w then return i end
         end
+    end
+    return nil
+end
+
+-- Opcao de dialogo desconhecida: a primeira segura que tenha texto e nao feche a conversa.
+function Logic.pickAnyChoice(texts)
+    local closing = { fechar = true, close = true, sair = true, leave = true, exit = true, nao = true, no = true, bye = true, tchau = true, x = true }
+    for i, t in ipairs(texts) do
+        local f = Logic.fold(t)
+        if #f >= 2 and string.find(f, "%a%a") and Logic.isSafeButton(t) and not closing[string.match(f, "%a+")] then return i end
     end
     return nil
 end
@@ -252,10 +344,19 @@ function Logic.decide(o)
         if not o.hasMobs then return "BLOCKED", "Escolha pelo menos um mob na aba Missões" end
         return o.targetVisible and "FIGHT" or "SEARCH"
     end
+    local tracked = o.tracked
+    local complete = tracked and tracked.kind == "kill" and tracked.cur and tracked.cur >= tracked.max
+    if complete then tracked = nil end
+    if o.mode == "Current" and tracked and tracked.kind ~= "kill" then return "TRACK" end
     if o.quest and not o.quest.done then return o.targetVisible and "FIGHT" or "SEARCH" end
     if o.quest and o.quest.done and o.autoRepeat and o.now - o.quest.doneAt < 2.5 then return "WAIT_REPEAT" end
-    if o.mode == "Current" then return "BLOCKED", "Pegue uma missão de matar no jogo: o hub segue a que estiver na tela" end
+    if o.mode == "Current" then
+        if tracked then return "TRACK" end
+        if complete then return "BLOCKED", "Objetivo completo: esperando o jogo mostrar o próximo" end
+        return "BLOCKED", "Não achei missão na tela. No menu Missões do jogo, escolha uma e ligue o Rastrear"
+    end
     if not o.level then return "BLOCKED", "Não consegui ler seu nível: digite em Missões > Meu nível" end
+    if not o.entry and tracked then return "TRACK" end -- a historia passa pelos NPCs que faltam gravar
     if not o.entry then
         return "BLOCKED", o.best and ("Vá uma vez até %s (mapa: tecla L) para o hub gravar o lugar"):format(o.best.giver)
             or "Nenhuma missão disponível agora para o seu nível"
@@ -324,6 +425,7 @@ function Store.place()
         p = { givers = {}, mobs = {} }
         CONFIG.Places[id] = p
     end
+    if type(p.alias) ~= "table" then p.alias = {} end -- texto do objetivo -> nome do mob (aprendido quando o contador sobe)
     return p
 end
 
@@ -424,7 +526,37 @@ function World.promptPos(prompt)
     return nil
 end
 
--- NPC pelo nome: primeiro o prompt dele, depois o Model. Fora do alcance do streaming devolve so a posicao gravada.
+-- Ponto fixo que o proprio jogo guarda com o nome do NPC ou do mob (CFrameValue, marcador, spawn). Existe mesmo quando o
+-- NPC ainda nao carregou. Uma varredura do jogo serve para todos os nomes e vale por 2 minutos.
+World.anchorAt, World.anchorNames, World.anchors = nil, {}, {}
+function World.anchor(name)
+    local key = string.lower(name)
+    if World.anchorNames[key] and World.anchorAt and os.clock() - World.anchorAt < 120 then return World.anchors[key] end
+    World.anchorNames[key] = true
+    for _, e in ipairs(ROUTE) do
+        World.anchorNames[string.lower(e.giver)] = true
+        for _, m in ipairs(e.mobs) do World.anchorNames[string.lower(m)] = true end
+    end
+    World.anchorAt, World.anchors = os.clock(), {}
+    for _, holder in ipairs({ game:GetService("ReplicatedStorage"), workspace }) do
+        for _, d in ipairs(holder:GetDescendants()) do
+            local k = string.lower(d.Name)
+            if World.anchorNames[k] and not World.anchors[k] then
+                local pos
+                if d:IsA("CFrameValue") then pos = d.Value.Position
+                elseif d:IsA("Vector3Value") then pos = d.Value
+                elseif holder == workspace and d:IsA("BasePart") then pos = d.Position
+                elseif holder == workspace and d:IsA("Attachment") then pos = d.WorldPosition
+                elseif holder == workspace and d:IsA("Model") and not World.isPlayer(d) then pos = d:GetPivot().Position end
+                if pos and pos.Magnitude > 1 then World.anchors[k] = pos end
+            end
+        end
+    end
+    return World.anchors[key]
+end
+
+-- NPC pelo nome: primeiro o prompt dele, depois o Model. Fora do alcance do streaming devolve so um ponto (`saved`):
+-- a posicao gravada ou a que o jogo guarda.
 function World.findGiver(name)
     for prompt in pairs(World.prompts) do
         local pos = World.promptPos(prompt)
@@ -443,7 +575,7 @@ function World.findGiver(name)
             if root then return { pos = root.Position } end
         end
     end
-    local saved = Store.position("givers", name)
+    local saved = Store.position("givers", name) or World.anchor(name)
     return saved and { pos = saved, saved = true } or nil
 end
 
@@ -455,6 +587,15 @@ function World.giver(name, fresh)
         World.giverCache[name] = c
     end
     return c.found
+end
+
+function World.nearestPrompt(pos, radius, skip)
+    local best, bestD = nil, radius
+    for prompt in pairs(World.prompts) do
+        local p = prompt.Enabled and not (skip and skip[prompt]) and World.promptPos(prompt)
+        if p and (p - pos).Magnitude < bestD then best, bestD = prompt, (p - pos).Magnitude end
+    end
+    return best
 end
 
 -- Grava sozinho onde estao os NPCs e os acampamentos que aparecerem por perto.
@@ -650,6 +791,13 @@ function Move.onPull()
     while now - Move.pulls[1] > 10 do table.remove(Move.pulls, 1) end
     if #Move.pulls < 3 then return end
     table.clear(Move.pulls)
+    if Move.hopping then
+        CONFIG.Move.FlyWhenStuck, Move.hopping = false, false
+        markDirty()
+        Move.stop()
+        notify("O jogo puxou o personagem de volta. Desliguei Voar quando travar.")
+        return
+    end
     Move.slow *= 0.75
     if Move.slow < 0.45 then
         Move.slow = 1
@@ -685,15 +833,31 @@ connect(RunService.Heartbeat, function(dt)
     Move.last = new
 end)
 
-function Move.flyTo(goal, within, alive)
+local function groundAt(x, z, fromY)
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = { LocalPlayer.Character }
+    local hit = workspace:Raycast(Vector3.new(x, fromY + 120, z), Vector3.new(0, -1000, 0), params)
+    return hit and hit.Position.Y
+end
+
+-- toGround: a altura do destino e desconhecida, entao mede o chao quando ja esta em cima dele.
+function Move.flyTo(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
-    for i, leg in ipairs(Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude)) do
-        local reach = leg == goal and within or 3
+    local legs = Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude)
+    if Move.hopping and #legs == 1 then -- por cima do obstaculo, nunca por dentro dele
+        local top = math.max(root.Position.Y, goal.Y) + CONFIG.Move.FlyAltitude
+        legs = { Vector3.new(root.Position.X, top, root.Position.Z), Vector3.new(goal.X, top, goal.Z), goal }
+    end
+    for i, leg in ipairs(legs) do
+        if toGround and i == #legs and i > 1 then
+            leg = Vector3.new(goal.X, (groundAt(goal.X, goal.Z, root.Position.Y) or goal.Y) + 3, goal.Z)
+        end
+        local reach = i == #legs and within or 3
         local limit = os.clock() + (leg - root.Position).Magnitude / (CONFIG.Move.FlySpeed * Move.slow) * 2 + 6
         Move.goal, Move.follow = leg, nil
         while (root.Position - leg).Magnitude > reach do
-            if not alive() or not root.Parent or CONFIG.Move.Mode ~= "Fly" or os.clock() > limit then
+            if not alive() or not root.Parent or not (CONFIG.Move.Mode == "Fly" or Move.hopping) or os.clock() > limit then
                 Move.stop()
                 return false
             end
@@ -702,13 +866,6 @@ function Move.flyTo(goal, within, alive)
     end
     Move.stop()
     return true
-end
-
-local function groundAt(x, z, fromY)
-    local params = RaycastParams.new()
-    params.FilterDescendantsInstances = { LocalPlayer.Character }
-    local hit = workspace:Raycast(Vector3.new(x, fromY + 120, z), Vector3.new(0, -500, 0), params)
-    return hit and hit.Position.Y
 end
 
 -- Segue uma lista de pontos; false se travar.
@@ -776,9 +933,29 @@ function Move.walkTo(goal, within, alive)
     return false
 end
 
-function Move.to(goal, within, alive)
-    if CONFIG.Move.Mode == "Fly" then return Move.flyTo(goal, within, alive) end
-    return Move.walkTo(goal, within, alive)
+-- Pede ao Roblox para carregar o destino antes de chegar (sem esperar a resposta).
+function Move.preload(pos)
+    task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
+end
+
+function Move.to(goal, within, alive, toGround)
+    local _, _, root = World.character()
+    if root and flatDist(root.Position, goal) > 150 then Move.preload(goal) end
+    if CONFIG.Move.Mode == "Fly" then return Move.flyTo(goal, within, alive, toGround) end
+    -- acabou de travar andando: por 20 s vai direto por cima, em vez de insistir na mesma parede
+    local blocked = CONFIG.Move.FlyWhenStuck and Move.blockedAt and os.clock() - Move.blockedAt < 20
+    if not blocked and Move.walkTo(goal, within, alive) then return true end
+    if not blocked and alive() then Move.blockedAt = os.clock() end
+    return Move.hop(goal, within, alive)
+end
+
+-- No modo Andar: passa voando por cima de onde travou e pousa no chao do destino.
+function Move.hop(goal, within, alive)
+    if not CONFIG.Move.FlyWhenStuck or not alive() then return false end
+    Move.hopping = true
+    local ok = Move.flyTo(goal, within, alive, true)
+    Move.hopping = false
+    return ok
 end
 
 ------------------------------------------------------------------------------------------------
@@ -787,6 +964,14 @@ end
 local Quest = {}
 
 function Quest.readLevel()
+    for _, t in ipairs(Screen.scan().texts) do
+        local n, fromBar = Logic.levelFromText(t.Text)
+        if fromBar then
+            Quest.barLevel = n
+            break
+        end
+    end
+    if Quest.barLevel then return Quest.barLevel, "barra de XP" end -- vale mesmo com a barra escondida por um dialogo
     local holders = { LocalPlayer }
     if LocalPlayer.Character then table.insert(holders, LocalPlayer.Character) end
     for _, holder in ipairs(holders) do
@@ -874,7 +1059,34 @@ function Quest.objectives()
             if mob and Logic.isKillText(text) then table.insert(out, { mob = mob, cur = cur, max = max }) end
         end
     end
+    local t = State.tracked
+    local alias = t and t.kind == "kill" and t.cur and Store.place().alias[t.key]
+    if alias then table.insert(out, 1, { mob = alias, cur = t.cur, max = t.max }) end
     return out
+end
+
+-- Missao rastreada: o texto que comeca por verbo de missao, de preferencia no painel que mostra a recompensa em XP.
+function Quest.readTracked()
+    local best, bestScore
+    for _, t in ipairs(Screen.scan().texts) do
+        local kind, subject = Logic.objective(t.Text)
+        if kind and t:IsA("TextLabel") then
+            local cur, max = Logic.parseCount(t.Text)
+            local score, box = kind == "other" and 0 or 1, t.Parent
+            for _ = 1, 4 do
+                if not box or box:IsA("LayerCollector") then break end
+                local around = labelsUnder(box)
+                if not around then break end
+                if not cur then cur, max = Logic.parseCount(around) end
+                if string.find(" " .. Logic.fold(around) .. " ", "%Wxp%W") then score += 2; break end
+                box = box.Parent
+            end
+            if score > (bestScore or 0) then
+                best, bestScore = { kind = kind, subject = subject, text = Logic.trim((string.gsub(t.Text, "<[^>]->", ""))), key = Logic.key(t.Text), cur = cur, max = max, label = t }, score
+            end
+        end
+    end
+    return best
 end
 
 function Quest.entryOf(mob)
@@ -939,9 +1151,11 @@ function Quest.best(level)
     return Logic.pickQuest(ROUTE, level, o), best
 end
 
-local REPEAT_WORDS = { "repeat quest", "repeat", "repetir missão", "repetir" }
-local ACCEPT_WORDS = { "accept quest", "accept", "accept job", "take quest", "start quest", "yes", "aceitar", "sim" }
-local NEXT_WORDS = { "next", "continue", "próximo", "continuar" }
+-- Sem acento e em minusculas, como Logic.fold devolve.
+local REPEAT_WORDS = { "repeat quest", "repeat", "repetir missao", "repetir" }
+local ACCEPT_WORDS = { "accept quest", "accept", "accept job", "take quest", "start quest", "yes", "intervene",
+    "aceitar missao", "aceitar", "iniciar missao", "sim", "intervir" }
+local NEXT_WORDS = { "next", "continue", "proximo", "proxima", "continuar", "avancar", "seguinte" }
 
 -- O aviso de missao completa fica poucos segundos na tela.
 function Quest.tryRepeat()
@@ -968,6 +1182,51 @@ function Quest.hasOnScreen(entry)
     return nil
 end
 
+-- Conversa com um NPC ate done() dar verdadeiro. So aperta botoes que o dialogo abriu: aceitar, avancar e, se nao
+-- reconhecer nenhum por 1,5 s, a primeira opcao que nao feche a conversa. Devolve "done", "accepted" ou "timeout".
+function Quest.dialog(prompt, alive, done)
+    local before, pressed, accepted, opened = {}, {}, false, false
+    for _, b in ipairs(Screen.scan(true).buttons) do before[b], pressed[b] = true, true end
+    Input.prompt(prompt)
+    local started, limit, lastPress = os.clock(), os.clock() + 25, os.clock()
+    while alive() and os.clock() < limit do
+        task.wait(0.35)
+        Screen.scan(true)
+        if done() then return "done" end
+        local btn = Screen.findButton(ACCEPT_WORDS, pressed)
+        if btn then
+            accepted, pressed[btn] = true, true
+        else
+            btn = Screen.findButton(NEXT_WORDS, before)
+        end
+        local idle = os.clock() - lastPress
+        if not btn and not accepted and idle > 1.5 then
+            local list, texts = {}, {}
+            for _, b in ipairs(Screen.buttons) do
+                if not pressed[b] then table.insert(list, b); table.insert(texts, Screen.buttonText(b)) end
+            end
+            local i = Logic.pickAnyChoice(texts)
+            btn = i and list[i]
+            if btn then
+                pressed[btn] = true
+                State.lastChoice = texts[i]
+            elseif idle > 3 then
+                Input.key("E") -- dialogo sem botao: avanca pela tecla de interagir
+                lastPress = os.clock() - 1.5
+            end
+        end
+        if btn then
+            lastPress, opened = os.clock(), true
+            Input.press(btn)
+        elseif accepted and idle > 4 then
+            return "accepted"
+        elseif not opened and os.clock() - started > 12 then
+            return "timeout" -- nenhum botao novo: este NPC nao abriu conversa
+        end
+    end
+    return accepted and "accepted" or "timeout"
+end
+
 function Quest.accept(entry, alive)
     local g = World.giver(entry.giver)
     if not g then return false end
@@ -977,33 +1236,20 @@ function Quest.accept(entry, alive)
     g = World.giver(entry.giver, true)
     if not g or not g.prompt then return false, entry.giver .. " não apareceu com botão de interagir" end
     State.status = "Falando com " .. entry.giver
-    local pressed, before, accepted = {}, {}, nil
-    for _, b in ipairs(Screen.scan(true).buttons) do pressed[b], before[b] = true, true end -- so valem os botoes que o dialogo abrir
-    Input.prompt(g.prompt)
-    local limit = os.clock() + 12
-    while alive() and os.clock() < limit do
-        task.wait(0.35)
-        Screen.scan(true)
-        local o = Quest.hasOnScreen(entry)
-        if o then
-            Quest.start(entry, o.mob, o.cur, o.max, "tela")
-            State.quest.seenAt = os.clock()
-            return true
-        end
-        local btn = Screen.findButton(ACCEPT_WORDS, pressed)
-        if btn then
-            pressed[btn] = true
-            accepted = os.clock()
-            Input.press(btn)
-        elseif not accepted then
-            btn = Screen.findButton(NEXT_WORDS, before)
-            if btn then Input.press(btn) end
-        elseif os.clock() - accepted > 4 then
-            -- o contador ja foi lido antes e agora nao apareceu: o NPC nao deu a missao
-            if Quest.readable or not entry.count then return false, entry.giver .. " não deu a missão" end
-            Quest.start(entry, entry.id, 0, entry.count, "contado")
-            return true
-        end
+    local got
+    local result = Quest.dialog(g.prompt, alive, function()
+        got = Quest.hasOnScreen(entry)
+        return got ~= nil
+    end)
+    if result == "done" then
+        Quest.start(entry, got.mob, got.cur, got.max, "tela")
+        State.quest.seenAt = os.clock()
+        return true
+    elseif result == "accepted" then
+        -- o contador ja foi lido antes e agora nao apareceu: o NPC nao deu a missao
+        if Quest.readable or not entry.count then return false, entry.giver .. " não deu a missão" end
+        Quest.start(entry, entry.id, 0, entry.count, "contado")
+        return true
     end
     return false, "não achei o botão de aceitar de " .. entry.giver
 end
@@ -1127,7 +1373,7 @@ function Combat.hold(target, hum, root)
     end
 end
 
-function Combat.fight(target, boss, alive)
+function Combat.fight(target, maxTime, alive)
     local started, lastHp = os.clock(), target.hum.Health
     local lastDamage, nextHit, dealt, farSince = os.clock(), 0, false, os.clock()
     local reach = CONFIG.Combat.Range + (CONFIG.Move.Mode == "Fly" and CONFIG.Move.FlyPosition == "Above" and CONFIG.Move.FlyHeight or 1)
@@ -1141,7 +1387,7 @@ function Combat.fight(target, boss, alive)
             break
         end
         if Combat.lowHealth(hum) then result = "vida"; break end
-        if os.clock() - started > (boss and 300 or 60) then result = "tempo"; break end
+        if os.clock() - started > maxTime then result = "tempo"; break end
         Combat.hold(target, hum, root)
         local dist = (target.root.Position - root.Position).Magnitude
         if dist <= reach then
@@ -1265,7 +1511,7 @@ function Farm.fight(targets, root)
         return
     end
     local pos = mob.root.Position
-    local result = Combat.fight(mob, entry ~= nil and entry.boss == true, Farm.alive)
+    local result = Combat.fight(mob, entry and entry.boss and 300 or 60, Farm.alive)
     if result == "abate" then
         State.kills += 1
         local q = State.quest
@@ -1279,6 +1525,262 @@ function Farm.fight(targets, root)
     end
 end
 
+------------------------------------------------------------------------------------------------
+-- Ir ate o marcador da bussola. O jogo so mostra a distancia ("Mission 1452m"), entao o hub anda um pouco em duas
+-- direcoes, ve para que lado o numero cai e segue por ali, corrigindo a cada trecho.
+------------------------------------------------------------------------------------------------
+local Nav = {}
+
+function Nav.distance()
+    local l = Nav.label
+    if l and l.Parent and Screen.isVisible(l) then
+        local d = Logic.markerDistance(l.Text)
+        if d then return d end
+    end
+    Nav.label = nil
+    for _, t in ipairs(Screen.scan().texts) do
+        local d = Logic.markerDistance(t.Text)
+        if d then Nav.label = t; return d end
+    end
+    for _, t in ipairs(Screen.texts) do -- "Mission" e "1452m" em textos separados
+        local around = string.find(t.Text, "%d%s*k?m%s*$") and t.Parent and not t.Parent:IsA("LayerCollector") and labelsUnder(t.Parent)
+        local d = around and Logic.markerDistance(around)
+        if d then return d end
+    end
+    return nil
+end
+
+-- No modo Voar segura o personagem no lugar enquanto o numero da tela atualiza.
+local function settle(root)
+    if CONFIG.Move.Mode == "Fly" then Move.goal, Move.follow = root.Position, nil end
+    task.wait(0.5)
+end
+
+-- Vai ate ficar a `stopAt` studs do marcador. Devolve true, ou false e o motivo.
+function Nav.approach(stopAt, alive)
+    local dir, ratio, stuck, bestD, left = nil, nil, 0, math.huge, math.huge
+    for _ = 1, 60 do
+        local _, _, root = World.character()
+        if not root or not alive() then return false end
+        settle(root) -- parado, para o numero da tela alcancar a posicao
+        local d = Nav.distance()
+        if not d and left <= 40 then return true end -- o jogo pode esconder o marcador de quem ja chegou
+        if not d then return false, "O marcador da missão não está na bússola. Ligue o Rastrear no jogo" end
+        if d <= 5 or ratio and d / ratio <= stopAt + 6 then return true end
+        if d < bestD * 0.95 then bestD, stuck = d, 0 else stuck += 1 end
+        if stuck >= 5 then
+            return false, CONFIG.Move.Mode == "Walk" and "Travei no caminho. Em Início > Como se mover, ligue Voar quando travar" or "Não consegui chegar no marcador"
+        end
+        left = d
+        local samples = { { x = root.Position.X, z = root.Position.Z, d = d } }
+        local fwd = dir or Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+        fwd = fwd.Magnitude > 0.1 and fwd.Unit or Vector3.new(0, 0, -1)
+        local right, step = Vector3.new(-fwd.Z, 0, fwd.X), math.clamp(d * 0.15, 12, 30)
+        for _, way in ipairs({ fwd, right, -right }) do
+            if #samples < 3 then
+                local from = root.Position
+                Move.to(from + way * step, 4, alive)
+                if not alive() or not root.Parent then return false end
+                if flatDist(root.Position, from) > step * 0.4 then
+                    settle(root)
+                    d = Nav.distance()
+                    if not d and left <= 40 then return true end
+                    if not d then return false, "O marcador da missão sumiu da bússola" end
+                    left = d
+                    table.insert(samples, { x = root.Position.X, z = root.Position.Z, d = d })
+                end
+            end
+        end
+        local gx, gz, k = Logic.gradient(samples)
+        if not gx then
+            dir = right -- encostado em algo ou leitura ruim: tenta por outro lado
+        else
+            dir, ratio, State.hint = Vector3.new(-gx, 0, -gz).Unit, k, nil
+            local range = d / k
+            Nav.info = ("%d m na tela = %d studs"):format(d, range)
+            if range <= stopAt then return true end
+            local leg = math.min(range * (range < 120 and 0.85 or 0.65), 400)
+            local goal = root.Position + dir * leg
+            Move.to(Vector3.new(goal.X, groundAt(goal.X, goal.Z, root.Position.Y) or root.Position.Y, goal.Z), 6, alive, true)
+            left = range - leg
+        end
+    end
+    return false, "Não consegui chegar no marcador"
+end
+
+function Nav.go(stopAt, alive)
+    local ok, why = Nav.approach(stopAt, alive)
+    Move.stop()
+    return ok, why
+end
+
+local Track = { fails = {}, misses = {}, prompts = {}, useMarker = {} }
+
+function Track.same(obj)
+    local t = State.tracked
+    return t == nil or t.key == obj.key -- nil: o painel some durante os dialogos
+end
+
+function Track.changed(obj)
+    State.tracked = Quest.readTracked()
+    return not Track.same(obj)
+end
+
+function Track.alive(obj)
+    return function() return Farm.alive() and Track.same(obj) end
+end
+
+function Track.fail(obj, why)
+    Track.fails[obj.key] = (Track.fails[obj.key] or 0) + 1
+    State.hint = why
+    Farm.wait(Track.fails[obj.key] >= 3 and 10 or 2)
+end
+
+function Track.talk(obj)
+    local alive = Track.alive(obj)
+    local g = World.giver(obj.subject, true)
+    if g and g.saved and Track.useMarker[obj.key] then g = nil end
+    State.status = "Indo até a missão"
+    if g then
+        if not Move.to(g.pos, 7, alive) then
+            if alive() then Track.fail(obj, "Não consegui chegar em " .. obj.subject) end
+            return
+        end
+    else
+        local ok, why = Nav.go(12, function()
+            local seen = World.giver(obj.subject)
+            return alive() and not (seen and seen.prompt)
+        end)
+        g = World.giver(obj.subject, true)
+        if not ok and not (g and g.prompt) then
+            if alive() and why then Track.fail(obj, why) end
+            return
+        end
+        if g and not Move.to(g.pos, 7, alive) then return end
+    end
+    local _, _, root = World.character()
+    if not root then return end
+    task.wait(0.5)
+    g = World.giver(obj.subject, true)
+    local tried = Track.prompts[obj.key] or {}
+    Track.prompts[obj.key] = tried
+    local prompt = g and g.prompt or World.nearestPrompt(root.Position, 45, tried)
+    local pos = prompt and World.promptPos(prompt)
+    if not pos then
+        Track.prompts[obj.key], Track.useMarker[obj.key] = nil, true
+        Track.fail(obj, "Cheguei no marcador, mas não apareceu ninguém para conversar")
+        return
+    end
+    if (pos - root.Position).Magnitude > 8 then Move.to(pos, 6, alive) end
+    State.status = "Conversando"
+    local result = Quest.dialog(prompt, Farm.alive, function() return Track.changed(obj) end)
+    if result == "done" then
+        Track.fails[obj.key], Track.prompts[obj.key], State.hint = nil, nil, nil
+        Store.remember("givers", obj.subject, pos)
+    elseif Farm.alive() then
+        tried[prompt], Track.useMarker[obj.key] = true, true -- na proxima vez tenta outro NPC perto do marcador
+        Track.fail(obj, "Conversei, mas a missão não avançou. Mande o relatório com o diálogo aberto")
+    end
+end
+
+-- Alguem para bater perto do personagem: humanoide vivo, sem prompt, que nao seja jogador. Se o texto cita um mob
+-- conhecido, so ele serve; senao qualquer um que ainda nao tenha sido descartado por nao contar para a missao.
+function Track.nearestMob(obj)
+    local _, _, root = World.character()
+    if not root then return nil end
+    local named = Store.place().alias[obj.key] or Logic.findName(obj.text, Quest.knownNames())
+    local maxMisses = obj.cur and 1 or 4 -- sem contador na tela, um abate so nao prova que o mob e o errado
+    local near
+    for hum in pairs(World.humanoids) do
+        local model = hum.Parent
+        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model)
+            and (named and World.isNamed(model, { named }) or not named and (Track.misses[obj.key .. "/" .. Logic.key(model.Name)] or 0) < maxMisses)
+            and (State.skipMob[model] or 0) <= os.clock() and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
+            local r = World.rootOf(model)
+            local dist = r and (r.Position - root.Position).Magnitude
+            if dist and dist < 150 and (not near or dist < near.dist) then near = { model = model, hum = hum, root = r, dist = dist } end
+        end
+    end
+    return near
+end
+
+-- Missao de matar com nome que o hub nao conhece (ex.: traduzido): testa os mobs do local e, quando o contador sobe,
+-- grava qual mob corresponde ao texto.
+function Track.kill(obj)
+    local alive = Track.alive(obj)
+    local far = Nav.distance()
+    if far and far > 60 then
+        State.status = "Indo até a missão"
+        local ok, why = Nav.go(45, alive)
+        if not ok then
+            if alive() and why then Track.fail(obj, why) end
+            return
+        end
+    end
+    local near = Track.nearestMob(obj)
+    if not near and far and far > 20 then
+        Nav.go(20, function() return alive() and Track.nearestMob(obj) == nil end)
+        near = Track.nearestMob(obj)
+    end
+    if not near then
+        Track.fail(obj, "Não achei os mobs dessa missão por perto")
+        return
+    end
+    State.status = "Lutando com " .. near.model.Name
+    if near.dist > 25 and not Move.to(near.root.Position, 12, alive) then
+        State.skipMob[near.model] = os.clock() + 60
+        return
+    end
+    local name = near.model.Name
+    local result = Combat.fight(near, 30, alive)
+    if result ~= "abate" then
+        State.skipMob[near.model] = os.clock() + 60
+        return
+    end
+    State.kills += 1
+    for _ = 1, 8 do
+        task.wait(0.25)
+        Screen.scan(true)
+        local changed, now = Track.changed(obj), State.tracked
+        if changed or now and (now.cur or 0) > (obj.cur or 0) or not now and obj.cur and obj.cur >= obj.max - 1 then
+            Store.place().alias[obj.key] = name
+            markDirty()
+            State.hint = nil
+            return
+        end
+    end
+    local id = obj.key .. "/" .. Logic.key(name)
+    Track.misses[id] = (Track.misses[id] or 0) + 1
+end
+
+-- Coletar, ir ate um lugar etc.: chega no marcador e usa o botao de interagir mais proximo.
+function Track.other(obj)
+    local alive = Track.alive(obj)
+    State.status = "Indo até a missão"
+    if Nav.distance() then
+        local ok, why = Nav.go(10, alive)
+        if not ok then
+            if alive() and why then Track.fail(obj, why) end
+            return
+        end
+    end
+    local _, _, root = World.character()
+    local prompt = root and World.nearestPrompt(root.Position, 40)
+    if prompt then
+        State.status = "Interagindo"
+        if Move.to(World.promptPos(prompt), 6, alive) then Input.prompt(prompt) end
+        Farm.wait(2)
+    end
+    if not Track.changed(obj) and (State.tracked and State.tracked.cur or 0) <= (obj.cur or 0) then
+        Track.fail(obj, "Essa etapa talvez precise ser feita na mão: " .. obj.text)
+    end
+end
+
+function Track.run(obj)
+    if Track.key ~= obj.key then Track.key, State.hint = obj.key, nil end
+    Track[obj.kind](obj)
+end
+
 -- Procura o mob em aneis em volta do acampamento gravado, do NPC ou de onde o farm comecou.
 function Farm.search(targets, root)
     local id = targets[1]
@@ -1286,11 +1788,21 @@ function Farm.search(targets, root)
     local s = State.spiral
     if s.id ~= id then
         local g = entry and World.giver(entry.giver)
-        s = { id = id, n = 0, center = Store.position("mobs", id) or (g and g.pos) or root.Position }
+        s = { id = id, n = 0, center = Store.position("mobs", id) or World.anchor(id) or (g and g.pos) or root.Position }
         State.spiral = s
     end
     State.status = "Procurando " .. id
     local boss = entry and entry.boss
+    local far = CONFIG.Farm.Mode ~= "Mobs" and s.n == 0 and not Store.position("mobs", id) and not World.anchor(id) and Nav.distance()
+    if far and far > 60 then -- acampamento desconhecido, mas a bussola sabe onde e
+        Nav.go(45, function()
+            local _, _, r = World.character()
+            return Farm.alive() and r ~= nil and #World.mobs(targets, r.Position, 80) == 0
+        end)
+        s.center = root.Position
+        s.n = 1
+        return
+    end
     local dx, dz = Logic.ringPoint(s.n, boss and 30 or 60, boss and 30 or CONFIG.Farm.SearchRadius)
     if not dx then
         s.n = 0
@@ -1327,7 +1839,7 @@ function Farm.step()
     local action, why = Logic.decide({
         mode = CONFIG.Farm.Mode, lowHealth = Combat.lowHealth(hum), hasMobs = #targets > 0, quest = State.quest,
         targetVisible = #targets > 0 and #World.mobs(targets, root.Position, CONFIG.Farm.SearchRadius) > 0,
-        autoRepeat = CONFIG.Quest.AutoRepeat, now = os.clock(), level = level, entry = entry, best = best,
+        autoRepeat = CONFIG.Quest.AutoRepeat, now = os.clock(), level = level, entry = entry, best = best, tracked = State.tracked,
     })
     if action == "REST" then
         Farm.rest(hum, root)
@@ -1335,6 +1847,8 @@ function Farm.step()
         Farm.fight(targets, root)
     elseif action == "SEARCH" then
         Farm.search(targets, root)
+    elseif action == "TRACK" then
+        Track.run(State.tracked)
     elseif action == "WAIT_REPEAT" then
         State.status = "Missão completa"
         Farm.wait(0.3)
@@ -1465,6 +1979,58 @@ function Esp.tick()
     end
 end
 
+-- Tabela em texto, com limite de profundidade e de tamanho.
+function Logic.dump(value, depth, limit)
+    local out, size, seen = {}, 0, {}
+    local function put(s) table.insert(out, s); size += #s end
+    local function walk(v, level)
+        if type(v) ~= "table" then
+            put(type(v) == "string" and ("%q"):format(string.sub(v, 1, 80)) or tostring(v))
+            return
+        end
+        if seen[v] or level > depth then put("{...}"); return end
+        seen[v] = true
+        put("{")
+        for k, item in pairs(v) do
+            if size > limit then put(" ..."); break end
+            put(" " .. tostring(k) .. "=")
+            walk(item, level + 1)
+            put(",")
+        end
+        put("}")
+        seen[v] = nil
+    end
+    walk(value, 1)
+    return table.concat(out)
+end
+
+-- Modulos do jogo com nome de missao, NPC, mob ou combate; dos que ja estao carregados, tambem o conteudo.
+-- E o que falta para o hub usar os dados do proprio jogo em vez de ler a tela.
+function Farm.gameData()
+    local names, data, loaded = {}, {}, {}
+    if type(getloadedmodules) == "function" then
+        local ok, list = pcall(getloadedmodules)
+        for _, m in ipairs(ok and list or {}) do loaded[m] = true end
+    end
+    for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+        if d:IsA("ModuleScript") then
+            local n = string.lower(d.Name)
+            local quest = string.find(n, "quest", 1, true) or string.find(n, "mission", 1, true) or string.find(n, "objective", 1, true)
+            local other = string.find(n, "npc", 1, true) or string.find(n, "mob", 1, true) or string.find(n, "enem", 1, true)
+                or string.find(n, "boss", 1, true) or string.find(n, "combat", 1, true) or string.find(n, "marker", 1, true)
+                or string.find(n, "waypoint", 1, true) or string.find(n, "network", 1, true)
+            if quest or other then table.insert(names, d:GetFullName() .. (loaded[d] and " (carregado)" or "")) end
+            if (quest or other) and loaded[d] and #data < 12 then
+                local ok, value = pcall(require, d)
+                if ok and type(value) == "table" then
+                    table.insert(data, d:GetFullName() .. " = " .. Logic.dump(value, 5, quest and 4000 or 1200))
+                end
+            end
+        end
+    end
+    return names, data
+end
+
 -- Tudo que falta medir no jogo, em texto, para ajustar a proxima versao.
 function Farm.report()
     local out = {}
@@ -1480,6 +2046,10 @@ function Farm.report()
     add("Ataque: %s | tirou vida: %s | abates %d | missoes %d", Combat.plan().name, tostring(Combat.verified), State.kills, State.missions)
     local q = State.quest
     add("Missao: %s", q and ("%s %s/%s (%s)"):format(q.mob, tostring(q.cur), tostring(q.max), q.source) or "nenhuma")
+
+    local tr = Quest.readTracked()
+    add("Rastreada: %s | bussola: %s m (%s) | ultima opcao de dialogo: %s", tr and ("%s [%s] %s/%s em %s"):format(tr.text, tr.kind,
+        tostring(tr.cur), tostring(tr.max), tr.label:GetFullName()) or "nenhuma", tostring(Nav.distance()), tostring(Nav.info), tostring(State.lastChoice))
 
     local _, _, root = World.character()
     local from = root and root.Position or Vector3.zero
@@ -1503,26 +2073,53 @@ function Farm.report()
             table.insert(prompts, ("%s | objeto '%s' | acao '%s' | segurar %.1fs"):format(p:GetFullName(), p.ObjectText, p.ActionText, p.HoldDuration))
         end
     end
-    local texts, buttons, boxes, remotes, tools = {}, {}, {}, {}, {}
+    local texts, buttons, boxes, remotes, tools, levels, beams = {}, {}, {}, {}, {}, {}, {}
     local s = Screen.scan(true)
     for _, t in ipairs(s.texts) do
-        if Logic.parseCount(t.Text) or Logic.levelFromText(t.Text) then table.insert(texts, ("'%s' em %s"):format(t.Text, t:GetFullName())) end
+        if Logic.parseCount(t.Text) or Logic.levelFromText(t.Text) or Logic.objective(t.Text) or Logic.markerDistance(t.Text) then
+            table.insert(texts, ("'%s' em %s"):format(t.Text, t:GetFullName()))
+        end
+    end
+    for _, holder in ipairs({ LocalPlayer, LocalPlayer.Character or LocalPlayer }) do
+        for k, v in pairs(holder:GetAttributes()) do
+            if string.find(string.lower(k), "level", 1, true) or string.find(string.lower(k), "lvl", 1, true) then
+                table.insert(levels, ("atributo %s = %s em %s"):format(k, tostring(v), holder.Name))
+            end
+        end
+    end
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("Beam") and d.Enabled and d.Attachment1 and #beams < 30 then
+            table.insert(beams, ("%s | fim a %d st"):format(d:GetFullName(), (d.Attachment1.WorldPosition - from).Magnitude))
+        end
     end
     for _, b in ipairs(s.buttons) do table.insert(buttons, ("'%s' em %s"):format(Screen.buttonText(b), b:GetFullName())) end
     for _, d in ipairs(LocalPlayer:GetDescendants()) do
         if d:IsA("TextBox") then table.insert(boxes, ("'%s' em %s"):format(d.PlaceholderText, d:GetFullName())) end
         if d:IsA("Tool") then table.insert(tools, d.Name) end
+        if d:IsA("ValueBase") and (string.find(string.lower(d.Name), "level", 1, true) or string.find(string.lower(d.Name), "lvl", 1, true)) then
+            table.insert(levels, ("%s = %s"):format(d:GetFullName(), tostring(d.Value)))
+        end
     end
     for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
         if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then table.insert(remotes, d.ClassName .. " " .. d:GetFullName()) end
     end
     section("NPCs e mobs", npcs, 80)
     section("Prompts a menos de 300 st", prompts, 60)
-    section("Contadores e niveis na tela", texts, 40)
+    section("Missoes, contadores e niveis na tela", texts, 60)
+    section("Valores com nome de nivel", levels, 30)
+    section("Linhas (Beam) no mapa", beams, 30)
     section("Botoes na tela", buttons, 80)
     section("Campos de texto", boxes, 20)
     section("Itens na mochila", tools, 40)
     section("Remotes (so nomes)", remotes, 150)
+    local names, data = Farm.gameData()
+    section("Modulos do jogo", names, 120)
+    section("Dados dos modulos", data, 12)
+    World.anchorAt = nil
+    World.anchor("")
+    local anchors = {}
+    for name, pos in pairs(World.anchors) do table.insert(anchors, ("%s em %d, %d, %d"):format(name, pos.X, pos.Y, pos.Z)) end
+    section("Pontos com nome de NPC ou mob", anchors, 60)
     local text = table.concat(out, "\n")
     if Store.available then pcall(writefile, Store.dir .. "/relatorio.txt", text) end
     local copied = type(setclipboard) == "function" and pcall(setclipboard, text)
@@ -1931,7 +2528,7 @@ function UI.build()
     choice(what, "Modo", { { "Auto", "Por nível" }, { "Current", "Missão atual" }, { "Mobs", "Só mobs" } }, CONFIG.Farm, "Mode", function() State.quest = nil end)
     note(what, function()
         return ({ Auto = "Pega a melhor missão para o seu nível, mata os mobs e repete.",
-            Current = "Você pega a missão no jogo; o hub mata o que ela pedir e repete.",
+            Current = "Segue a missão rastreada no jogo: vai até o NPC, conversa e mata o que ela pedir.",
             Mobs = "Sem missão: mata os mobs marcados na aba Missões." })[CONFIG.Farm.Mode]
     end)
     local how = card(home, "Como se mover")
@@ -1940,6 +2537,7 @@ function UI.build()
         return CONFIG.Move.Mode == "Walk" and "Anda pelo chão como um jogador. Mais lento e menos arriscado."
             or "Atravessa paredes e chega rápido, mas é o que mais chama a atenção do anticheat."
     end)
+    toggle(how, "Voar quando travar", "Andando: passa por cima do obstáculo e volta a andar", CONFIG.Move, "FlyWhenStuck")
 
     ---------------- Missoes ----------------
     local missions = tab("Missões")
@@ -2061,7 +2659,11 @@ function UI.build()
     watch(function() return Logic.formatTime(Farm.elapsed()) end, function(v) timeText.Text = v end)
     local function missionLine()
         local q = State.quest
-        if not q then return "Nenhuma missão ativa", "", 0 end
+        local t = State.tracked
+        if not q or (t and t.kind ~= "kill" and CONFIG.Farm.Mode == "Current") then
+            local d = t and Nav.distance()
+            return t and t.text or "Nenhuma missão ativa", d and ("%d m"):format(d) or "", 0
+        end
         local rel = q.max and math.clamp(q.cur / q.max, 0, 1) or 0
         return q.mob .. (q.entry and "  ·  " .. q.entry.giver or ""), ("%d/%s"):format(q.cur, tostring(q.max or "?")), rel
     end
@@ -2071,7 +2673,7 @@ function UI.build()
         progress.Size = UDim2.fromScale(rel, 1)
         bubbleCount.Text = count
         bar.Visible = CONFIG.UI.Minimized and CONFIG.UI.StatusBar
-        barText.Text = count ~= "" and ("%s   |   %s %s"):format(State.status, State.quest.mob, count) or State.status
+        barText.Text = count ~= "" and ("%s   |   %s"):format(State.status, count) or State.status
     end)
 
     selectTab("Início")
@@ -2111,7 +2713,11 @@ local function every(seconds, name, fn)
 end
 
 every(0.25, "interface", UI.refresh)
-every(0.4, "missao", function() Quest.refresh(); Quest.tryRepeat() end)
+every(0.4, "missao", function()
+    State.tracked = Quest.readTracked()
+    Quest.refresh()
+    Quest.tryRepeat()
+end)
 every(2, "mapa", World.learn)
 every(0.5, "esp", Esp.tick)
 every(5, "config", Store.save)
@@ -2148,7 +2754,7 @@ end)
 
 env.__GrimoiresHub = {
     Version = VERSION, Unload = State.unload, Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Logic = Logic, World = World, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, ROUTE = ROUTE },
+    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end
