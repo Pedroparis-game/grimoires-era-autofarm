@@ -5,7 +5,7 @@
 set -e
 DIR=$(cd "$(dirname "$0")" && pwd)
 OUT=$(mktemp -d)/combined.luau
-for TEST in ${1:-tests.luau mission.luau}; do
+for TEST in ${1:-tests.luau mission.luau dialog.luau}; do
     { cat "$DIR/prelude.luau" "$DIR/world.luau"; echo "local function SCRIPT()"; cat "$DIR/../src/GrimoiresHub.lua"; echo "end"; cat "$DIR/$TEST"; } > "$OUT"
     luau "$OUT"
 done

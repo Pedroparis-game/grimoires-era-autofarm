@@ -91,13 +91,34 @@ for i = 1, 4 do W.spawnMob("BanditScout", Vector3.new(-300 - i * 9, 3, 90)) end
 local hud = Instance.new("ScreenGui")
 hud.Name = "GameUI"
 hud.Parent = playerGui
+local uiCount = 0
+local function place(g, x, y, w, h)
+    g.AbsolutePosition, g.AbsoluteSize = Vector2.new(x, y), Vector2.new(w, h)
+    return g
+end
 local function ui(cls, parent, text, visible)
     local g = Instance.new(cls)
     g.Text = text or ""
     g.Visible = visible ~= false
+    place(g, 10 + uiCount % 10 * 125, 60 + uiCount // 10 % 50 * 12, 100, 10)
+    uiCount += 1
     g.Parent = parent
     return g
 end
+-- O que esta visivel naquele ponto (sem contar a barra do topo), do mais novo para o mais velho.
+local function guiAt(x, y)
+    local out = {}
+    for _, d in ipairs(playerGui:GetDescendants()) do
+        local p, z = d.AbsolutePosition, d.AbsoluteSize
+        if d:IsA("GuiObject") and x >= p.X and x <= p.X + z.X and y >= p.Y and y <= p.Y + z.Y then
+            local cur, shown = d, true
+            while cur and cur ~= playerGui do shown = shown and cur.Visible and cur.Enabled; cur = cur.Parent end
+            if shown then table.insert(out, 1, d) end
+        end
+    end
+    return out
+end
+INST[playerGui].extra.GetGuiObjectsAtPosition = function(_, x, y) return guiAt(x, y) end
 W.shopBtn = ui("TextButton", hud, "Buy 100 Robux")
 W.shopBtn.Activated:Connect(function() W.bought = true end)
 local dialog = ui("Frame", hud, "", false)
@@ -189,7 +210,15 @@ end
 -- M1: caixa curta na frente do personagem, com recarga do servidor
 SIM.onMouseDown = function(x, y)
     local r = W.hubRect
-    if r and x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h then W.clicksOnHub += 1; return end
+    local hubGui = genv.__GrimoiresHub and genv.__GrimoiresHub.State.gui
+    if r and (not hubGui or hubGui.Enabled) and x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h then W.clicksOnHub += 1; return end
+    for _, g in ipairs(guiAt(x, y - 58)) do
+        if g:IsA("GuiButton") then
+            W.uiClicks = (W.uiClicks or 0) + 1
+            if W.onClick and W.onClick[g] then W.onClick[g]() elseif not (W.deaf and W.deaf[g]) then g.Activated:Fire() end
+            return
+        end
+    end
     if W.needSlot and W.slot ~= W.needSlot or W.broken then return end
     if W.lastHit and SIM.time - W.lastHit < 0.2 then return end
     W.lastHit = SIM.time
@@ -206,6 +235,7 @@ end
 SIM.onKey = function(down, name)
     if not down then return end
     W.keys[name] = (W.keys[name] or 0) + 1
+    if W.onKey and W.onKey(name) then return end
     if name == "One" or name == "Two" then W.slot = W.slot ~= name and name or nil end
 end
 

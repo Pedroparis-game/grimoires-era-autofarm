@@ -1,8 +1,8 @@
-# Grimoires Hub v2 (Grimoires Era, Roblox)
+# Grimoires Hub v3 (Grimoires Era, Roblox)
 
 Autofarm em **um único arquivo Luau** para o [Grimoires Era](https://www.roblox.com/games/120299741604934) novo, lançado em outubro de 2026 (Place ID `120299741604934`). No jogo antigo de mesmo nome (Place ID `14115013144`) o farm não liga.
 
-> **Status:** a v1 abriu no jogo com a HUD certa, mas ficou parada numa missão de conversar com NPC. A v2 corrige isso e **ainda não foi testada dentro do jogo**. Ela compila e passa numa simulação feita por este projeto, que não é o jogo real.
+> **Status:** visto no jogo com a v2: a HUD abre, o hub luta com os Batedores Bandidos, o M1 e as skills Z e X tiram vida e o contador sobe (0/6 até 3/6 no vídeo). A v2 travava no botão **ACEITAR** do diálogo e, voando por cima do mob, errava parte dos golpes. A v3 mexe nesses dois pontos e **ainda não foi testada dentro do jogo**, só numa simulação feita por este projeto.
 
 ![HUD](docs/hud.png)
 
@@ -31,8 +31,10 @@ Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua)
 
 - **Por nível:** pega a melhor missão para o seu nível, vai até os mobs, mata, aperta **Repeat Quest** e troca de missão quando você sobe de nível.
 - **Missão atual:** segue a missão rastreada, em português ou inglês. Vai até o marcador da bússola, conversa com o NPC e mata os mobs. Se o nome do mob estiver traduzido, testa os que estão no local e grava qual deles faz o contador subir. Etapas de coletar ou investigar só têm o básico: ir até lá e usar o botão de interagir.
+- **Diálogo:** reconhece os botões mesmo com o número do atalho (`1 ACEITAR`). Confere se o botão sumiu e, se não, tenta de outro jeito: clique, tecla do número e função do botão. Nunca aperta Cancelar.
 - **Só mobs:** mata os mobs marcados, sem missão.
 - **Ataque:** clica com o M1 e troca de método sozinho se não sair dano (clique, tecla 1, tecla 2, arma da mochila, botão Attack). O que funcionar fica salvo.
+- **Voando por cima:** vira o corpo inteiro para o mob, olhando para baixo. Se ficar 2,5 s sem tirar vida, desce 1 stud, até 3.
 - **Skills:** aperta Z, X, C e V durante a luta. E, B e G ficam desligadas no começo.
 - **Segurança:** descansa com vida baixa, para depois de 4 mortes em 5 minutos e nunca ataca jogadores.
 - **Extras:** marcadores (ESP), códigos, baús perto do abate, anti-AFK e limite de tempo.
@@ -73,8 +75,8 @@ Níveis, NPCs e quantidades vêm de [grimoires-era.wiki](https://grimoires-era.w
 
 - Os nomes reais dos NPCs, dos mobs e dos botões do diálogo.
 - As tabelas de missão e os pedidos que o próprio jogo usa. Com eles o hub não precisaria ler a tela. O relatório lista os módulos e o conteúdo dos que já estiverem carregados.
-- O diálogo real depois de falar com o NPC.
-- Se o M1 simulado tira vida e qual slot precisa estar ativo.
+- As etapas da missão depois de aceitar (caravana e condutor).
+- Por qual dos três jeitos o jogo aceita o botão do diálogo. O relatório mostra o que funcionou.
 - As telas de **atributos** e de **giro de grimório**. Distribuir pontos e girar sozinho ficaram de fora até elas serem conhecidas.
 
 Para mandar esses dados, fique perto de um NPC com o diálogo aberto e aperte **Extras > Copiar relatório**. Ele também é salvo em `GrimoiresHub/relatorio.txt`.
@@ -84,7 +86,8 @@ Para mandar esses dados, fique perto de um NPC com o diálogo aberto e aperte **
 ```sh
 sh tests/run.sh                # todos
 sh tests/run.sh mission.luau   # só a missão rastreada
+sh tests/run.sh dialog.luau    # só o diálogo e a luta por cima
 # precisa do binário `luau` no PATH: https://github.com/luau-lang/luau/releases
 ```
 
-A simulação cobre o ciclo de missões, a troca por nível, boss, voo, mortes, os três modos, códigos, relatório e a HUD. `mission.luau` monta a tela como no jogo em português, com a bússola, o NPC que só carrega de perto e o mob com nome traduzido.
+A simulação cobre o ciclo de missões, a troca por nível, boss, voo, mortes, os três modos, códigos, relatório e a HUD. `mission.luau` monta a tela como no jogo em português, com a bússola, o NPC que só carrega de perto e o mob com nome traduzido. `dialog.luau` monta o diálogo com `2 CANCELAR` e `1 ACEITAR` e a missão da caravana inteira.
