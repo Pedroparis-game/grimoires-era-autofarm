@@ -1,0 +1,244 @@
+---------------- mundo simulado ----------------
+-- Comportamento inventado para exercitar o hub (dialogo, contador, aviso de repetir). Nao e o jogo real.
+local LocalPlayer = Instance.new("Player")
+LocalPlayer.Name = "Tester"
+LocalPlayer.Parent = Players
+Players.LocalPlayer = LocalPlayer
+local playerGui = Instance.new("PlayerGui")
+playerGui.Parent = LocalPlayer
+local backpack = Instance.new("Backpack")
+backpack.Parent = LocalPlayer
+LocalPlayer:SetAttribute("Level", 1)
+service("CoreGui")
+UIS.MouseEnabled, UIS.TouchEnabled = true, false
+
+local W = { mobs = {}, npcs = {}, missions = {}, playerHits = 0, clicksOnHub = 0, hits = 0, slot = nil, needSlot = nil, repeats = 0, accepts = 0,
+    deaths = 0, mobDps = 0, walls = {}, banner = true, unreadable = false, keys = {} }
+
+local function newPart(name, pos, parent)
+    local p = Instance.new("Part")
+    p.Name = name
+    p.Position = pos
+    p.Parent = parent
+    return p
+end
+local function newBody(name, pos, parent, hp)
+    local m = Instance.new("Model")
+    m.Name = name
+    m.PrimaryPart = newPart("HumanoidRootPart", pos, m)
+    local h = Instance.new("Humanoid")
+    h.MaxHealth, h.Health = hp, hp
+    h.Parent = m
+    m.Parent = parent
+    return m, h
+end
+
+local owners = {}
+INST[Players].extra.GetPlayerFromCharacter = function(_, m) return owners[m] end
+local function root() return LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") end
+local function human() return LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") end
+
+function W.spawnPlayer(pos)
+    local old = LocalPlayer.Character
+    local m, h = newBody("Tester", pos, workspace, 100)
+    owners[m] = LocalPlayer
+    LocalPlayer.Character = m
+    W.slot, W.moveTarget = nil, nil
+    h.MoveTo = function(_, p) W.moveTarget = p end
+    h.Died:Connect(function()
+        W.deaths += 1
+        task.delay(3, function() W.spawnPlayer(Vector3.new(0, 3, 0)) end)
+    end)
+    if old then old:Destroy() end
+    LocalPlayer.CharacterAdded:Fire(m)
+end
+LocalPlayer.CharacterAdded = Signal()
+W.spawnPlayer(Vector3.new(0, 3, 0))
+
+-- outro jogador com nome de mob, parado no meio dos bandidos: nunca pode apanhar
+local other = Instance.new("Player")
+other.Name = "Bandit"
+other.Parent = Players
+local otherBody = newBody("Bandit", Vector3.new(84, 3, 60), workspace, 100)
+owners[otherBody] = other
+
+local enemies = Instance.new("Folder")
+enemies.Name = "Enemies"
+enemies.Parent = workspace
+function W.spawnMob(kind, pos, hp)
+    local m, h = newBody(kind, pos, enemies, hp or 30)
+    local bb = Instance.new("BillboardGui")
+    bb.Parent = m
+    local t = Instance.new("TextLabel")
+    t.Text = kind .. " [Lv. 1]"
+    t.Parent = bb
+    W.mobs[m] = { kind = kind, home = pos, hum = h, hp = hp or 30 }
+    return m
+end
+for i = 1, 4 do W.spawnMob("Bandit", Vector3.new(70 + i * 9, 3, 60)) end
+for i = 1, 4 do W.spawnMob("BanditScout", Vector3.new(-300 - i * 9, 3, 90)) end
+
+-- Interface do jogo: dialogo, contador e aviso de missao completa
+local hud = Instance.new("ScreenGui")
+hud.Name = "GameUI"
+hud.Parent = playerGui
+local function ui(cls, parent, text, visible)
+    local g = Instance.new(cls)
+    g.Text = text or ""
+    g.Visible = visible ~= false
+    g.Parent = parent
+    return g
+end
+W.shopBtn = ui("TextButton", hud, "Buy 100 Robux")
+W.shopBtn.Activated:Connect(function() W.bought = true end)
+local dialog = ui("Frame", hud, "", false)
+local nextBtn, acceptBtn, declineBtn = ui("TextButton", dialog, "Next"), ui("TextButton", dialog, "Accept", false), ui("TextButton", dialog, "Decline")
+local tracker = ui("Frame", hud, "", false)
+local trackName, trackCount = ui("TextLabel", tracker), ui("TextLabel", tracker)
+local banner = ui("Frame", hud, "", false)
+ui("TextLabel", banner, "Mission Completed")
+local repeatBtn = ui("TextButton", banner, "Repeat Quest")
+
+local function show()
+    local q = W.quest
+    tracker.Visible = q ~= nil and not W.unreadable
+    if q then
+        trackName.Text = "Defeat " .. q.plural
+        trackCount.Text = ("%d/%d"):format(q.cur, q.max)
+    end
+end
+function W.setQuest(kind, plural, max)
+    W.quest = { kind = kind, plural = plural, cur = 0, max = max }
+    show()
+end
+
+function W.addNpc(name, pos, kind, plural, max)
+    local m = newBody(name, pos, workspace, 100)
+    local p = Instance.new("ProximityPrompt")
+    p.ActionText, p.ObjectText = "Talk", name
+    p.Parent = m.PrimaryPart
+    W.npcs[p] = { kind = kind, plural = plural, max = max, part = m.PrimaryPart }
+    return m
+end
+W.addNpc("Bandit Hunter", Vector3.new(20, 3, 0), "Bandit", "Bandits", 5)
+W.addNpc("Road Warden", Vector3.new(-250, 3, 50), "BanditScout", "Bandit Scouts", 6)
+
+SIM.onPrompt = function(p)
+    local n = W.npcs[p]
+    if n and (n.part.Position - root().Position).Magnitude <= 10 then
+        W.offer = n
+        dialog.Visible, nextBtn.Visible, acceptBtn.Visible = true, true, false
+    elseif not n then
+        W.chests = (W.chests or 0) + 1
+        p.Enabled = false
+    else
+        W.farPrompts = (W.farPrompts or 0) + 1
+    end
+end
+nextBtn.Activated:Connect(function() nextBtn.Visible, acceptBtn.Visible = false, true end)
+declineBtn.Activated:Connect(function() W.declined = true end)
+acceptBtn.Activated:Connect(function()
+    dialog.Visible = false
+    W.accepts += 1
+    if W.refuse then return end
+    W.setQuest(W.offer.kind, W.offer.plural, W.offer.max)
+end)
+repeatBtn.Activated:Connect(function()
+    if not banner.Visible then return end
+    banner.Visible = false
+    W.repeats += 1
+    W.setQuest(W.last.kind, W.last.plural, W.last.max)
+end)
+
+function W.damage(m)
+    local d = W.mobs[m]
+    W.hits += 1
+    d.hum.Health = math.max(0, d.hum.Health - 10)
+    if d.hum.Health > 0 then return end
+    W.mobs[m] = nil
+    local q = W.quest
+    if q and q.kind == d.kind then
+        q.cur += 1
+        show()
+        if q.cur >= q.max then
+            table.insert(W.missions, q.kind)
+            W.last, W.quest = q, nil
+            if W.onMission then W.onMission(#W.missions) end
+            task.delay(1, show)
+            if W.banner then
+                banner.Visible = true
+                task.delay(5, function() banner.Visible = false end)
+            end
+        end
+    end
+    task.delay(6, function()
+        m:Destroy()
+        W.spawnMob(d.kind, d.home, d.hp)
+    end)
+end
+
+-- M1: caixa curta na frente do personagem, com recarga do servidor
+SIM.onMouseDown = function(x, y)
+    local r = W.hubRect
+    if r and x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h then W.clicksOnHub += 1; return end
+    if W.needSlot and W.slot ~= W.needSlot or W.broken then return end
+    if W.lastHit and SIM.time - W.lastHit < 0.2 then return end
+    W.lastHit = SIM.time
+    local me = root()
+    if not me then return end
+    local center, best, bestD = me.Position + me.CFrame.LookVector * 4, nil, 6
+    for m in pairs(W.mobs) do
+        local d = (m.PrimaryPart.Position - center).Magnitude
+        if d < bestD then best, bestD = m, d end
+    end
+    if best then W.damage(best) end
+    if (otherBody.PrimaryPart.Position - center).Magnitude < 2 and not best then W.playerHits += 1 end
+end
+SIM.onKey = function(down, name)
+    if not down then return end
+    W.keys[name] = (W.keys[name] or 0) + 1
+    if name == "One" or name == "Two" then W.slot = W.slot ~= name and name or nil end
+end
+
+INST[workspace.CurrentCamera].extra.WorldToViewportPoint = function(_, p)
+    local me = root()
+    local d = me and p - me.Position or p
+    return Vector3.new(640 + d.X * 10, 360 + d.Z * 10, 10), math.abs(d.X) < 60 and math.abs(d.Z) < 30
+end
+INST[workspace].extra.Raycast = function(_, origin) return { Position = Vector3.new(origin.X, 0, origin.Z) } end
+
+local function step(dt)
+    local me, h = root(), human()
+    if not me or h.Health <= 0 then return end
+    if W.moveTarget and not W.frozen then
+        local d = Vector3.new(W.moveTarget.X - me.Position.X, 0, W.moveTarget.Z - me.Position.Z)
+        local new = d.Magnitude <= 16 * dt and me.Position + d or me.Position + d.Unit * 16 * dt
+        if d.Magnitude > 0.01 then me.CFrame = CFrame.lookAt(new, new + d) end
+    end
+    local hurt = false
+    for m in pairs(W.mobs) do
+        if (m.PrimaryPart.Position - me.Position).Magnitude < 7 then hurt = true end
+    end
+    if hurt then h.Health = math.max(0, h.Health - W.mobDps * dt) else h.Health = math.min(100, h.Health + 5 * dt) end
+    if W.pull and (me.Position - W.pull).Magnitude > 12 then me.CFrame = CFrame.new(W.pull) end
+end
+
+local function runSim(seconds)
+    local dt, stop = 1 / 30, SIM.time + seconds
+    local rs = service("RunService")
+    while SIM.time < stop do
+        SIM.time += dt
+        rs.Stepped:Fire(SIM.time, dt)
+        step(dt)
+        rs.Heartbeat:Fire(dt)
+        local ready, rest = {}, {}
+        for _, th in ipairs(SIM.threads) do table.insert(th.wake <= SIM.time and ready or rest, th) end
+        SIM.threads = rest
+        for _, th in ipairs(ready) do
+            if coroutine.status(th.co) == "suspended" then
+                local ok, err = coroutine.resume(th.co)
+                if not ok then report(tostring(err) .. "\n" .. debug.traceback(th.co)) end
+            end
+        end
+    end
+end
