@@ -359,6 +359,8 @@ INST[service("VirtualInputManager")].extra.SendKeyEvent = function(_, down, key)
 INST[service("VirtualUser")].extra.CaptureController = function() end
 INST[service("VirtualUser")].extra.ClickButton2 = function() end
 INST[service("ContextActionService")].extra.GetAllBoundActionInfo = function() return {} end
+SIM.tags = {} -- [tag] = { objetos }
+INST[service("CollectionService")].extra.GetTagged = function(_, tag) return SIM.tags[tag] or {} end
 -- O tween aplica o valor final na hora do Play
 INST[service("TweenService")].extra.Create = function(_, inst, _, props)
     local t = Instance.new("Tween")

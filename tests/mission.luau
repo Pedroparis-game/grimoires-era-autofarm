@@ -155,7 +155,7 @@ check("aprende qual mob e", alias == "Bandit Scout", alias)
 runSim(90)
 check("volta para o NPC e entrega", W.done == true, S.status .. " | " .. tostring(S.hint))
 runSim(4)
-check("sem missao: explica o que fazer", S.status == "Esperando você" and string.find(S.hint, "Rastrear", 1, true) ~= nil, S.status .. " | " .. tostring(S.hint))
+check("sem missao: explica o que fazer e farma enquanto isso", string.find(S.filling or S.hint or "", "Rastrear", 1, true) ~= nil, S.status .. " | " .. tostring(S.hint) .. " | " .. tostring(S.filling))
 check("nao mexeu em rastrear, loja, compra nem saiu da conversa", not W.touchedTrack and not W.openedShop and not W.bought and not W.left)
 check("so usou o botao de interagir de perto", not W.farPrompts, W.farPrompts)
 
@@ -205,7 +205,7 @@ T.Farm.set(true)
 local stuckHint
 for _ = 1, 150 do
     runSim(2)
-    if S.hint and string.find(S.hint, "Voar", 1, true) then stuckHint = S.hint; break end
+    if string.find(S.filling or S.hint or "", "Voar", 1, true) then stuckHint = S.filling or S.hint; break end
 end
 check("preso: sugere Voar", stuckHint ~= nil, S.status .. " | " .. tostring(S.hint))
 T.Farm.set(false)
