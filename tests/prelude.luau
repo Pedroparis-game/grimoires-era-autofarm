@@ -148,7 +148,8 @@ end
 ---------------- Instance ----------------
 local PARENTS = {
     Part = "BasePart", MeshPart = "BasePart", BasePart = "PVInstance", Model = "PVInstance", PVInstance = "Instance",
-    Workspace = "Model", TextButton = "GuiButton", ImageButton = "GuiButton", GuiButton = "GuiObject",
+    Workspace = "Model", TextButton = "GuiButton", ImageButton = "GuiButton", GuiButton = "GuiObject", CanvasGroup = "GuiObject",
+    UIGradient = "Instance", LocalScript = "BaseScript", BaseScript = "LuaSourceContainer", UIStroke = "Instance", RemoteEvent = "Instance",
     TextLabel = "GuiObject", TextBox = "GuiObject", Frame = "GuiObject", ScrollingFrame = "GuiObject", ImageLabel = "GuiObject",
     GuiObject = "GuiBase2d", ScreenGui = "LayerCollector", BillboardGui = "LayerCollector", LayerCollector = "GuiBase2d",
     GuiBase2d = "Instance", ModuleScript = "LuaSourceContainer", LuaSourceContainer = "Instance", Tool = "Instance", Vector3Value = "ValueBase", IntValue = "ValueBase", NumberValue = "ValueBase", StringValue = "ValueBase", ValueBase = "Instance",
@@ -161,6 +162,23 @@ local EVENTS = {
 local DEFAULTS = { Visible = true, Enabled = true, Health = 100, MaxHealth = 100, WalkSpeed = 16, CanCollide = true,
     MaxActivationDistance = 10, HoldDuration = 0, ActionText = "", ObjectText = "", Text = "",
     AbsolutePosition = Vector2.new(0, 0), AbsoluteSize = Vector2.new(100, 10), Transparency = 0 }
+
+-- Quem tem cada propriedade. No Roblox, ler uma propriedade que a classe nao tem e erro, e nao nil: foi assim que a v10 falhou.
+local TEXT = { "TextLabel", "TextButton", "TextBox" }
+local OWN = {
+    Visible = { "GuiObject" }, Text = TEXT, TextTransparency = TEXT, TextColor3 = TEXT, PlaceholderText = { "TextBox" },
+    Enabled = { "LayerCollector", "ProximityPrompt", "UIStroke", "UIGradient", "Highlight", "BaseScript" },
+    Rotation = { "GuiObject" }, BackgroundColor3 = { "GuiObject" }, BackgroundTransparency = { "GuiObject" }, Active = { "GuiObject" },
+    AbsolutePosition = { "GuiBase2d" }, AbsoluteSize = { "GuiBase2d" }, GroupTransparency = { "CanvasGroup" },
+    Image = { "ImageLabel", "ImageButton" }, ImageColor3 = { "ImageLabel", "ImageButton" }, ImageTransparency = { "ImageLabel", "ImageButton" },
+    Color = { "UIStroke", "UIGradient", "BasePart" }, Transparency = { "UIStroke", "BasePart" }, Adornee = { "BillboardGui", "Highlight" },
+    Health = { "Humanoid" }, MaxHealth = { "Humanoid" }, WalkSpeed = { "Humanoid" }, SeatPart = { "Humanoid" },
+    CanCollide = { "BasePart" }, AssemblyLinearVelocity = { "BasePart" }, Position = { "BasePart", "GuiObject" }, CFrame = { "BasePart", "Camera" },
+    MaxActivationDistance = { "ProximityPrompt", "ClickDetector" }, HoldDuration = { "ProximityPrompt" }, ActionText = { "ProximityPrompt" },
+    ObjectText = { "ProximityPrompt" }, KeyboardKeyCode = { "ProximityPrompt" }, Triggered = { "ProximityPrompt" },
+    PrimaryPart = { "Model" }, Character = { "Player" }, Value = { "ValueBase" }, WorldPosition = { "Attachment" },
+    CameraType = { "Camera" }, CameraSubject = { "Camera" }, ViewportSize = { "Camera" },
+}
 
 local Instance = {}
 local INST = {}
@@ -249,6 +267,11 @@ IMT.__index = function(o, k)
     if k == "Parent" then return nil end
     local m = methods[k] or d.extra[k]
     if m then return m end
+    if OWN[k] then
+        local ok = false
+        for _, c in ipairs(OWN[k]) do ok = ok or isA(d.props.ClassName, c) end
+        if not ok then error(("%s is not a valid member of %s \"%s\""):format(k, d.props.ClassName, d.props.Name), 2) end
+    end
     if EVENTS[k] then local s = Signal() d.props[k] = s return s end
     return DEFAULTS[k]
 end

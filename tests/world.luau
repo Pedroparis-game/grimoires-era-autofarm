@@ -6,6 +6,7 @@ LocalPlayer.Parent = Players
 Players.LocalPlayer = LocalPlayer
 local playerGui = Instance.new("PlayerGui")
 playerGui.Parent = LocalPlayer
+for _, cls in ipairs({ "Folder", "LocalScript" }) do Instance.new(cls).Parent = playerGui end -- nem tudo em PlayerGui e tela
 local backpack = Instance.new("Backpack")
 backpack.Parent = LocalPlayer
 LocalPlayer:SetAttribute("PlayerLevel", 1)
@@ -98,7 +99,7 @@ local function place(g, x, y, w, h)
 end
 local function ui(cls, parent, text, visible)
     local g = Instance.new(cls)
-    g.Text = text or ""
+    if cls ~= "Frame" and cls ~= "ImageButton" and cls ~= "ImageLabel" then g.Text = text or "" end
     g.Visible = visible ~= false
     place(g, 10 + uiCount % 10 * 125, 60 + uiCount // 10 % 50 * 12, 100, 10)
     uiCount += 1
@@ -109,10 +110,14 @@ end
 local function guiAt(x, y)
     local out = {}
     for _, d in ipairs(playerGui:GetDescendants()) do
-        local p, z = d.AbsolutePosition, d.AbsoluteSize
+        local p, z = Vector2.zero, Vector2.zero
+        if d:IsA("GuiObject") then p, z = d.AbsolutePosition, d.AbsoluteSize end
         if d:IsA("GuiObject") and x >= p.X and x <= p.X + z.X and y >= p.Y and y <= p.Y + z.Y then
             local cur, shown = d, true
-            while cur and cur ~= playerGui do shown = shown and cur.Visible and cur.Enabled; cur = cur.Parent end
+            while cur and cur ~= playerGui do
+                shown = shown and (not cur:IsA("GuiObject") or cur.Visible) and (not cur:IsA("LayerCollector") or cur.Enabled)
+                cur = cur.Parent
+            end
             if shown then table.insert(out, 1, d) end
         end
     end

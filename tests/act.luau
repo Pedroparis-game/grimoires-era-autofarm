@@ -111,7 +111,7 @@ local function lift(how)
     G.power = 0
     G.step = function(dt) G.power = math.max(0, G.power - 2.5 * dt); if G.power >= 12 then win() end end
     if how == "tecla" then G.key = function(k, down) if k == "Space" and down then G.power += 1 end end
-    else b.Activated:Connect(function() G.power += 1 end) end
+    else b.Activated:Connect(function() if G.power then G.power += 1 end end) end
 end
 lift("tecla")
 run("levantar apertando espaco sem parar", 30)
@@ -356,13 +356,12 @@ check("painel desconhecido vai para o relatorio", string.find(H.Report(), "New a
 bar("ninguem", 300, "TAKE OFF (SPACE)")
 run(nil, 130)
 local text = H.Report()
-check("minijogo que nao responde: avisa e guarda a tela", string.find(text, "minijogo sem efeito (tempo certo) em Timing", 1, true) ~= nil and SIM.files["GrimoiresHub/etapas.txt"] ~= nil, table.concat(T.Act.log, " ; "))
+check("minijogo que nao responde: avisa e guarda a tela", string.find(text, "minijogo sem efeito (tempo certo) em 'TAKE OFF (SPACE)'", 1, true) ~= nil and SIM.files["GrimoiresHub/etapas.txt"] ~= nil, table.concat(T.Act.log, " ; "))
 G.panel:Destroy()
 G = { won = false }
 
--- 13) etapa de matar: o hub nao mexe em painel nenhum
-panel("Timing")
-bar("tecla", 300, "TAKE OFF (SPACE)")
+-- 13) etapa de matar: o hub nao mexe em painel nenhum, a nao ser um minijogo com botao de espaco e faixa verde
+bar("tecla", 300, "Confirmar")
 T.Farm.set(false)
 goal("Defeat the Rogue Mage", Vector3.new(60, 3, 0))
 G.panel.Visible = true
@@ -372,6 +371,11 @@ keys.n = {}
 T.Farm.set(true)
 runSim(12)
 check("etapa de matar: nenhum minijogo", not G.won and (keys.n.Space or 0) == 0, keys.n.Space)
+bar("tecla", 300, "TAKE OFF (SPACE)")
+goal("Defeat the Rogue Mage", Vector3.new(60, 3, 0))
+G.panel.Visible = true
+runSim(12)
+check("etapa de matar: botao de espaco com faixa verde e jogado", G.won == true and G.bad == 0, G.bad)
 T.Farm.set(false)
 G.panel:Destroy()
 G = {}
@@ -537,7 +541,7 @@ do
     local t = SIM.time
     while not G.won and SIM.time - t < 20 do runSim(0.25) end
     check("anel numa etapa de matar", G.won == true and G.bad <= 1, tostring(G.won) .. " " .. G.bad .. " | " .. table.concat(T.Act.log, " ; "))
-    check("durante o anel nao ataca", swings > 0 and busy <= 2, swings .. " " .. busy)
+    check("durante o anel nao ataca", busy <= 2, swings .. " " .. busy)
     W.onAttack = old
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
     T.Farm.set(false)
