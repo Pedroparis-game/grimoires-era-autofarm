@@ -18,7 +18,7 @@ local T, C, S = H._test, H.Config, H.State
 local L = T.Logic
 check("config: tipo errado volta ao padrao", C.Combat.Range == 7, C.Combat.Range)
 check("config: valor valido e mantido", C.Safety.RestBelow == 45, C.Safety.RestBelow)
-check("config da v3: ritmo e posicao antigos sao corrigidos", C.Combat.Interval == 0.2 and C.Move.FlyPosition == "Above" and C.Rev == 4)
+check("config da v3: ritmo e posicao antigos sao corrigidos", C.Combat.Interval == 0.35 and C.Combat.Slot == "2" and C.Move.FlyPosition == "Above" and C.Rev == 5)
 C.Safety.RestBelow = 30
 check("config: chave desconhecida some", C.Lixo == nil)
 
@@ -137,7 +137,7 @@ check("boss: mata e completa", table.find(W.missions, "Bandit Chief") ~= nil, S.
 runSim(25)
 T.Farm.set(false)
 
--- 3) o golpe so funciona com o slot 1: descobre sozinho, sem deixar a arma guardada
+-- 3) slot 1 escolhido na tela: saca uma vez por vida e nunca guarda
 local function reset(level)
     T.Farm.set(false)
     LocalPlayer:SetAttribute("PlayerLevel", level)
@@ -150,15 +150,17 @@ local function reset(level)
     S.quest = nil
 end
 reset(1)
-W.needSlot, W.slot = "One", nil
+W.needSlot, C.Combat.Slot = "One", "1"
+W.wield(nil)
 T.Combat.recalibrate()
+local pressed = W.keys.One or 0
 local before = #W.missions
 T.Farm.set(true)
 runSim(90)
-check("descobriu o slot 1", C.Combat.Best == "1/Ground", C.Combat.Best .. " | " .. table.concat(T.Combat.log, " ; "))
+check("slot 1: saca uma vez so", C.Combat.Best == "1/Ground" and W.keys.One == pressed + 1, C.Combat.Best .. " | " .. tostring(W.keys.One - pressed) .. " | " .. table.concat(T.Combat.log, " ; "))
 check("e completou missao com ele", #W.missions > before)
 T.Combat.recalibrate()
-W.needSlot = nil
+W.needSlot, C.Combat.Slot = nil, "2"
 
 -- 4) contador ilegivel: conta os abates sozinho
 reset(1)

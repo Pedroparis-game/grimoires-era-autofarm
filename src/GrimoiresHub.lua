@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v4 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v5 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -10,16 +10,24 @@
       - Bussola: "Mission 8m" com o mob a 8 studs. Dialogo: a funcao do botao funcionou (CUT, NEXT 1, ACCEPT 1).
     MEDIDO no video da v2: a barra Mastery sobe o mesmo numero que o dano causado (28 por M1, uns 150 por skill), entao ela
       diz se o golpe foi seu. Slot 2 e o grimorio. Cena de historia tem o botao "CUT (SPACE)".
+    MEDIDO nos relatorios da v4 (um com a arma guardada, outro gravando o ataque manual), PlaceVersion 2762: o golpe comum e
+      ReplicatedStorage.Rep_Core.Remotes.Combat.Attack:FireServer(), sem argumentos. Com o grimorio na mao o personagem tem o
+      atributo GrimoireOut e uma Tool; guardado, nenhum dos dois. MagicMasteryXP e o numero da barra Mastery. QuestAlvo e a
+      posicao da etapa rastreada, QuestAlvoNome o texto dela, EscortReady (JSON) quem se protege.
+    MEDIDO nos prints: cada skill mostra "9s" enquanto recarrega e "Mastery 50" enquanto esta trancada.
     DESCONHECIDO: remotes, modulos, atributos (pontos) e giro de grimorio.
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 4
+local VERSION = 5
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
-local NAMES = { Mobs = "Npcs", Givers = "QuestGivers", GiverSuffix = " Quest Giver", Level = "PlayerLevel", Vitals = "Vitais", Mastery = "Mastery" }
+local NAMES = { Mobs = "Npcs", Givers = "QuestGivers", GiverSuffix = " Quest Giver", Level = "PlayerLevel", Vitals = "Vitais", Mastery = "Mastery",
+    Attack = { "Rep_Core", "Remotes", "Combat", "Attack" }, -- RemoteEvent em ReplicatedStorage, sem argumentos (PlaceVersion 2762)
+    GrimoireOut = "GrimoireOut", MasteryXp = { "MagicMastery", "MagicMasteryXP", "CombatMastery", "CombatMasteryXP" },
+    QuestPos = "QuestAlvo", QuestText = "QuestAlvoNome", Escort = "EscortReady", InCombat = "InCombat" }
 
 ------------------------------------------------------------------------------------------------
 -- Rota de missoes, medida nas placas dos NPCs (PlaceVersion 2762). World.readRoute le as placas de novo ao abrir, entao
@@ -58,10 +66,11 @@ local DEFAULT_CONFIG = {
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
     Move = { Mode = "Walk", FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Above", FlyHeight = 5, SprintKey = "None" },
     Combat = {
-        Range = 7, Interval = 0.2,
+        Range = 7, Interval = 0.35,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
-        Slot = "Auto",      -- "Auto" (2 e depois 1) | "None" | "1" (arma) | "2" (grimorio)
+        Slot = "2",         -- "None" | "1" (arma) | "2" (grimorio: M1 e skills acertaram com ele no video)
         Best = "",          -- "slot/posicao" que mais acertou (salvo sozinho pela calibragem)
+        Way = "Remote",     -- "Remote" (pedido de ataque do jogo) | "Click"; troca sozinho se um nao acertar em posicao nenhuma
         Skills = true, SkillKeys = { Z = true, X = true, C = true, V = true }, SkillInterval = 1.5, SkillRange = 25,
     },
     Safety = { RestBelow = 30, ResumeAt = 80, MaxDeaths = 4, StopAfterMin = 0, AntiAfk = true },
@@ -211,10 +220,11 @@ local VERBS = {
         "talk to ", "speak to ", "speak with ", "return to ", "report to " },
     kill = { "derrote ", "mate ", "elimine ", "cace ", "espante ", "afugente ", "expulse ", "enfrente ", "venca ", "ataque ", "destrua ",
         "acabe com ", "defeat ", "kill ", "slay ", "hunt ", "eliminate ", "drive off ", "fight ", "beat ", "destroy ", "clear " },
+    defend = { "escolte ", "proteja ", "defenda ", "escort ", "protect ", "defend ", "guard " },
     other = { "colete ", "pegue ", "reuna ", "va ate ", "va para ", "siga ", "encontre ", "procure ", "investigue ", "minere ", "entregue ",
         "liberte ", "resgate ", "salve ", "solte ", "abra ", "use ", "interaja com ", "examine ", "inspecione ", "chegue ", "visite ",
-        "escolte ", "proteja ", "defenda ", "ative ", "recupere ", "leve ", "traga ", "entre ", "explore ", "localize ",
-        "free ", "rescue ", "save ", "release ", "open ", "interact with ", "inspect ", "visit ", "escort ", "protect ", "defend ",
+        "ative ", "recupere ", "leve ", "traga ", "entre ", "explore ", "localize ",
+        "free ", "rescue ", "save ", "release ", "open ", "interact with ", "inspect ", "visit ",
         "activate ", "recover ", "bring ", "take ", "enter ", "locate ",
         "collect ", "gather ", "go to ", "follow ", "find ", "search ", "investigate ", "mine ", "deliver ", "reach " },
 }
@@ -460,6 +470,10 @@ function Store.load()
     if saved and c.Rev < 4 then -- ate a v3 a falta de dano mudava a posicao e a altura sozinha, e as skills esperavam 6 s
         c.Move.FlyPosition, c.Move.FlyHeight = "Above", math.min(c.Move.FlyHeight, 5)
         c.Combat.SkillInterval, c.Combat.Interval = DEFAULT_CONFIG.Combat.SkillInterval, math.min(c.Combat.Interval, DEFAULT_CONFIG.Combat.Interval)
+    end
+    if c.Rev < 5 then -- a v4 guardava a arma sozinha, entao a posicao que ela escolheu nao vale
+        c.Combat.Best, c.Combat.Interval = "", DEFAULT_CONFIG.Combat.Interval
+        if c.Combat.Slot == "Auto" then c.Combat.Slot = "2" end
     end
     c.Rev = VERSION
     return c
@@ -796,6 +810,11 @@ function Screen.value(group, child)
     return label and label.Text
 end
 
+-- O jogador consegue ver este texto agora.
+function Screen.seen(label)
+    return Screen.isVisible(label) and Screen.onScreen(label) and (label.TextTransparency or 0) < 0.9
+end
+
 -- Vida do personagem de 0 a 1: a menor entre o Humanoid e a barra VIDA da tela. No relatorio da v3 a barra dizia
 -- "20 / 1.7k" e o hub, que so olhava o Humanoid, continuava lutando.
 function World.health(hum)
@@ -1091,6 +1110,7 @@ connect(RunService.Heartbeat, function(dt)
         if not Move.follow.Parent then Move.follow = nil; return end
         look = Move.follow.Position
         goal = look + Move.offset
+        if Move.upright then look = nil end
     end
     if not goal then return end
     local _, _, root = World.character()
@@ -1330,6 +1350,40 @@ local function countUnder(parent)
 end
 
 -- Objetivos de matar que estao na tela: { mob, cur, max }. O nome pode estar no mesmo texto ou ao lado dele.
+-- Vetor vindo de um atributo: Vector3, "x, y, z", [x,y,z] ou {X,Y,Z}.
+local function toVector(v)
+    if typeof(v) == "Vector3" then return v end
+    local x, y, z
+    if type(v) == "string" then
+        x, y, z = string.match(v, "^%s*(%-?[%d%.]+)%s*,%s*(%-?[%d%.]+)%s*,%s*(%-?[%d%.]+)%s*$")
+    elseif type(v) == "table" then
+        x, y, z = v[1] or v.X or v.x, v[2] or v.Y or v.y, v[3] or v.Z or v.z
+    end
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    return x and y and z and Vector3.new(x, y, z) or nil
+end
+
+-- Posicao que o proprio jogo da para a etapa rastreada. So vale se o texto for o dela ou se a bussola concordar.
+function Quest.target(obj)
+    local pos = toVector(LocalPlayer:GetAttribute(NAMES.QuestPos))
+    if not pos or not obj then return nil end
+    local name = LocalPlayer:GetAttribute(NAMES.QuestText)
+    if type(name) == "string" and Logic.key(name) == obj.key then return pos end
+    local _, _, root = World.character()
+    local d = root and Quest.compass()
+    if d and math.min(math.abs((pos - root.Position).Magnitude - d), math.abs(flatDist(pos, root.Position) - d)) <= math.max(6, d * 0.02) then return pos end
+    return nil
+end
+
+-- Escolta disponivel: nome de quem se protege, raio e posicao.
+function Quest.escort()
+    local raw = LocalPlayer:GetAttribute(NAMES.Escort)
+    if type(raw) ~= "string" or #raw < 3 then return nil end
+    local ok, data = pcall(HttpService.JSONDecode, HttpService, raw)
+    if not ok or type(data) ~= "table" then return nil end
+    return { name = type(data.Name) == "string" and data.Name or nil, radius = tonumber(data.Radius), pos = toVector(data.Pos) }
+end
+
 function Quest.objectives()
     local out, names = {}, nil
     for _, t in ipairs(Screen.scan().texts) do
@@ -1671,29 +1725,30 @@ end
 -- Combate: M1 e skills. O hub mede quantas vezes acerta em cada posicao e fica com a melhor.
 -- Acerto = a barra Mastery subiu (medido no video: sobe igual ao dano do proprio jogador). Sem a barra, vale a vida do mob.
 ------------------------------------------------------------------------------------------------
-local Combat = { nextSkill = {}, held = {}, score = {}, log = {}, hits = 0, clicks = 0, foreign = 0 }
-Combat.TRY, Combat.DRY = 8, 2.5 -- segundos no alcance para medir uma posicao; segundos sem acertar para mudar algo
+local Combat = { nextSkill = {}, held = {}, score = {}, log = {}, hits = 0, clicks = 0, foreign = 0, presses = 0, blind = 0, casts = 0, castAt = {}, lastCast = -99, hitAt = -99 }
+-- TRY: segundos no alcance para medir uma posicao; DRY: segundos sem acertar para trocar; CAST: o que sobe a maestria
+-- nesse tempo depois de uma skill e dela, nao do golpe comum que esta sendo medido
+Combat.TRY, Combat.DRY, Combat.GOOD, Combat.CAST = 8, 3, 1, 1.2
 local SLOT_KEYS = { ["1"] = "One", ["2"] = "Two" }
+local SKILLS = { Z = true, X = true, C = true, V = true, E = true, B = true, G = true }
 Combat.STANCES = {
     Above = { name = "em cima do mob", offset = function() return Vector3.new(0, CONFIG.Move.FlyHeight, 0) end },
     Low = { name = "colado em cima do mob", offset = function() return Vector3.new(0, 3, 0) end },
     Side = { name = "do lado do mob", offset = function() return Move.side * 3.5 end },
+    Upright = { name = "em cima do mob, em pé", upright = true, offset = function() return Vector3.new(0, 6, 0) end }, -- a da v2, que acertou no video
     Ground = { name = "no chão" },
 }
 
 -- Combinacoes de slot e posicao, da preferida para a ultima: "2/Above", "2/Side", ...
 function Combat.setups()
-    local slots = CONFIG.Combat.Slot == "Auto" and { "2", "1" } or { CONFIG.Combat.Slot }
     local stances = { "Ground" }
     if CONFIG.Move.Mode == "Fly" then
-        stances = CONFIG.Move.FlyPosition == "Above" and { "Above", "Side", "Low" } or { "Side", "Above", "Low" }
+        stances = CONFIG.Move.FlyPosition == "Above" and { "Above", "Side", "Low", "Upright" } or { "Side", "Above", "Low", "Upright" }
         if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, "Low")) end
         if not CONFIG.Combat.AutoStance then stances = { stances[1] } end
     end
     local out = {}
-    for _, slot in ipairs(slots) do
-        for _, st in ipairs(stances) do table.insert(out, slot .. "/" .. st) end
-    end
+    for _, st in ipairs(stances) do table.insert(out, CONFIG.Combat.Slot .. "/" .. st) end
     return out
 end
 
@@ -1710,7 +1765,7 @@ function Combat.setup()
 end
 
 function Combat.recalibrate()
-    Combat.id, Combat.calibrated, Combat.score, Combat.held, CONFIG.Combat.Best = nil, false, {}, {}, ""
+    Combat.id, Combat.calibrated, Combat.score, CONFIG.Combat.Best = nil, false, {}, ""
     markDirty()
 end
 
@@ -1719,17 +1774,16 @@ function Combat.describe(id)
     return (slot == "2" and "grimório, " or slot == "1" and "arma, " or "") .. Combat.STANCES[st].name
 end
 
--- Proxima combinacao a testar, ou a que mais acertou por segundo e true. A primeira da lista so perde para uma que acerte 1,5 vez mais. O outro
--- slot so entra no teste se nenhuma posicao funcionou com o anterior. nil: nada acertou.
+-- Proxima combinacao a testar, ou a que mais acertou por segundo e true. A primeira que acerta GOOD vezes por segundo ja
+-- serve; senao testa todas, e a preferida so perde para uma que acerte 1,5 vez mais. nil: nada acertou.
 function Combat.choose(list, score)
-    local best, bestRate, slot
+    local best, bestRate
     for i, id in ipairs(list) do
-        local own = Combat.parts(id)
-        if slot and own ~= slot and best then break end
-        slot = own
         local sc = score[id]
         if not sc or sc.t < Combat.TRY and not sc.dry then return id, false end
-        local rate = sc.hits / math.max(sc.t, 0.1) * (i == 1 and 1.5 or 1)
+        local rate = sc.hits / math.max(sc.t, 0.1)
+        if rate >= Combat.GOOD and not sc.dry then return id, true end
+        if i == 1 then rate *= 1.5 end
         if sc.hits > 0 and (not bestRate or rate > bestRate) then best, bestRate = id, rate end
     end
     return best, best ~= nil
@@ -1740,72 +1794,124 @@ function Combat.note(id, sc)
     if #Combat.log > 16 then table.remove(Combat.log, 1) end
 end
 
--- Fim de um teste: anota e passa para a proxima combinacao ou fica com a melhor.
-function Combat.advance(char)
-    local id = Combat.id
-    local wasDry = Combat.score[id].dry
-    Combat.note(id, Combat.score[id])
+-- Fim de um teste: anota e passa para a proxima posicao ou fica com a melhor.
+function Combat.advance()
+    Combat.note(Combat.id, Combat.score[Combat.id])
     local nextId, final = Combat.choose(Combat.setups(), Combat.score)
     if not nextId then
+        if Combat.way() == "Click" or not Combat.remote() then
+            State.hint = "Nenhum golpe comum acertou ainda. Use Extras > Gravar meu ataque e me mande o relatório."
+        end
+        CONFIG.Combat.Way = Combat.way() == "Click" and "Remote" or "Click"
+        markDirty()
         Combat.score, Combat.calibrated = {}, false
         Combat.id = Combat.setups()[1]
-        State.hint = "Nenhum ataque acertou ainda. Use Extras > Gravar meu ataque e me mande o relatório."
-    else
-        Combat.id, Combat.calibrated = nextId, final
-        if final and CONFIG.Combat.Best ~= nextId then
-            CONFIG.Combat.Best = nextId
-            markDirty()
+        return
+    end
+    Combat.id, Combat.calibrated = nextId, final
+    if final and CONFIG.Combat.Best ~= nextId then
+        CONFIG.Combat.Best = nextId
+        markDirty()
+    end
+end
+
+-- Estado de uma skill pela barra do jogo: "ready", "wait" ("9s"), "locked" ("Mastery 50") ou nil se a barra nao esta na tela.
+function Combat.skillState(key)
+    for _, t in ipairs(Screen.scan().texts) do
+        if Logic.trim(t.Text) == key and Screen.seen(t) then
+            local box, words = t.Parent, nil
+            for _ = 1, 3 do
+                if not box or box:IsA("LayerCollector") then break end
+                local inside, crowded = {}, false
+                for _, d in ipairs(box:GetDescendants()) do
+                    if d:IsA("TextLabel") and d ~= t and Screen.isVisible(d) and (d.TextTransparency or 0) < 0.9 then
+                        if SKILLS[Logic.trim(d.Text)] then crowded = true; break end
+                        table.insert(inside, Logic.fold(d.Text))
+                    end
+                end
+                if crowded then break end -- ja pegou a skill vizinha
+                words, box = inside, box.Parent
+            end
+            if words then
+                local rank = tonumber(LocalPlayer:GetAttribute(NAMES.MasteryXp[1])) or 0
+                for _, w in ipairs(words) do
+                    local need = string.match(w, "^mastery (%d+)$") or string.match(w, "^maestria (%d+)$")
+                    if need and tonumber(need) > rank then return "locked" end
+                end
+                for _, w in ipairs(words) do if string.find(w, "^%d+%.?%d*%s*s$") and tonumber(string.match(w, "^[%d%.]+")) > 0 then return "wait" end end
+                return "ready"
+            end
         end
     end
-    Combat.equip(char, wasDry) -- a segunda tentativa pode ter guardado a arma: aperta de novo
+    return nil
 end
 
--- Pecas visiveis presas ao personagem (a arma na mao entra na conta).
-function Combat.shown(char)
-    local set = {}
-    for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") and (d.Transparency or 0) < 0.95 then set[d] = true end
-    end
-    return set
+-- Arma do slot na mao? (nil: sem personagem)
+function Combat.armed(slot)
+    local char = World.character()
+    if not char then return nil end
+    local out = char:GetAttribute(NAMES.GrimoireOut)
+    local grimoire = out ~= nil and out ~= "" and out ~= false
+    if slot == "2" then return grimoire end
+    return not grimoire and char:FindFirstChildOfClass("Tool") ~= nil
 end
 
--- Aperta a tecla do slot uma vez por vida, ou de novo com `force`. Se alguma peca que estava firme no personagem sumir, a
--- tecla guardou a arma em vez de sacar: aperta outra vez.
-function Combat.equip(char, force)
+-- Saca a arma do slot. A mesma tecla tambem guarda, entao com a arma na mao ela nunca e apertada. Se a tecla nao muda a
+-- leitura duas vezes (cena, dialogo ou atualizacao do jogo), espera mais; e golpe acertando prova que a arma esta na mao.
+function Combat.draw(char)
     local slot = Combat.parts(Combat.setup())
-    if not SLOT_KEYS[slot] or not force and Combat.held.char == char and Combat.held.slot == slot then return end
-    local before = Combat.shown(char)
-    task.wait(0.3)
-    local now = Combat.shown(char)
-    for p in pairs(before) do if not now[p] then before[p] = nil end end -- efeito passageiro do golpe
-    Input.key(SLOT_KEYS[slot])
-    task.wait(0.4)
-    now = Combat.shown(char)
-    for p in pairs(before) do
-        if not now[p] then
-            Input.key(SLOT_KEYS[slot])
-            task.wait(0.4)
-            break
-        end
+    if not SLOT_KEYS[slot] then return end
+    local held = Combat.held
+    local mine = held.char == char and held.slot == slot
+    if Combat.armed(slot) then
+        Combat.blind = 0
+        return
     end
-    Combat.held = { char = char, slot = slot }
-    Combat.mastery = nil -- a barra e de cada arma
+    if mine and os.clock() - held.at < (Combat.blind >= 2 and 20 or 3) then return end
+    if os.clock() - Combat.hitAt < 20 and mine or Quest.talking or Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then return end
+    Combat.presses += 1
+    Input.key(SLOT_KEYS[slot])
+    local limit = os.clock() + 1.5
+    repeat task.wait(0.1) until Combat.armed(slot) or os.clock() > limit
+    if not Combat.armed(slot) then Combat.blind += 1 end
+    Combat.held = { char = char, slot = slot, at = os.clock() }
 end
 
--- Quanto a barra Mastery subiu desde a ultima leitura; nil se ela nao existe.
+-- Quanto a maestria subiu desde a ultima leitura (so sobe com golpe seu); nil se ela nao existe.
 function Combat.gain()
-    local cur = Logic.vital(Screen.value(NAMES.Mastery, "Bar") or "")
-    local last = Combat.mastery
-    Combat.mastery = cur
+    local n = NAMES.MasteryXp
+    local cur, rank = LocalPlayer:GetAttribute(n[2]), LocalPlayer:GetAttribute(n[1])
+    if type(cur) == "number" then
+        cur += tonumber(LocalPlayer:GetAttribute(n[4])) or 0
+        rank = (tonumber(rank) or 0) + (tonumber(LocalPlayer:GetAttribute(n[3])) or 0)
+    else
+        cur, rank = Logic.vital(Screen.value(NAMES.Mastery, "Bar") or ""), 0
+    end
+    local last, lastRank = Combat.mastery, Combat.rank
+    Combat.mastery, Combat.rank = cur, rank
     if not cur then return nil end
-    if not last or cur == last then return 0 end
+    if not last or cur == last and rank == lastRank then return 0 end
     return cur > last and cur - last or 1 -- subiu de nivel: a barra recomeca
 end
 
-function Combat.hit(target, char)
+-- Pedido de ataque do jogo; nil se a atualizacao mudou o lugar dele.
+function Combat.remote()
+    local r = Combat.attackRemote
+    if r and r.Parent then return r end
+    r = game:GetService("ReplicatedStorage")
+    for _, name in ipairs(NAMES.Attack) do r = r and r:FindFirstChild(name) end
+    Combat.attackRemote = r and r:IsA("RemoteEvent") and r or nil
+    return Combat.attackRemote
+end
+
+function Combat.way() return CONFIG.Combat.Way ~= "Click" and Combat.remote() and "Remote" or "Click" end
+
+function Combat.hit(target)
     Combat.clicks += 1
-    local tool = char:FindFirstChildOfClass("Tool")
-    if tool then tool:Activate() end
+    if Combat.way() == "Remote" then
+        Combat.remote():FireServer()
+        return
+    end
     if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
         local b = Screen.findButton({ "attack", "atacar", "ataque", "m1" })
         if b then Input.press(b) end
@@ -1817,11 +1923,16 @@ end
 function Combat.skills(dist, target)
     if not CONFIG.Combat.Skills or dist > CONFIG.Combat.SkillRange then return end
     for _, k in ipairs({ "Z", "X", "C", "V", "E", "B", "G" }) do
-        if CONFIG.Combat.SkillKeys[k] and os.clock() >= (Combat.nextSkill[k] or 0) then
-            Combat.nextSkill[k] = os.clock() + CONFIG.Combat.SkillInterval
+        local state = CONFIG.Combat.SkillKeys[k] and os.clock() >= (Combat.nextSkill[k] or 0) and (Combat.skillState(k) or "unknown")
+        if state == "wait" and os.clock() - (Combat.castAt[k] or os.clock()) > 30 then state = "unknown" end -- nenhuma medida demora tanto
+        if state == "ready" or state == "unknown" then
+            Combat.nextSkill[k] = os.clock() + (state == "ready" and CONFIG.Combat.SkillInterval or math.max(CONFIG.Combat.SkillInterval, 5))
             Input.aim(target.root.Position)
             Input.key(k)
+            Combat.casts, Combat.castAt[k], Combat.lastCast = Combat.casts + 1, os.clock(), os.clock()
             return
+        elseif state then
+            Combat.nextSkill[k] = os.clock() + (state == "locked" and 20 or 0.4)
         end
     end
 end
@@ -1837,7 +1948,7 @@ function Combat.hold(target, hum, root)
             Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
             Move.goal, Move.follow = nil, target.root
         end
-        Move.offset = Combat.STANCES[st].offset()
+        Move.offset, Move.upright = Combat.STANCES[st].offset(), Combat.STANCES[st].upright == true
         return math.max(Move.offset.Magnitude + 3, CONFIG.Combat.Range)
     end
     local pos = target.root.Position
@@ -1854,7 +1965,7 @@ end
 -- probe: mob que talvez nem possa apanhar. Se o ataque ja funcionou antes, desiste dele em vez de trocar o ataque.
 function Combat.fight(target, maxTime, alive, probe)
     local started, lastHp, last = os.clock(), target.hum.Health, os.clock()
-    local lastHit, nextHit, farSince, retried, attacked = os.clock(), 0, os.clock(), false, false
+    local lastHit, nextHit, farSince, attacked = os.clock(), 0, os.clock(), false
     local result = "parado"
     Combat.mastery = nil
     State.hint = nil
@@ -1868,7 +1979,7 @@ function Combat.fight(target, maxTime, alive, probe)
         if Combat.lowHealth(hum) then result = "vida"; break end
         if os.clock() - started > maxTime then result = "tempo"; break end
         if Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then lastHit = os.clock() end -- cena da historia: ninguem apanha
-        Combat.equip(char)
+        Combat.draw(char)
         local reach = Combat.hold(target, hum, root)
         local dist = (target.root.Position - root.Position).Magnitude
         local id = Combat.setup()
@@ -1878,10 +1989,10 @@ function Combat.fight(target, maxTime, alive, probe)
         last = os.clock()
         if dist <= reach then
             if farSince then lastHit, farSince = os.clock(), nil end
-            sc.t += step
+            if os.clock() - Combat.lastCast >= Combat.CAST then sc.t += step end
             if os.clock() >= nextHit then
                 nextHit, attacked = os.clock() + CONFIG.Combat.Interval, true
-                Combat.hit(target, char)
+                Combat.hit(target)
             end
             Combat.skills(dist, target)
         else
@@ -1894,6 +2005,8 @@ function Combat.fight(target, maxTime, alive, probe)
             end
         end
         local gain, dropped = Combat.gain(), target.hum.Health < lastHp
+        local casting = os.clock() - Combat.lastCast < Combat.CAST
+        if casting then lastHit += step end
         lastHp = target.hum.Health
         if gain and gain > 0 then
             Combat.foreign = 0
@@ -1901,22 +2014,18 @@ function Combat.fight(target, maxTime, alive, probe)
             Combat.foreign += 1 -- o mob perdeu vida e a barra nao subiu: foi outro jogador, ou a maestria esta no maximo
         end
         if gain and gain > 0 or dropped and (gain == nil or Combat.foreign > 30) then
-            sc.hits, sc.dry, lastHit, retried = sc.hits + 1, nil, os.clock(), false
+            if not casting then sc.hits, sc.dry, lastHit = sc.hits + 1, nil, os.clock() end
             Combat.hits += 1
+            if not Combat.armed(Combat.parts(id)) then Combat.hitAt = os.clock() end
         elseif dist <= reach and os.clock() - lastHit > (probe and Combat.hits > 0 and 4 or Combat.DRY) then
             if probe and Combat.hits > 0 then result = "imune"; break end
-            if not retried then
-                retried = true
-                Combat.equip(char, true)
-            else
-                if Combat.calibrated then Combat.score = { [id] = sc } end -- a posicao salva parou de servir: mede tudo de novo
-                sc.dry, retried = true, false
-                Combat.advance(char)
-            end
+            if Combat.calibrated then Combat.score = { [id] = sc } end -- a posicao salva parou de servir: mede tudo de novo
+            sc.dry = true
+            Combat.advance()
             lastHit = os.clock()
         end
         if not Combat.calibrated and Combat.id == id and sc.t >= Combat.TRY and not sc.dry then
-            Combat.advance(char)
+            Combat.advance()
             lastHit = os.clock()
         end
         task.wait(0.05)
@@ -2050,6 +2159,7 @@ end
 -- direcoes, ve para que lado o numero cai e segue por ali, corrigindo a cada trecho.
 ------------------------------------------------------------------------------------------------
 local Nav = {}
+Quest.compass = function() return Nav.distance() end
 
 function Nav.distance()
     local l = Nav.label
@@ -2129,6 +2239,12 @@ function Nav.approach(stopAt, alive)
 end
 
 function Nav.go(stopAt, alive)
+    local pos = Quest.target(State.tracked)
+    if pos and Move.to(pos, stopAt, alive) then
+        Move.stop()
+        return true
+    end
+    if not alive() then return false end
     local ok, why = Nav.approach(stopAt, alive)
     Move.stop()
     return ok, why
@@ -2137,15 +2253,15 @@ end
 -- O jogo carrega os prompts do mapa inteiro e 1 m da bussola e 1 stud (medido), entao o alvo e o prompt que esta na
 -- distancia do marcador. Devolve o prompt e o erro. story: so objetos da historia.
 function Nav.match(from, skip, story)
-    local d = Nav.distance()
-    if not d then return nil end
-    local best, bestErr = nil, math.max(3, d * 0.01)
+    local d, at = Nav.distance(), Quest.target(State.tracked)
+    if not d and not at then return nil end
+    local best, bestErr = nil, at and 15 or math.max(3, d * 0.01)
     local openWorld = workspace:FindFirstChild("OpenWorld") -- lenha, fogueira e outros oficios
     local stories = story and workspace:FindFirstChild("StoryObjects") or nil
     for prompt in pairs(World.prompts) do
         local p = prompt.Enabled and not skip[prompt] and World.promptPos(prompt)
         if p and not (openWorld and prompt:IsDescendantOf(openWorld)) and not (stories and not prompt:IsDescendantOf(stories)) then
-            local err = math.min(math.abs((p - from).Magnitude - d), math.abs(flatDist(p, from) - d))
+            local err = at and (p - at).Magnitude or math.min(math.abs((p - from).Magnitude - d), math.abs(flatDist(p, from) - d))
             if err < bestErr then best, bestErr = prompt, err end
         end
     end
@@ -2282,8 +2398,9 @@ function Track.nearestMob(obj, maxDist)
     end
     local maxMisses = obj.cur and 1 or 4 -- sem contador na tela, um abate so nao prova que o mob e o errado
     for _, m in ipairs(World.hostiles(root.Position, maxDist or 150)) do
-        if (Track.misses[obj.key .. "/" .. Logic.key(m.model.Name)] or 0) < maxMisses and (State.skipMob[m.model] or 0) <= os.clock()
-            and not (obj.kind == "other" and World.isNamed(m.model, { obj.subject })) then -- quem precisa ser libertado nao e alvo
+        local attacker = m.dist <= 30 and LocalPlayer:GetAttribute(NAMES.InCombat) == true -- quem esta batendo sempre e alvo
+        if (attacker or (Track.misses[obj.key .. "/" .. Logic.key(m.model.Name)] or 0) < maxMisses) and (State.skipMob[m.model] or 0) <= os.clock()
+            and not (obj.kind ~= "kill" and World.isNamed(m.model, { obj.subject })) then -- quem precisa ser libertado nao e alvo
             return m
         end
     end
@@ -2430,6 +2547,69 @@ function Track.other(obj)
     Track.fail(obj, "Essa etapa talvez precise ser feita na mão: " .. obj.text)
 end
 
+-- Quem ameaca o protegido: mobs em volta dele e quem estiver em cima do jogador, o mais perto primeiro.
+function Track.threat(obj, center, radius)
+    local _, _, root = World.character()
+    if not root then return nil end
+    local escort = Quest.escort()
+    for _, m in ipairs(World.hostiles(root.Position, 200)) do
+        if (m.dist <= 35 or center and (m.root.Position - center).Magnitude <= radius) and (State.skipMob[m.model] or 0) <= os.clock()
+            and not Logic.hasWords(obj.text, m.model.Name) and not (escort and escort.name and World.isNamed(m.model, { escort.name })) then
+            return m
+        end
+    end
+    return nil
+end
+
+-- Proteger, defender, escoltar: vai ate o protegido, fala com quem comeca a escolta e mata todo mob que chegar perto.
+-- Aqui abate nenhum "nao conta": quem ataca e sempre alvo, ate a etapa mudar.
+function Track.defend(obj)
+    local alive = Track.alive(obj)
+    local g = Track.guard
+    if not g or g.key ~= obj.key then
+        g = { key = obj.key, start = -999, threat = -999, since = os.clock() }
+        Track.guard = g
+    end
+    local escort = Quest.escort()
+    local center = Quest.target(obj) or escort and escort.pos
+    local radius = (escort and escort.radius or 36) + 15
+    local mob = Track.threat(obj, center, radius)
+    if mob then
+        local name = mob.model.Name
+        g.threat, State.hint, State.status = os.clock(), nil, "Defendendo de " .. name
+        if mob.dist > 25 and not Move.to(mob.root.Position, 12, alive) then
+            State.skipMob[mob.model] = os.clock() + 15
+            return
+        end
+        local result = Combat.fight(mob, 90, alive)
+        g.threat = os.clock()
+        if result == "abate" then State.kills += 1 elseif result == "tempo" then State.skipMob[mob.model] = os.clock() + 15 end
+        return
+    end
+    local function calm() return alive() and Track.threat(obj, center, radius) == nil end
+    local _, _, root = World.character()
+    if not root then return end
+    if center and (root.Position - center).Magnitude > 20 or not center and (Nav.distance() or 0) > 20 then
+        State.status = "Indo até quem precisa de defesa"
+        local ok, why
+        if center then ok = Move.to(center, 12, calm) else ok, why = Nav.go(12, calm) end
+        if not ok and calm() then Track.fail(obj, why or "Não consegui chegar em quem precisa de defesa") end
+        return
+    end
+    local prompt = os.clock() - g.start > 45 and os.clock() - g.threat > 20 and World.nearestPrompt(center or root.Position, 45)
+    if prompt then
+        g.start = os.clock()
+        State.status = "Começando a defesa"
+        if Move.to(World.promptPos(prompt), 6, calm) then
+            Quest.dialog(prompt, Farm.alive, function() return Track.changed(obj) end, 4)
+        end
+        return
+    end
+    State.status = "Protegendo: esperando os mobs"
+    if os.clock() - math.max(g.since, g.start, g.threat) > 40 then State.hint = "Nenhum mob apareceu na defesa. Se ela não começou, fale com o NPC uma vez." end
+    Farm.wait(0.3)
+end
+
 function Track.run(obj)
     if Track.key ~= obj.key then Track.key, State.hint = obj.key, nil end
     Track[obj.kind](obj)
@@ -2476,6 +2656,20 @@ function Farm.search(targets, root)
     end)
 end
 
+-- Sem missao para fazer agora, mas com mob batendo: revida em vez de ficar parado apanhando.
+function Farm.fightBack(root)
+    if LocalPlayer:GetAttribute(NAMES.InCombat) ~= true then return false end
+    for _, mob in ipairs(World.hostiles(root.Position, 25)) do
+        if (State.skipMob[mob.model] or 0) <= os.clock() then
+            State.status = "Revidando " .. mob.model.Name
+            local result = Combat.fight(mob, 40, Farm.alive)
+            if result == "abate" then State.kills += 1 elseif result == "tempo" then State.skipMob[mob.model] = os.clock() + 30 end
+            return true
+        end
+    end
+    return false
+end
+
 function Farm.step()
     if CONFIG.Safety.StopAfterMin > 0 and os.clock() - State.farmStart > CONFIG.Safety.StopAfterMin * 60 then
         Farm.set(false)
@@ -2497,6 +2691,8 @@ function Farm.step()
     })
     if action == "REST" then
         Farm.rest(hum, root)
+    elseif (action == "BLOCKED" or action == "WAIT_REPEAT") and Farm.fightBack(root) then
+        State.hint = nil
     elseif action == "FIGHT" then
         Farm.fight(targets, root)
     elseif action == "SEARCH" then
@@ -2745,9 +2941,17 @@ function Farm.report()
         add("\n== %s (%d)", title, #items)
         for i = 1, math.min(#items, max) do table.insert(out, items[i]) end
     end
-    local function attributes(inst)
+    local long = { ActiveQuests = 500, EscortReady = 200, SkillLevels = 200, QuestGuide = 200 }
+    local noise = { "^QuestDone_", "Tree", "Upg", "^Audio", "^Cooking", "^Crafting", "^Fishing", "^Harvest", "^Mining", "^Guild", "^AdReward", "^Emotes",
+        "^EquippedTitle", "^Broom", "^Flight", "^GrimoireS", "^Codes$", "^Appearance", "^Battlepass$", "^Missions$", "^PaidRandom", "Enabled$", "^Dash" }
+    -- short: so o que diz algo (o jogador tem mais de 300 atributos, quase todos zerados)
+    local function attributes(inst, short)
         local list = {}
-        for k, v in pairs(inst:GetAttributes()) do table.insert(list, k .. "=" .. string.sub(tostring(v), 1, 60)) end
+        for k, v in pairs(inst:GetAttributes()) do
+            local skip = short and (v == false or v == 0 or v == "")
+            for _, p in ipairs(noise) do skip = skip or short and string.find(k, p) ~= nil end
+            if not skip then table.insert(list, k .. "=" .. string.sub(tostring(v), 1, long[k] or 60)) end
+        end
         table.sort(list)
         return table.concat(list, " | ")
     end
@@ -2766,6 +2970,11 @@ function Farm.report()
         CONFIG.Move.Mode, CONFIG.Move.FlySpeed, State.status, tostring(State.hint))
     add("Ataque: %s | calibrado: %s | cliques %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
+    add("Arma: na mao %s | tecla do slot apertada %d vezes%s | ataque por %s | pedido de ataque do jogo %s", tostring(Combat.armed(Combat.parts(Combat.setup()))),
+        Combat.presses, Combat.blind >= 2 and " (nao mudou a leitura)" or "", Combat.way() == "Remote" and "pedido do jogo" or "clique", Combat.remote() and "achado" or "NAO achado")
+    local skills = {}
+    for _, k in ipairs({ "Z", "X", "C", "V", "E" }) do table.insert(skills, k .. "=" .. tostring(Combat.skillState(k))) end
+    add("Skills: %s | usadas %d", table.concat(skills, " "), Combat.casts)
     add("Vida: Humanoid %s | barra %s | Mastery %s", hum and ("%d/%d"):format(hum.Health, hum.MaxHealth) or "morto",
         tostring(Screen.value(NAMES.Vitals, "Health")), tostring(Screen.value(NAMES.Mastery, "Bar")))
     local q = State.quest
@@ -2773,6 +2982,10 @@ function Farm.report()
     local tr = Quest.readTracked()
     add("Rastreada: %s | bussola: %s m | ultima opcao de dialogo: %s", tr and ("%s [%s] %s/%s"):format(tr.text, tr.kind,
         tostring(tr.cur), tostring(tr.max)) or "nenhuma", tostring(Nav.distance()), tostring(State.lastChoice))
+    local at, escort = Quest.target(tr), Quest.escort()
+    add("Alvo dado pelo jogo: %s | texto '%s' | guia %s | escolta %s", at and ("%.0f, %.0f, %.0f"):format(at.X, at.Y, at.Z) or "nao usado",
+        tostring(LocalPlayer:GetAttribute(NAMES.QuestText)), tostring(LocalPlayer:GetAttribute("QuestGuide")),
+        escort and ("%s, raio %s, posicao %s"):format(tostring(escort.name), tostring(escort.radius), tostring(escort.pos)) or "nenhuma")
     add("Escolhas apertadas: %s", #Input.log > 0 and table.concat(Input.log, " | ") or "nenhuma")
     section("Teste das posicoes", Combat.log, 16)
     if #Spy.lines > 0 then section("Pedidos gravados no ataque manual", Spy.lines, 60) end
@@ -2782,7 +2995,7 @@ function Farm.report()
         add("atributos: %s", attributes(char))
         add("filhos: %s", children(char))
     end
-    add("atributos do jogador: %s", attributes(LocalPlayer))
+    add("atributos do jogador: %s", attributes(LocalPlayer, true))
     local mob = World.hostiles(from, 2000)[1]
     if mob then
         add("\n== Mob mais perto: %s | vida %d/%d | %d st", mob.model.Name, mob.hum.Health, mob.hum.MaxHealth, mob.dist)
@@ -3320,11 +3533,11 @@ function UI.build()
     slider(atk, "Tempo entre golpes", CONFIG.Combat, "Interval", 0.1, 1, 0.05, " s")
     slider(atk, "Alcance do golpe", CONFIG.Combat, "Range", 4, 20, 1, " st")
     label(atk, "Slot de ataque", 13, C.text, MEDIUM, { Size = UDim2.new(1, 0, 0, 16), LayoutOrder = nextOrder() })
-    choice(atk, "Slot", { { "Auto", "Auto" }, { "None", "Nenhum" }, { "1", "1 (arma)" }, { "2", "2 (grimório)" } }, CONFIG.Combat, "Slot", Combat.recalibrate)
+    choice(atk, "Slot", { { "2", "2 (grimório)" }, { "1", "1 (arma)" }, { "None", "Não sacar" } }, CONFIG.Combat, "Slot", Combat.recalibrate)
     local sk = card(combat, "Skills")
     toggle(sk, "Usar skills", "Aperta as teclas marcadas durante a luta", CONFIG.Combat, "Skills")
     chips(sk, { "Z", "X", "C", "V", "E", "B", "G" }, CONFIG.Combat.SkillKeys, 7, 13)
-    slider(sk, "Repetir cada skill a cada", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
+    slider(sk, "Pausa mínima entre usos da skill", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
     choice(fly, "Posição", { { "Above", "Em cima do mob" }, { "Side", "Do lado do mob" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
@@ -3354,7 +3567,7 @@ function UI.build()
     end)
     note(codes, function() return Codes.status end, C.gold)
     local rep = card(extras, "Relatório para ajustes")
-    note(rep, function() return "Se o ataque não acertar: aperte Gravar, bata num mob com a mão por 12 segundos e cole o resultado no chat." end)
+    note(rep, function() return "Aperte Gravar, bata num mob com a mão e use as skills por 12 segundos, e cole o resultado no chat." end)
     action(rep, "Gravar meu ataque", function(b)
         if Spy.on then return end
         Farm.set(false)

@@ -1,6 +1,6 @@
 ---------------- testes da luta e das missoes com os nomes do relatorio da v3 ----------------
--- Pastas, placas, textos e distancias sao os medidos no jogo (PlaceVersion 2762). O alcance do golpe, o dano recebido e o
--- comportamento da tecla do slot sao inventados, um por caso, para exercitar o hub.
+-- Pastas, placas, textos, atributos, distancias, o pedido Attack e a tecla que saca e guarda sao os medidos no jogo (PlaceVersion
+-- 2762). O alcance do golpe, o dano recebido e o que derruba a leitura da arma sao inventados, um por caso, para exercitar o hub.
 local passed, failed = 0, 0
 local function check(name, ok, detail)
     if ok then passed += 1 else
@@ -45,18 +45,32 @@ end
 local function flat(n) return (string.gsub(tostring(math.floor(n)), "^(%d+)(%d%d%d)$", "%1,%2")) end
 
 -- luta: golpe do jogador, vida so na barra da tela e boss que se cura sozinho
-local F = { hp = 1700, points = 1000, zone = nil, dps = 0, toggle = true, hidden = false, hits = 0, down = 0 }
-local function setSlot(name)
-    F.slot = F.toggle and F.slot == name and nil or name
+local F = { hp = 1700, points = 1000, zone = nil, dps = 0, hits = 0, down = 0, casts = 0, slots = 0 }
+LocalPlayer:SetAttribute("MagicMastery", 31)
+LocalPlayer:SetAttribute("MagicMasteryXP", 1000)
+LocalPlayer:SetAttribute("CombatMastery", 1)
+LocalPlayer:SetAttribute("CombatMasteryXP", 0)
+local function wield(name) -- a mesma tecla saca e guarda
+    F.slot = name
     local char = LocalPlayer.Character
-    local blade = char:FindFirstChild("Blade")
-    if blade then blade:Destroy() end
-    if F.slot and not F.hidden then newPart("Blade", Vector3.zero, char) end
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool then tool:Destroy() end
+    char:SetAttribute("GrimoireOut", name == "Two" and not F.hidden and "Blade" or nil)
+    LocalPlayer:SetAttribute("GESkillbarAberta", name == "Two")
+    if name and not F.hidden then
+        tool = Instance.new("Tool")
+        tool.Name, tool.Parent = name == "Two" and "Blade Grimoire" or "Broadsword", char
+    end
 end
+local cast
 SIM.onKey = function(down, name)
     if not down then return end
     W.keys[name] = (W.keys[name] or 0) + 1
-    if name == "One" or name == "Two" then setSlot(name) end
+    if name == "One" or name == "Two" then
+        F.slots += 1
+        if not F.locked then wield(F.slot ~= name and name or nil) end
+    end
+    if name == "Z" or name == "X" then cast(name) end
     if name == "Space" and F.scene and F.scene.Visible then F.scene.Visible = false end
 end
 local function hurt(m, damage, mine)
@@ -67,6 +81,7 @@ local function hurt(m, damage, mine)
         F.points += damage
         if F.points >= 1279 then F.points -= 1279 end
         mastery.Text = flat(F.points) .. "/1,279"
+        LocalPlayer:SetAttribute("MagicMasteryXP", F.points)
         d.at, d.mine = SIM.time, true
     end
     if d.hum.Health > 0 then return end
@@ -74,22 +89,22 @@ local function hurt(m, damage, mine)
     if F.onKill then F.onKill(m.Name, d.mine, m) end
     task.delay(4, function() m:Destroy(); if d.back ~= false then W.spawnMob(d.kind, d.home, d.hp) end end)
 end
-SIM.onMouseDown = function(x, y)
-    for _, g in ipairs(guiAt(x, y - 58)) do
-        if g:IsA("GuiButton") then g.Activated:Fire(); return end
+local function aimedMob(reach)
+    local me = root()
+    local best, bestD = nil, reach
+    for m in pairs(W.mobs) do
+        local d = me and (m.PrimaryPart.Position - me.Position).Magnitude
+        if d and d < bestD then best, bestD = m, d end
     end
+    if not best then return nil end
+    local way = best.PrimaryPart.Position - me.Position
+    return best, way, (me.CFrame.LookVector - way.Unit).Magnitude < 0.35
+end
+local function swing() -- o servidor decide quem apanha pela posicao e pela frente do personagem
     if F.slot ~= "Two" or F.scene and F.scene.Visible or F.last and SIM.time - F.last < 0.3 then return end
     F.last = SIM.time
-    local me = root()
-    if not me then return end
-    local best, bestD = nil, 9
-    for m in pairs(W.mobs) do
-        local d = (m.PrimaryPart.Position - me.Position).Magnitude
-        if d < bestD then best, bestD = m, d end
-    end
+    local best, way, aimed = aimedMob(9)
     if not best then return end
-    local way = best.PrimaryPart.Position - me.Position
-    local aimed = (me.CFrame.LookVector - way.Unit).Magnitude < 0.35
     local zone = way.Y < -4 and "Above" or way.Y < -2 and "Low" or "Side"
     local chance = F.zone == nil and 1 or F.zone[zone] or 0
     if aimed then F.luck = (F.luck or 0) + chance end -- erra na proporcao certa, sem sorteio
@@ -99,6 +114,38 @@ SIM.onMouseDown = function(x, y)
         if way.Y < -2 then F.down += 1 end
         hurt(best, 28, true)
     end
+end
+local cooldown = { Z = 10, X = 15 } -- medidos no video
+local ready = {}
+function cast(name)
+    if F.slot ~= "Two" or SIM.time < (ready[name] or 0) then return end
+    local best = aimedMob(25)
+    if not best or F.zone and next(F.zone) == nil then return end
+    ready[name] = SIM.time + cooldown[name]
+    F.casts += 1
+    hurt(best, 150, true)
+end
+local core = Instance.new("Folder")
+core.Name, core.Parent = "Rep_Core", service("ReplicatedStorage")
+local attack
+do
+    local remotes, combat = Instance.new("Folder"), Instance.new("Folder")
+    remotes.Name, remotes.Parent = "Remotes", core
+    combat.Name, combat.Parent = "Combat", remotes
+    attack = Instance.new("RemoteEvent")
+    attack.Name, attack.Parent = "Attack", combat
+    INST[attack].extra.FireServer = function(_, ...)
+        F.fired = (F.fired or 0) + 1
+        F.args = math.max(F.args or 0, select("#", ...))
+        if not F.deaf then swing() end
+    end
+end
+SIM.onMouseDown = function(x, y)
+    for _, g in ipairs(guiAt(x, y - 58)) do
+        if g:IsA("GuiButton") then g.Activated:Fire(); return end
+    end
+    F.mouse = (F.mouse or 0) + 1
+    swing()
 end
 local lowest = 1700
 service("RunService").Heartbeat:Connect(function(dt)
@@ -178,33 +225,53 @@ T.Farm.set(false)
 local function arena(name, o)
     T.Farm.set(false)
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
-    F.zone, F.toggle, F.hidden, F.dps, F.hp, F.hits, F.down, F.slot = o.zone, o.toggle ~= false, o.hidden == true, 0, 1700, 0, 0, nil
-    local blade = LocalPlayer.Character:FindFirstChild("Blade")
-    if blade then blade:Destroy() end
-    if o.armed then setSlot("Two") end
+    F.zone, F.hidden, F.locked, F.deaf, F.dps, F.hp, F.hits, F.down = o.zone, o.hidden, o.locked, o.deaf, 0, 1700, 0, 0
+    wield(o.armed and "Two" or nil)
+    F.slots, F.casts, F.mouse, ready = 0, 0, 0, {}
     boss = W.spawnMob("Rogue Mage", Vector3.new(700, 3, 560), 50000)
     root().CFrame = CFrame.new(Vector3.new(690, 3, 560))
     goal("Defeat the Rogue Mage", bossPos)
     T.Combat.recalibrate()
-    T.Combat.log, T.Combat.foreign = {}, 0
+    T.Combat.log, T.Combat.foreign, T.Combat.held, T.Combat.blind, T.Combat.hitAt, T.Combat.nextSkill = {}, 0, {}, 0, -99, {}
+    C.Combat.Way = "Remote"
     runSim(1)
     T.Farm.set(true)
     runSim(o.time or 40)
-    local detail = C.Combat.Best .. " | " .. F.hits .. " acertos | " .. table.concat(T.Combat.log, " ; ")
+    local detail = C.Combat.Best .. " | " .. F.hits .. " acertos | " .. F.slots .. " sacadas | " .. F.casts .. " skills | " .. table.concat(T.Combat.log, " ; ")
     return detail
 end
 local d = arena("lado", { zone = { Side = 1 } })
 check("so acerta de lado: descobre", C.Combat.Best == "2/Side" and F.hits > 30, d)
-d = arena("fraco", { zone = { Above = 0.25, Side = 1, Low = 0.4 } })
+d = arena("fraco", { zone = { Above = 0.2, Side = 1, Low = 0.3 } })
 check("em cima erra muito: fica com a posicao que mais acerta", C.Combat.Best == "2/Side", d)
 d = arena("igual", { zone = { Above = 0.9, Side = 1, Low = 0.9 } })
+check("primeira posicao boa: nem testa as outras", #T.Combat.log == 1, d)
 check("quase igual: fica em cima, olhando para baixo", C.Combat.Best == "2/Above", d)
-d = arena("armado", { armed = true, time = 12 })
-check("arma ja na mao: a tecla guardou, o hub saca de novo", F.slot == "Two" and F.hits > 15, d)
-d = arena("escondido", { armed = true, hidden = true, time = 14 })
-check("arma guardada sem dar para ver: percebe pela falta de acerto", F.hits > 15, d)
-d = arena("sem alternar", { toggle = false, time = 12 })
-check("tecla que so saca", F.hits > 20, d)
+-- a tecla do slot: a v4 sacava e guardava sem parar
+d = arena("guardada", { time = 40 })
+check("arma guardada: saca uma vez so e bate", F.slots == 1 and F.slot == "Two" and F.hits > 60, d)
+check("usa as skills assim que recarregam", F.casts >= 6, d)
+check("pedido de ataque do jogo, sem argumentos e sem mexer no mouse", F.fired > 0 and F.args == 0 and F.mouse == 0, F.args)
+d = arena("armado", { armed = true, time = 20 })
+check("arma ja na mao: nunca aperta a tecla", F.slots == 0 and F.hits > 25, d)
+d = arena("espada", { time = 1 })
+T.Farm.set(false)
+wield("One")
+F.slots = 0
+T.Farm.set(true)
+runSim(12)
+check("espada na mao: troca para o grimorio", F.slots == 1 and F.slot == "Two" and F.hits > 10, F.slots)
+d = arena("ilegivel", { hidden = true, time = 40 })
+check("leitura da arma quebrada: os acertos mostram que ela esta na mao", F.slots <= 2 and F.hits > 30, d)
+d = arena("ilegivel e nada acerta", { hidden = true, zone = {}, time = 60 })
+check("sem leitura e sem acerto: nao fica sacando e guardando", F.slots <= 5, d)
+d = arena("travada", { locked = true, time = 10 })
+F.locked = nil
+local before = F.hits
+runSim(30)
+check("tecla ignorada no comeco: tenta de novo e bate", before == 0 and F.slot == "Two" and F.hits > 10, d)
+d = arena("surdo", { deaf = true, time = 60 })
+check("pedido do jogo sem efeito: passa para o clique", C.Combat.Way == "Click" and F.hits > 30, d)
 
 -- 3) outro jogador batendo no mesmo mob nao engana a medida
 local ally = service("RunService").Heartbeat:Connect(function() if W.mobs[boss] and SIM.time % 0.5 < 0.034 then hurt(boss, 40, false) end end)
@@ -215,7 +282,10 @@ ally:Disconnect()
 -- 4) painel do jogo cobrindo a tela toda
 local cover = place(ui("Frame", main), 0, -58, 1280, 720)
 cover.Active = true
-d = arena("painel", { time = 10 })
+d = arena("painel", { time = 10, deaf = true })
+C.Combat.Way = "Click"
+T.Combat.recalibrate()
+runSim(10)
 check("painel por cima da tela nao cala o ataque", F.hits > 10, d)
 cover.Visible = false
 
@@ -223,7 +293,8 @@ cover.Visible = false
 d = arena("cena", { time = 32 })
 F.scene = place(ui("TextButton", main, "CUT  (SPACE)"), 900, 600, 120, 30)
 F.scene.Activated:Connect(function() F.scenePresses = (F.scenePresses or 0) + 1; if F.scenePresses >= 3 then F.scene.Visible = false end end)
-local best, before = C.Combat.Best, F.hits
+local best
+best, before = C.Combat.Best, F.hits
 runSim(12)
 check("pula a cena e volta a bater", not F.scene.Visible and F.hits > before + 10, F.scenePresses)
 check("a cena nao estraga a calibragem", C.Combat.Best == best and T.Combat.calibrated, C.Combat.Best)
@@ -307,8 +378,102 @@ check("NPC com outro nome: acha pela distancia da bussola", ok, why)
 check("e vai direto, sem ficar rodando", tonumber(string.match(why, "^%d+")) < 45, why)
 check("so interagiu de perto", not F.far, F.far)
 
+-- 8b) "Protect the knights' supply wagon": a cena do relatorio da v4. O jogo da a posicao no atributo QuestAlvo; os mobs so
+-- aparecem depois de falar com o cavaleiro e batem no jogador e na carroca.
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+local wagon = Vector3.new(-600, 3, -20)
+local aldric = object(stories, "C1_KnightAldric", "Knight Aldric", "Talk", wagon + Vector3.new(8, 0, 0))
+local ally = W.spawnMob("Knight", wagon + Vector3.new(-6, 0, 4), 900)
+local wave, slain, started = 0, 0, 0
+local wagonHp = 1000
+local function nextWave()
+    wave += 1
+    for i = 1, 4 do W.mobs[W.spawnMob("Bandit Raider", wagon + Vector3.new(i * 7 - 18, 0, 26), 300)].back = false end
+end
+F.onKill = function(name)
+    if name ~= "Bandit Raider" then return end
+    slain += 1
+    if slain == 12 then
+        LocalPlayer:SetAttribute("QuestAlvo", nil)
+        goal(nil)
+    elseif slain % 4 == 0 then
+        task.delay(6, nextWave)
+    end
+end
+F.onPrompt = function(p)
+    if p ~= aldric then wrong += 1; return end
+    started += 1
+    p.Enabled = false
+    task.delay(2, nextWave)
+end
+local siege = service("RunService").Heartbeat:Connect(function(dt)
+    for m in pairs(W.mobs) do
+        if m.Name == "Bandit Raider" and (m.PrimaryPart.Position - wagon).Magnitude < 40 then
+            wagonHp -= 4 * dt
+            LocalPlayer:SetAttribute("InCombat", true)
+        end
+    end
+end)
+wrong, F.dps, F.zone = 0, 20, nil
+wield(nil)
+F.slots, F.hits, F.casts = 0, 0, 0
+C.Combat.Way = "Remote"
+T.Combat.recalibrate()
+LocalPlayer:SetAttribute("QuestAlvo", wagon)
+LocalPlayer:SetAttribute("QuestAlvoNome", "Protect the knights' supply wagon")
+LocalPlayer:SetAttribute("EscortReady", '{"Look":[-1,0,0.1],"Radius":36,"Name":"Knight Aldric","Pos":[-592,3,-20]}')
+goal("Protect the knights' supply wagon", function() return wagon end)
+runSim(1)
+tr = T.Quest.readTracked()
+check("proteger e uma missao de defesa", tr and tr.kind == "defend", tr and tr.kind)
+check("posicao vem do atributo do jogo", T.Quest.target(tr) == wagon)
+local escort = T.Quest.escort()
+check("le quem se protege", escort and escort.name == "Knight Aldric" and escort.radius == 36 and escort.pos.X == -592)
+T.Farm.set(true)
+t0 = SIM.time
+while quest.Visible and SIM.time - t0 < 240 do runSim(1) end
+check("defende a carroca ate o fim", slain == 12 and started == 1, ("%.0f s | %d abates | %d inicios | %s | %s"):format(SIM.time - t0, slain, started, S.status, tostring(S.hint)))
+check("na defesa: arma sacada uma vez, bate e usa skill", F.slots == 1 and F.hits > 20 and F.casts > 0, ("%d sacadas | %d acertos | %d skills"):format(F.slots, F.hits, F.casts))
+check("nao bate no cavaleiro protegido", W.mobs[ally] and W.mobs[ally].hum.Health == 900, W.mobs[ally] and W.mobs[ally].hum.Health)
+check("a carroca aguenta", wagonHp > 300, wagonHp)
+check("so falou com quem comeca a defesa", wrong == 0, wrong)
+T.Farm.set(false)
+siege:Disconnect()
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+LocalPlayer:SetAttribute("InCombat", false)
+LocalPlayer:SetAttribute("EscortReady", nil)
+
+-- texto da etapa traduzido e atributo em ingles: vale se a bussola concordar; atributo velho nao vale
+root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
+LocalPlayer:SetAttribute("QuestAlvo", "-600, 3, -20")
+goal("Proteja a carroça dos cavaleiros", function() return wagon end)
+runSim(1)
+check("texto traduzido: a bussola confirma a posicao", T.Quest.target(T.Quest.readTracked()) ~= nil)
+goal("Defeat the Rogue Mage", function() return Vector3.new(0, 3, 100) end)
+runSim(1)
+check("posicao de outra etapa nao engana", T.Quest.target(T.Quest.readTracked()) == nil)
+goal(nil)
+LocalPlayer:SetAttribute("QuestAlvo", nil)
+
+-- 8c) sem missao na tela e apanhando: revida so de quem esta em cima
+runSim(2)
+root().CFrame, W.moveTarget = CFrame.new(Vector3.new(0, 3, 0)), nil
+F.hits = 0
+local close = W.spawnMob("Bandit Mage", Vector3.new(12, 3, 0), 200)
+W.mobs[close].back = false
+local far = W.spawnMob("Bandit Mage", Vector3.new(150, 3, 0), 200)
+T.Farm.set(true)
+runSim(5)
+check("sem missao e sem briga: nao ataca ninguem", F.hits == 0 and S.status == "Esperando você", S.status)
+LocalPlayer:SetAttribute("InCombat", true)
+runSim(12)
+check("sem missao e apanhando: revida", W.mobs[close] == nil and W.mobs[far] and W.mobs[far].hum.Health == 200, F.hits .. " | " .. S.status)
+LocalPlayer:SetAttribute("InCombat", false)
+T.Farm.set(false)
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+
 -- 9) por nivel: pega a missao de nivel 60 longe, mata os 10 e repete
-C.Farm.Mode, F.zone, F.dps, F.toggle = "Auto", nil, 0, true
+C.Farm.Mode, F.zone, F.dps = "Auto", nil, 0
 goal(nil)
 for i = 1, 10 do W.spawnMob("Bandit Elite", Vector3.new(-1300 + i * 12, 3, 400), 480) end
 W.spawnMob("Bandit Mage", Vector3.new(20, 3, 20), 404)

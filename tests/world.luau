@@ -220,6 +220,19 @@ function W.damage(m)
     end)
 end
 
+-- Arma na mao como no relatorio da v4: Tool no personagem e, no grimorio, o atributo GrimoireOut.
+function W.wield(slot)
+    W.slot = slot
+    local char = LocalPlayer.Character
+    if not char then return end
+    local old = char:FindFirstChildOfClass("Tool")
+    if old then old:Destroy() end
+    char:SetAttribute("GrimoireOut", slot == "Two" and "Blade" or nil)
+    if not slot then return end
+    local tool = Instance.new("Tool")
+    tool.Name, tool.Parent = slot == "Two" and "Blade Grimoire" or "Broadsword", char
+end
+
 -- M1: caixa curta na frente do personagem, com recarga do servidor
 SIM.onMouseDown = function(x, y)
     local r = W.hubRect
@@ -249,7 +262,7 @@ SIM.onKey = function(down, name)
     if not down then return end
     W.keys[name] = (W.keys[name] or 0) + 1
     if W.onKey and W.onKey(name) then return end
-    if name == "One" or name == "Two" then W.slot = W.slot ~= name and name or nil end
+    if name == "One" or name == "Two" then W.wield(W.slot ~= name and name or nil) end
 end
 
 INST[workspace.CurrentCamera].extra.WorldToViewportPoint = function(_, p)
