@@ -19,8 +19,8 @@ local L = T.Logic
 check("config: tipo errado volta ao padrao", C.Combat.Range == 7, C.Combat.Range)
 check("config: valor valido e mantido", C.Farm.Mode == "Auto" and C.Safety.ResumeAt == 65, C.Safety.ResumeAt)
 check("config antiga: passa a colar no mob, so com M1, sem recuar e sem parar", C.Combat.Interval == 0.15 and C.Combat.Slot == "2" and C.Move.FlyPosition == "Glue"
-    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 7)
-check("config antiga: passa a teleportar", C.Move.Mode == "Teleport")
+    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 8)
+check("config antiga: voa rapido, sem teleporte, mouse livre e sem abrir bau", C.Move.Mode == "Fly" and C.Move.FlySpeed == 300 and C.Farm.FreeMouse == true and C.Farm.LootChests == false)
 C.Move.Mode = "Walk"
 C.Safety.RestBelow, C.Safety.ResumeAt, C.Safety.MaxDeaths = 30, 80, 4 -- opcoes que continuam na tela
 check("config: chave desconhecida some", C.Lixo == nil)
@@ -246,6 +246,7 @@ local kills = S.kills
 local chest = Instance.new("ProximityPrompt")
 chest.ObjectText = "Boss Chest"
 chest.Parent = newPart("Chest", Vector3.new(80, 3, 70), workspace)
+C.Farm.LootChests = true
 runSim(40)
 check("so mobs: mata os marcados", S.kills > kills)
 check("abre bau perto do abate", (W.chests or 0) >= 1)

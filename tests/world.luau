@@ -234,6 +234,7 @@ function W.wield(slot)
 end
 
 -- M1: caixa curta na frente do personagem, com recarga do servidor
+SIM.onMouseMove = function() W.mouseMoves = (W.mouseMoves or 0) + 1 end
 SIM.onMouseDown = function(x, y)
     local r = W.hubRect
     local hubGui = genv.__GrimoiresHub and genv.__GrimoiresHub.State.gui
@@ -245,6 +246,10 @@ SIM.onMouseDown = function(x, y)
             return
         end
     end
+    W.mouseClicks = (W.mouseClicks or 0) + 1
+    W.swing()
+end
+function W.swing()
     if W.needSlot and W.slot ~= W.needSlot or W.broken then return end
     if W.lastHit and SIM.time - W.lastHit < 0.2 then return end
     W.lastHit = SIM.time
@@ -257,6 +262,16 @@ SIM.onMouseDown = function(x, y)
     end
     if best then W.damage(best) end
     if (otherBody.PrimaryPart.Position - center).Magnitude < 2 and not best then W.playerHits += 1 end
+end
+do -- ReplicatedStorage.Rep_Core.Remotes.Combat.Attack
+    local at = service("ReplicatedStorage")
+    for i, name in ipairs({ "Rep_Core", "Remotes", "Combat", "Attack" }) do
+        local o = Instance.new(i < 4 and "Folder" or "RemoteEvent")
+        o.Name, o.Parent = name, at
+        at = o
+    end
+    INST[at].extra.FireServer = function(_, ...) if W.onAttack then W.onAttack(...) else W.swing() end end
+    W.attack = at
 end
 SIM.onKey = function(down, name)
     if not down then return end

@@ -91,10 +91,14 @@ local function hurt(m, damage, mine)
 end
 local function aimedMob(reach)
     local me = root()
-    local best, bestD = nil, reach
-    for m in pairs(W.mobs) do
-        local d = me and (m.PrimaryPart.Position - me.Position).Magnitude
-        if d and d < bestD then best, bestD = m, d end
+    local best, bestD = nil, math.huge
+    for m in pairs(W.mobs) do -- quem esta na frente apanha primeiro; sem ninguem na frente, o mais perto
+        local to = me and m.PrimaryPart.Position - me.Position
+        local d = to and to.Magnitude
+        if d and d < reach then
+            if (me.CFrame.LookVector - to.Unit).Magnitude >= 0.35 then d += reach end
+            if d < bestD then best, bestD = m, d end
+        end
     end
     if not best then return nil end
     local way = best.PrimaryPart.Position - me.Position
@@ -125,21 +129,11 @@ function cast(name)
     F.casts += 1
     hurt(best, 150, true)
 end
-local core = Instance.new("Folder")
-core.Name, core.Parent = "Rep_Core", service("ReplicatedStorage")
-local attack
-do
-    local remotes, combat = Instance.new("Folder"), Instance.new("Folder")
-    remotes.Name, remotes.Parent = "Remotes", core
-    combat.Name, combat.Parent = "Combat", remotes
-    attack = Instance.new("RemoteEvent")
-    attack.Name, attack.Parent = "Attack", combat
-    INST[attack].extra.FireServer = function(_, ...)
-        F.fired = (F.fired or 0) + 1
-        if F.onSwing then F.onSwing() end
-        F.args = math.max(F.args or 0, select("#", ...))
-        if not F.deaf then swing() end
-    end
+W.onAttack = function(...)
+    F.fired = (F.fired or 0) + 1
+    if F.onSwing then F.onSwing() end
+    F.args = math.max(F.args or 0, select("#", ...))
+    if not F.deaf then swing() end
 end
 SIM.onMouseDown = function(x, y)
     for _, g in ipairs(guiAt(x, y - 58)) do
@@ -252,7 +246,7 @@ F.onKill = function(name, mine)
 end
 T.Farm.set(true)
 runSim(4)
-check("vai direto ate o boss da missao", S.status == "Indo até Rogue Mage", S.status .. " | " .. tostring(S.hint))
+check("vai direto ate o boss da missao", S.status == "Indo até Rogue Mage" or S.status == "Lutando com Rogue Mage", S.status .. " | " .. tostring(S.hint))
 runSim(26)
 check("chega e tira vida", F.hits > 0, S.status .. " | " .. table.concat(T.Combat.log, " ; "))
 fled, t0 = false, SIM.time
@@ -278,7 +272,7 @@ local function arena(name, o)
     goal("Defeat the Rogue Mage", bossPos)
     T.Combat.recalibrate()
     T.Combat.log, T.Combat.foreign, T.Combat.held, T.Combat.blind, T.Combat.hitAt, T.Combat.nextSkill = {}, 0, {}, 0, -99, {}
-    C.Combat.Way = "Remote"
+    C.Combat.Way, C.Farm.FreeMouse = "Remote", o.mouse ~= true
     runSim(1)
     T.Farm.set(true)
     runSim(o.time or 40)
@@ -315,7 +309,9 @@ F.locked = nil
 local before = F.hits
 runSim(30)
 check("tecla ignorada no comeco: tenta de novo e bate", before == 0 and F.slot == "Two" and F.hits > 10, d)
-d = arena("surdo", { deaf = true, time = 60 })
+d = arena("surdo com o mouse livre", { deaf = true, time = 60 })
+check("pedido do jogo sem efeito e mouse livre: nunca clica, so avisa", F.mouse == 0 and F.hits == 0 and S.hint ~= nil and string.find(S.hint, "Gravar", 1, true) ~= nil, tostring(S.hint))
+d = arena("surdo", { deaf = true, mouse = true, time = 60 })
 check("pedido do jogo sem efeito: passa para o clique", C.Combat.Way == "Click" and F.hits > 30, d)
 
 -- 3) outro jogador batendo no mesmo mob nao engana a medida
@@ -327,7 +323,7 @@ ally:Disconnect()
 -- 4) painel do jogo cobrindo a tela toda
 local cover = place(ui("Frame", main), 0, -58, 1280, 720)
 cover.Active = true
-d = arena("painel", { time = 10, deaf = true })
+d = arena("painel", { time = 10, deaf = true, mouse = true })
 C.Combat.Way = "Click"
 T.Combat.recalibrate()
 runSim(10)
@@ -517,13 +513,14 @@ LocalPlayer:SetAttribute("InCombat", false)
 T.Farm.set(false)
 for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
 
--- 8d) teleporte: mob, NPC e ponto da missao, sem passar pelo caminho
+-- 8d) voo rapido ate o mob, o NPC e o ponto da missao, e o que o servidor faz com ele
 local function restart(pos)
     T.Farm.set(false)
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
-    W.pull, F.zone, F.dps, F.hits, F.killed = nil, nil, 0, 0, nil
-    T.Move.jump, T.Move.misses, T.Move.noTpUntil, T.Move.slow, T.Move.jumps, T.Move.pulled = nil, 0, 0, 1, 0, 0
-    C.Move.Mode, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval, C.Combat.Way = "Teleport", "Glue", false, 0, 0.15, "Remote"
+    F.zone, F.dps, F.hits, F.killed, F.mouse = nil, 0, 0, nil, 0
+    T.Move.slow, T.Move.pulls, T.Move.pullCount = 1, {}, 0
+    C.Move.Mode, C.Move.FlySpeed, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = "Fly", 300, "Glue", false, 0, 0.15
+    C.Combat.Way, C.Farm.FreeMouse = "Remote", true
     T.Combat.recalibrate()
     root().CFrame, W.moveTarget = CFrame.new(pos), nil
 end
@@ -536,20 +533,30 @@ local function hunt(hp)
     T.Farm.set(true)
 end
 restart(Vector3.new(0, 3, 0))
-local halfway = 0
-local watch = service("RunService").Heartbeat:Connect(function()
-    local p = root() and root().Position
-    if p and (p - Vector3.new(0, 3, 0)).Magnitude > 60 and (p - Vector3.new(700, 3, 560)).Magnitude > 60 then halfway += 1 end
-end)
-hunt(2924)
-runSim(4)
-check("teleporte: em 4 s ja esta batendo no boss a 900 studs", F.hits > 3 and halfway == 0, ("%d acertos | %d quadros no caminho | %s | %s"):format(F.hits, halfway, S.status, tostring(S.hint)))
-check("teleporte: continua colado", (bossPos() - root().Position).Magnitude <= 3.5, (bossPos() - root().Position).Magnitude)
+hunt(50000)
+runSim(6)
+check("voo rapido: em 6 s ja bate no boss a 900 studs, colado", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
 human().Health = 0
 F.slot, F.hits = nil, 0
-runSim(9)
-check("teleporte: morreu, renasce e volta na hora", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
-watch:Disconnect()
+runSim(12)
+check("voo rapido: morreu, renasce e volta", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
+check("nada disso mexe no mouse", F.mouse == 0)
+-- o servidor so aceita ate 12 studs entre duas conferencias, dez por segundo: o hub desacelera ate caber, sem largar o voo
+restart(Vector3.new(0, 3, 0))
+local seen, seenAt
+local judge = service("RunService").Heartbeat:Connect(function()
+    local r = root()
+    if not r then return end
+    if not seenAt or SIM.time - seenAt >= 0.1 then
+        if seen and (r.Position - seen).Magnitude > 14 then r.CFrame = CFrame.new(seen); F.backs = (F.backs or 0) + 1 end
+        seen, seenAt = r.Position, SIM.time
+    end
+end)
+hunt(3000)
+t0 = SIM.time
+while not F.killed and SIM.time - t0 < 120 do runSim(1) end
+check("servidor segura a velocidade: desacelera e chega voando", F.killed ~= nil and C.Move.Mode == "Fly" and T.Move.slow < 1, ("%s | %.2f | %d puxoes | %s"):format(C.Move.Mode, T.Move.slow, T.Move.pullCount, S.status))
+judge:Disconnect()
 
 restart(Vector3.new(0, 3, 0))
 F.onPrompt = function(p)
@@ -557,56 +564,93 @@ F.onPrompt = function(p)
     if p == F.want then goal(nil) end
 end
 ok, why = talkTo("Talk to the Farmer", rightFarmer)
-check("teleporte: vai ate o NPC da missao", ok and tonumber(string.match(why, "^%d+")) < 12, why)
+check("voo rapido: vai ate o NPC da missao", ok and tonumber(string.match(why, "^%d+")) < 16, why)
 restart(Vector3.new(0, 3, 0))
 LocalPlayer:SetAttribute("QuestAlvo", Vector3.new(-400, 3, 900))
 LocalPlayer:SetAttribute("QuestAlvoNome", "Reach the old bridge")
 goal("Reach the old bridge", function() return Vector3.new(-400, 3, 900) end)
 runSim(1)
 T.Farm.set(true)
-runSim(3)
-check("teleporte: vai ate o ponto da missao", (root().Position - Vector3.new(-400, 3, 900)).Magnitude < 14, (root().Position - Vector3.new(-400, 3, 900)).Magnitude .. " | " .. S.status)
+runSim(6)
+check("voo rapido: vai ate o ponto da missao", (root().Position - Vector3.new(-400, 3, 900)).Magnitude < 16, (root().Position - Vector3.new(-400, 3, 900)).Magnitude .. " | " .. S.status)
 LocalPlayer:SetAttribute("QuestAlvo", nil)
 goal(nil)
 runSim(2)
 
--- o servidor desfaz o salto na hora: segue voando e, depois de tres, fica em Voar
-restart(Vector3.new(0, 3, 0))
-local undo = service("RunService").Heartbeat:Connect(function()
-    local p = root() and root().Position
-    if p and F.was and (p - F.was).Magnitude > 60 then root().CFrame = CFrame.new(F.was); F.undone = (F.undone or 0) + 1 end
-    F.was = root() and root().Position
-end)
-F.was = nil
-hunt(600)
-t0 = SIM.time
-while not F.killed and SIM.time - t0 < 60 do runSim(1) end
-check("salto desfeito: chega voando e mata", F.killed ~= nil and F.undone == 1 and T.Move.pulled == 1, ("%s | %s desfeitos | %d percebidos | %s"):format(tostring(F.killed), tostring(F.undone), T.Move.pulled, S.status))
-for i = 1, 2 do
-    F.was, F.killed = nil, nil
-    T.Farm.set(false)
-    root().CFrame, T.Move.noTpUntil = CFrame.new(Vector3.new(0, 3, 0)), 0
-    hunt(300)
-    t0 = SIM.time
-    while not F.killed and SIM.time - t0 < 60 do runSim(1) end
-end
-check("tres saltos desfeitos: fica em Voar", C.Move.Mode == "Fly" and F.killed ~= nil, C.Move.Mode .. " | " .. T.Move.pulled)
-undo:Disconnect()
-F.was = nil
-
--- o servidor so desfaz um segundo e meio depois
-restart(Vector3.new(0, 3, 0))
-hunt(50000)
-runSim(1.5)
-root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
+-- 8e) so o que e da missao: a guia do jogo diz o mob, e nada em volta e tocado
+restart(Vector3.new(690, 3, 560))
+local touched = {}
+F.onPrompt = function(p) table.insert(touched, p.ObjectText) end
+object(stories, "Lost_Lantern", "Lost Lantern", "Take", Vector3.new(706, 3, 560))
+object(world, "Camp", "Campfire", "Cook", Vector3.new(703, 3, 556), "CraftStation")
+local shopFolder = Instance.new("Folder")
+shopFolder.Name, shopFolder.Parent = "Sellers", workspace
+object(shopFolder, "Item Seller", "Item Seller", "Talk", Vector3.new(698, 3, 566))
+local chest = object(workspace, "Chest", "Boss Chest", "Open", Vector3.new(702, 3, 562))
+local wizard, bystander = W.spawnMob("Water Wizard", Vector3.new(730, 3, 560), 200), W.spawnMob("Bandit Mage", Vector3.new(697, 3, 560), 404)
+W.mobs[wizard].back = false
+F.onKill = function(name) F.killed = name; goal("Investigate the ruined tower") end
+LocalPlayer:SetAttribute("QuestGuide", "Mob:Water Wizard")
+LocalPlayer:SetAttribute("QuestAlvoNome", "Recover the stolen water stones")
+goal("Recover the stolen water stones", function() return Vector3.new(720, 3, 560) end)
 runSim(1)
-check("salto desfeito mais tarde tambem e percebido", T.Move.pulled == 1, T.Move.pulled .. " | " .. S.status)
+T.Farm.set(true)
+t0 = SIM.time
+while not F.killed and SIM.time - t0 < 30 do runSim(0.5) end
+check("a guia do jogo diz qual mob matar", F.killed == "Water Wizard" and W.mobs[bystander] and W.mobs[bystander].hum.Health == 404, tostring(F.killed) .. " | " .. S.status)
+LocalPlayer:SetAttribute("QuestGuide", nil)
+T.Farm.set(false)
+W.mobs[bystander] = nil
+bystander:Destroy()
+goal("Investigate the ruined tower", function() return Vector3.new(700, 3, 560) end)
+runSim(1)
+T.Farm.set(true)
+runSim(15)
+check("so interage com o objeto da missao: nem fogueira, nem vendedor", table.find(touched, "Lost Lantern") ~= nil and not table.find(touched, "Campfire") and not table.find(touched, "Item Seller"), table.concat(touched, ", "))
+check("nao abre bau solto", not table.find(touched, "Boss Chest"), table.concat(touched, ", "))
+local fly, lift = place(ui("TextButton", main, "JUMP  (SPACE)"), 900, 600, 120, 30), place(ui("TextButton", main, "LIFT  (SPACE)"), 1040, 600, 120, 30)
+local flew, lifted = 0, 0
+fly.Activated:Connect(function() flew += 1 end)
+lift.Activated:Connect(function() lifted += 1; if lifted >= 3 then lift.Visible = false end end)
 runSim(20)
-check("e volta a bater", (bossPos() - root().Position).Magnitude <= 3.5, S.status)
+check("botao de espaco da etapa e apertado; o de movimento, nunca", lifted >= 3 and flew == 0, lifted .. " | " .. flew)
+goal("Defeat the Rogue Mage", function() return Vector3.new(700, 3, 560) end)
+runSim(2)
+T.Quest.talkedAt, lift.Visible, lifted = nil, true, 0
+runSim(6)
+check("etapa de matar: nenhum botao de espaco", lifted == 0 and flew == 0, lifted .. " | " .. flew)
+fly:Destroy()
+lift:Destroy()
+chest.Enabled = false
+
+-- 8f) skill mira no mob sem mexer no mouse: o servidor pergunta a posicao por RemoteFunction
+restart(Vector3.new(690, 3, 560))
+local mouse = Vector3.new(-5, 0, 9)
+local rf = Instance.new("RemoteFunction")
+rf.Name, rf.Parent = "MousePosition", W.attack.Parent.Parent
+local answer = function() return mouse, "extra" end
+rf.OnClientInvoke = answer
+getcallbackvalue = function(o, name) return o[name] end
+hunt(50000)
+local aimed, tail
+cast = function()
+    local pos, more = rf.OnClientInvoke()
+    aimed, tail = pos, more
+end
+C.Combat.Skills = true
+T.Combat.nextSkill = {}
+runSim(4)
+check("skill: a resposta do jogo aponta para o mob", aimed and (aimed - bossPos()).Magnitude < 1 and tail == "extra", aimed and (aimed - bossPos()).Magnitude)
+T.Farm.set(false)
+runSim(3)
+check("fora da luta vale o mouse do jogador", rf.OnClientInvoke() == mouse)
+T.Combat.unhookAim()
+check("ao encerrar devolve a funcao do jogo", rf.OnClientInvoke == answer)
+C.Combat.Skills = false
 restart(Vector3.new(0, 3, 0))
 goal(nil)
 
--- 9) por nivel, teleportando: pega a missao de nivel 60 longe, mata os 10 e repete
+-- 9) por nivel: pega a missao de nivel 60 longe, mata os 10 e repete
 C.Farm.Mode, F.zone, F.dps = "Auto", nil, 0
 goal(nil)
 for i = 1, 10 do W.spawnMob("Bandit Elite", Vector3.new(-1300 + i * 12, 3, 400), 480) end

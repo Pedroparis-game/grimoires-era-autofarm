@@ -331,7 +331,7 @@ INST[service("VirtualInputManager")].extra.SendMouseButtonEvent = function(_, x,
     if #SIM.clicks > 200 then table.remove(SIM.clicks, 1) end
     if down and SIM.onMouseDown then SIM.onMouseDown(x, y) end
 end
-INST[service("VirtualInputManager")].extra.SendMouseMoveEvent = function() end
+INST[service("VirtualInputManager")].extra.SendMouseMoveEvent = function(_, ...) if SIM.onMouseMove then SIM.onMouseMove(...) end end
 INST[service("VirtualInputManager")].extra.SendKeyEvent = function(_, down, key) if SIM.onKey then SIM.onKey(down, key and key.Name) end end
 INST[service("VirtualUser")].extra.CaptureController = function() end
 INST[service("VirtualUser")].extra.ClickButton2 = function() end

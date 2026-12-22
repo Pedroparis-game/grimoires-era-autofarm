@@ -1,8 +1,8 @@
-# Grimoires Hub v7 (Grimoires Era, Roblox)
+# Grimoires Hub v8 (Grimoires Era, Roblox)
 
 Autofarm em **um único arquivo Luau** para o [Grimoires Era](https://www.roblox.com/games/120299741604934) novo, lançado em outubro de 2026 (Place ID `120299741604934`). No jogo antigo de mesmo nome (Place ID `14115013144`) o farm não liga.
 
-> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). A v6 passou a colar no mob e bater só com M1. A v7 mantém essa luta e troca o voo por teleporte até o mob, o NPC e o ponto da missão. **A v6 e a v7 ainda não foram verificadas dentro do jogo**, só numa simulação feita por este projeto.
+> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). O relatório da v7 mostrou 214 acertos, 32 abates e 5 missões. A v8 mantém esse ataque, tira o teleporte, voa muito mais rápido, deixa o mouse livre, só interage com o que é da missão e avança os diálogos que terminam em **FECHAR**. **A v8 ainda não foi verificada dentro do jogo**, só numa simulação feita por este projeto.
 
 ![HUD](docs/hud.png)
 
@@ -16,7 +16,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Pedroparis-game/grimo
 
 Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua) inteiro e colar no executor.
 
-1. Em **Início > Como se mover**, o padrão é **Teleporte**. Também há **Voar** e **Andar**.
+1. Em **Início > Como se mover**, o padrão é **Voar**. Também há **Andar**. A velocidade fica em **Combate > Voo**: começa em 300 studs por segundo e vai até 600.
 2. Em **Início > O que fazer**, escolha **Por nível** (missões repetíveis, melhor para XP) ou **Missão atual** (a história rastreada no jogo).
 3. Aperte **INICIAR FARM** ou F6.
 4. O botão **–** minimiza para uma bolinha arrastável. Toque nela para reabrir.
@@ -31,23 +31,25 @@ Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua)
 
 - **Por nível:** lê nas placas dos NPCs qual missão serve para o seu nível, vai até o NPC, aceita, mata os mobs, aperta **Repeat Quest** e troca de missão quando você sobe.
 - **Missão atual:** segue a missão rastreada. Se ela cita um mob conhecido, vai direto até ele, a qualquer distância. Para conversar ou coletar, acha o objeto cujo nome aparece no texto ou que está na distância da bússola.
-- **Diálogo e cenas:** aceita pela função do botão e, se não der, por clique ou tecla. Pula cenas com **CUT (SPACE)**. Nunca aperta Cancelar.
+- **Mouse livre:** o hub não move nem clica com o seu mouse. O ataque vai pelo pedido do jogo, e os diálogos pela função do botão ou pela tecla do número. Só os códigos, quando você manda enviar, podem clicar. Para o hub voltar a usar o mouse, desligue **Início > Mouse livre**.
+- **Só o que é da missão:** interage com o NPC ou objeto que o texto da etapa cita, ou com o que está no ponto marcado pelo jogo. Fogueira, lenha, vendedor, baú e botões soltos da tela ficam de fora.
+- **Diálogo e cenas:** aceita, avança todas as páginas, responde o que for preciso e aperta **FECHAR** quando só sobra ele. Se a conversa fechar sem a etapa mudar, fala com o NPC de novo. Pula cenas com **CUT (SPACE)**. Nunca aperta Cancelar.
 - **Proteger, defender e escoltar:** vai até a posição que o jogo informa, fala com quem começa a defesa e mata todo mob que chegar perto do protegido ou de você, até a etapa mudar.
 - **Revide:** com o farm ligado e sem missão para fazer, bate em quem estiver em cima de você em vez de ficar parado.
 - **Só mobs:** mata os mobs marcados, sem missão.
-- **Ataque:** usa o slot 2 (grimório) e manda o mesmo pedido de ataque que o jogo manda no seu clique. Se ele não acertar em posição nenhuma, passa a clicar com o mouse. Conta um acerto quando a sua maestria sobe, porque ela sobe o mesmo número do seu dano. Assim o dano de outros jogadores não engana o hub.
+- **Ataque:** usa o slot 2 (grimório) e manda o mesmo pedido de ataque que o jogo manda no seu clique. Se ele não acertar em posição nenhuma, avisa na tela; com o **Mouse livre** desligado, passa a clicar. Conta um acerto quando a sua maestria sobe, porque ela sobe o mesmo número do seu dano. Assim o dano de outros jogadores não engana o hub.
 - **Arma na mão:** só aperta a tecla do slot quando o personagem está sem o grimório na mão, então ela nunca guarda a arma.
-- **Teleporte:** salta direto para o mob, para o NPC e para o ponto da missão, inclusive depois de renascer. Segura no lugar por 0,4 s e espera o chão carregar.
-- **Colado no mob:** no Teleporte e no Voar, fica a uns 3 studs dele, por cima e olhando para baixo, e acompanha se ele andar. Só muda de posição se os golpes não acertarem: primeiro cola do lado, depois tenta de mais alto. Em **Combate > Voo** dá para escolher **Em cima** ou **Do lado**.
-- **Só M1:** bate sem parar, a cada 0,15 s. As skills começam desligadas; para usar, ligue **Combate > Usar skills**.
+- **Voo rápido:** vai direto, atravessando paredes, até o mob, o NPC e o ponto da missão, inclusive depois de renascer.
+- **Colado no mob:** no Voar, fica a uns 3 studs dele, por cima e olhando para baixo, e acompanha se ele andar. Só muda de posição se os golpes não acertarem: primeiro cola do lado, depois tenta de mais alto. Em **Combate > Voo** dá para escolher **Em cima** ou **Do lado**.
+- **Só M1:** bate sem parar, a cada 0,15 s. As skills começam desligadas; para usar, ligue **Combate > Usar skills**. Com o mouse livre, o hub responde ao jogo com a posição do mob quando ele pergunta onde você está mirando, só enquanto solta a skill.
 - **Sem recuo:** luta até o mob ou você morrer. Se morrer, renasce, volta para a mesma missão e continua, sem limite de mortes. Quem quiser fugir com vida baixa ou parar depois de algumas mortes acha as duas opções em **Combate > Segurança**; 0 quer dizer nunca. O hub nunca ataca jogadores nem moradores.
-- **Extras:** marcadores (ESP), códigos, baús perto do abate, anti-AFK e limite de tempo.
+- **Extras:** marcadores (ESP), códigos, baús perto do abate (desligado por padrão), anti-AFK e limite de tempo.
 
 ## Movimento e risco de ban
 
-O padrão é **Teleporte**. Se o servidor desfizer um salto, o hub percebe e faz aquele trecho voando; depois de três seguidos, fica em **Voar**. O relatório mostra quantos saltos foram feitos e quantos foram desfeitos. **Voar** atravessa paredes na velocidade escolhida. **Andar** vai pelo chão e, com **Voar quando travar** ligado, passa por cima do obstáculo e volta a andar. Se o servidor puxar o personagem várias vezes durante o voo, o hub volta para Andar.
+O padrão é **Voar**, que atravessa paredes na velocidade escolhida. Se o servidor puxar o personagem de volta três vezes em 10 segundos, o hub reduz a velocidade em um quarto, e repete isso até o servidor aceitar; só passa para **Andar** se nem 27 studs por segundo passarem. O relatório mostra a velocidade em uso e quantos puxões houve. Mexer na velocidade em **Combate > Voo** volta ao valor escolhido. **Andar** vai pelo chão e, com **Voar quando travar** ligado, passa por cima do obstáculo e volta a andar.
 
-Teleporte e voo chamam mais a atenção de um anticheat do que andar. O jogo parece ter um próprio: as listas de códigos trazem um `AntiCheatFixSorry`, da atualização 4. O hub não tenta burlar nada disso, e o risco de ban nunca é zero.
+Voo chama mais a atenção de um anticheat do que andar, e quanto mais rápido, mais. O jogo tem controle próprio: o jogador tem um atributo `AntiTeleportFlags`, que estava em 1 depois dos teleportes da v7. O hub não tenta burlar nada disso, e o risco de ban nunca é zero.
 
 ## Rota
 
@@ -79,11 +81,14 @@ Lida das placas em cima dos NPCs (`Quest 60~69 / Bandit Elite x10`), PlaceVersio
 - O golpe comum é `ReplicatedStorage.Rep_Core.Remotes.Combat.Attack:FireServer()`, sem argumentos.
 - Com o grimório na mão, o personagem tem o atributo `GrimoireOut` e uma `Tool`; guardado, nenhum dos dois.
 - O jogador tem `QuestAlvo` (posição da etapa rastreada), `QuestAlvoNome` (texto dela) e `EscortReady` (quem se protege e o raio).
+- `QuestGuide` diz o que a etapa quer, como `Mob:Water Wizard` ou `Tags:ESC_C1_Wagon`.
+- A última página de uma conversa pode ter só o botão `1 FECHAR`.
 - A barra Mastery (atributo `MagicMasteryXP`) sobe igual ao dano: 28 por M1 e cerca de 150 por skill, no nível 60.
 
 ## O que ainda falta medir
 
-- Se o servidor aceita o teleporte, e até que distância.
+- Até que velocidade de voo o servidor aceita.
+- O formato da resposta de `MousePosition`, usada na mira das skills. O hub só troca a posição se ela vier como `Vector3` ou `CFrame`, e o relatório mostra o que veio.
 - Se o servidor aceita o pedido de ataque vindo do hub em cada posição em volta do mob. O relatório mostra os acertos de cada uma.
 - O pedido das skills: na gravação só apareceu o golpe comum. Por enquanto elas saem pelas teclas. Para medir, use **Extras > Gravar meu ataque** e aperte Z e X durante os 12 segundos.
 - Como a missão da carroça avança (`Steps`, `Goal 4`) e se ela recomeça quando você morre.
@@ -101,4 +106,4 @@ sh tests/run.sh fight.luau     # só a luta e as missões com os nomes do relat�
 # precisa do binário `luau` no PATH: https://github.com/luau-lang/luau/releases
 ```
 
-A simulação cobre o ciclo de missões, a troca por nível, boss, voo, mortes, os três modos, códigos, relatório e a HUD. `mission.luau` monta a tela como no jogo em português, com a bússola, o NPC que só carrega de perto e o mob com nome traduzido. `dialog.luau` monta o diálogo com `2 CANCELAR` e `1 ACEITAR` e a missão da caravana inteira. `fight.luau` monta as pastas, placas e barras com os nomes do relatório: boss longe, vida só na barra da tela, posições que acertam mais ou menos, a tecla que saca e guarda a arma, o pedido de ataque, a defesa da carroça, outro jogador batendo no mesmo mob, cena no meio da luta e a gravação do ataque.
+A simulação cobre o ciclo de missões, a troca por nível, boss, voo, mortes, os três modos, códigos, relatório e a HUD. `mission.luau` monta a tela como no jogo em português, com a bússola, o NPC que só carrega de perto e o mob com nome traduzido. `dialog.luau` monta o diálogo com `2 CANCELAR` e `1 ACEITAR`, conversas de várias páginas que terminam em `1 FECHAR` e a missão da caravana inteira. `fight.luau` monta as pastas, placas e barras com os nomes do relatório: boss longe, vida só na barra da tela, posições que acertam mais ou menos, a tecla que saca e guarda a arma, o pedido de ataque, a defesa da carroça, outro jogador batendo no mesmo mob, o servidor que limita a velocidade do voo, objetos que não são da missão, cena no meio da luta e a gravação do ataque.

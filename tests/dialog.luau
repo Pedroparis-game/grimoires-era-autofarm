@@ -101,6 +101,7 @@ check("etapas da missao do print", L.objective("Espante os batedores") == "kill"
 C.Farm.Mode = "Current"
 local function try(name, how, loose, slide, open)
     T.Farm.set(false)
+    C.Farm.FreeMouse, W.mouseClicks, W.mouseMoves = how ~= "clique", 0, 0
     D.how, D.slide, D.opens, D.accepts, D.cancels, D.nextLine = how, slide, 0, 0, 0, nil
     T.Input.best = nil
     layout(loose)
@@ -113,6 +114,7 @@ local function try(name, how, loose, slide, open)
     while D.accepts == 0 and SIM.time - t < 60 do runSim(0.5) end
     local detail = ("%.0f s | aberturas %d | %s | %s"):format(SIM.time - t, D.opens, S.status, table.concat(T.Input.log, " ; "))
     check(name, D.accepts == 1 and SIM.time - t < 15, detail)
+    if how ~= "clique" then check(name .. ": sem encostar no mouse", W.mouseClicks == 0 and W.mouseMoves == 0, W.mouseClicks .. " | " .. W.mouseMoves) end
     check(name .. ": nunca cancela nem reabre a conversa", D.cancels == 0 and D.opens <= 1, detail)
     runSim(3)
 end
@@ -209,6 +211,72 @@ while got < 3 and SIM.time - t0 < 90 do runSim(1) end
 check("golpe nao alcanca: acha outra posicao", got == 3 and T.Combat.setup() ~= "2/Above", got .. " | " .. table.concat(T.Combat.log, " ; "))
 T.Farm.set(false)
 
+-- 4b) os dialogos do jogo, com o numero no texto: varias paginas no mesmo botao, menu de perguntas e a ultima so com FECHAR
+box:Destroy()
+C.Farm.FreeMouse, W.mouseClicks, W.mouseMoves, W.onKey = true, 0, 0, nil
+local page = ui("Frame", hud, "", false)
+local said = place(ui("TextLabel", page), 330, 450, 500, 40)
+local opts = {}
+for i = 1, 3 do opts[i] = place(ui("TextButton", page), 480 + 160 * i, 500, 140, 30) end
+local track = place(ui("TextButton", hud, "RASTREAR LIGA"), 20, 300, 90, 20)
+local menu = place(ui("TextButton", hud, "Button"), 20, 330, 90, 20)
+local G = { pages = {} }
+track.Activated:Connect(function() G.loose = (G.loose or 0) + 1 end)
+menu.Activated:Connect(function() G.loose = (G.loose or 0) + 1 end)
+local function turn(n) -- G.pages[n] = { fala, opcao, opcao... }; opcao = { texto, proxima pagina, "fim" ou "na terceira" conversa }
+    G.at = n
+    local p = G.pages[n]
+    page.Visible = p ~= nil
+    if not p then return end
+    said.Text = p[1]
+    for i, b in ipairs(opts) do
+        local o = p[i + 1]
+        b.Visible, b.Text = o ~= nil, o and o[1] or ""
+    end
+end
+for i, b in ipairs(opts) do
+    b.Activated:Connect(function()
+        local o = page.Visible and G.pages[G.at][i + 1]
+        if not o then return end
+        table.insert(G.pressed, o[1])
+        if o[2] == "fim" or type(o[2]) == "string" and G.opens >= 3 then turn(nil); line.Text = "Descanse" else turn(type(o[2]) == "number" and o[2] or nil) end
+    end)
+end
+SIM.onPrompt = function(p)
+    if p ~= talk then G.loose = (G.loose or 0) + 1; return end
+    if page.Visible then return end
+    G.opens += 1
+    turn(1)
+end
+local function read(name, pages, opens, limit)
+    T.Farm.set(false)
+    turn(nil)
+    G.pages, G.pressed, G.opens, G.loose = pages, {}, 0, 0
+    line.Text, count.Text, target = "Fale com o Guardião da Estrada", "", Vector3.new(14, 3, 0)
+    root().CFrame, W.moveTarget = CFrame.new(Vector3.new(0, 3, 0)), nil
+    runSim(1)
+    T.Farm.set(true)
+    local t = SIM.time
+    while line.Text ~= "Descanse" and SIM.time - t < 90 do runSim(0.5) end
+    local detail = ("%.0f s | %d aberturas | %s | %s"):format(SIM.time - t, G.opens, S.status, table.concat(G.pressed, ", "))
+    check(name, line.Text == "Descanse" and SIM.time - t < limit and G.opens <= opens, detail)
+    check(name .. ": nada fora do dialogo", G.loose == 0, G.loose)
+end
+read("ultima pagina so com FECHAR", { { "Os mineiros disseram que as pedras foram mandadas para o norte.", { "1 FECHAR", "fim" } } }, 1, 12)
+local long = {}
+for i = 1, 14 do long[i] = { ("Fala de numero %d, com texto bastante para caber."):format(i), { "PRÓXIMO 1", i + 1 } } end
+long[15] = { "Agora va para o norte e procure as casas nobres.", { "1 FECHAR", "fim" } }
+read("quinze paginas no mesmo botao", long, 1, 40)
+read("menu de perguntas e FECHAR", {
+    { "O que voce quer saber sobre as pedras de mana?", { "1 Quem levou as pedras?", 2 }, { "2 Onde ficam as minas?", 3 }, { "3 FECHAR", "fim" } },
+    { "Foram os magos da terra, na noite passada.", { "1 VOLTAR", 1 } },
+    { "Do outro lado da montanha, perto do rio.", { "1 VOLTAR", 1 } },
+}, 1, 40)
+read("FECHAR sem avancar na primeira vez: fala de novo", { { "Volte quando estiver pronto para subir a montanha.", { "1 FECHAR", "na terceira" } } }, 3, 70)
+check("nenhum dialogo encostou no mouse", W.mouseClicks == 0 and W.mouseMoves == 0, W.mouseClicks .. " | " .. W.mouseMoves)
+T.Farm.set(false)
+turn(nil)
+
 -- 5) objetivo com verbo que o hub nao conhece: le pelo painel
 line.Text, count.Text = "Apague as fogueiras do acampamento", ""
 runSim(1)
@@ -216,7 +284,8 @@ local tr = T.Quest.readTracked()
 check("verbo desconhecido: acha pelo painel da missao", tr and tr.kind == "other" and tr.text == "Apague as fogueiras do acampamento", tr and tr.text)
 
 -- 6) relatorio
-show(true)
+G.pages = { { "Encontre a caravana e liberte o condutor.", { "1 ACEITAR", "fim" } } }
+turn(1)
 runSim(0.5)
 local text = H.Report()
 check("relatorio traz as escolhas do dialogo", string.find(text, "'1 ACEITAR' tecla 1", 1, true) ~= nil and string.find(text, "funcionou", 1, true) ~= nil)

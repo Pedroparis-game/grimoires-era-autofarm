@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v7 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v8 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -14,19 +14,26 @@
       ReplicatedStorage.Rep_Core.Remotes.Combat.Attack:FireServer(), sem argumentos. Com o grimorio na mao o personagem tem o
       atributo GrimoireOut e uma Tool; guardado, nenhum dos dois. MagicMasteryXP e o numero da barra Mastery. QuestAlvo e a
       posicao da etapa rastreada, QuestAlvoNome o texto dela, EscortReady (JSON) quem se protege.
+    MEDIDO no relatorio e no print da v7, mesma PlaceVersion: QuestGuide diz o que a etapa quer ("Mob:Water Wizard",
+      "Tags:ESC_C1_Wagon"); a ultima pagina de uma conversa tem so o botao "1 FECHAR"; o ataque pelo pedido do jogo acertou
+      214 vezes, com 32 abates; o jogador tem o atributo AntiTeleportFlags, que estava em 1 depois dos teleportes da v7.
     MEDIDO nos prints: cada skill mostra "9s" enquanto recarrega e "Mastery 50" enquanto esta trancada.
-    DESCONHECIDO: remotes, modulos, atributos (pontos) e giro de grimorio.
+    DESCONHECIDO: a velocidade de voo que o servidor aceita, o formato da resposta de MousePosition (mira das skills), a tela de
+      atributos (pontos) e a de giro de grimorio.
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 7
+local VERSION = 8
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
 local NAMES = { Mobs = "Npcs", Givers = "QuestGivers", GiverSuffix = " Quest Giver", Level = "PlayerLevel", Vitals = "Vitais", Mastery = "Mastery",
     Attack = { "Rep_Core", "Remotes", "Combat", "Attack" }, -- RemoteEvent em ReplicatedStorage, sem argumentos (PlaceVersion 2762)
     GrimoireOut = "GrimoireOut", MasteryXp = { "MagicMastery", "MagicMasteryXP", "CombatMastery", "CombatMasteryXP" },
+    -- RemoteFunctions que o servidor chama para saber onde o jogador mira (so os nomes foram medidos; ver Combat.hookAim)
+    Aim = { { "Rep_Core", "Remotes", "MousePosition" }, { "Rep_Core", "Remotes", "Magic", "MousePosition" } },
+    Guide = "QuestGuide", -- "Mob:Water Wizard", "Tags:ESC_C1_Wagon"
     QuestPos = "QuestAlvo", QuestText = "QuestAlvoNome", Escort = "EscortReady", InCombat = "InCombat" }
 
 ------------------------------------------------------------------------------------------------
@@ -60,12 +67,12 @@ local DEFAULT_CONFIG = {
         Mode = "Auto",      -- "Auto" (missao pelo nivel) | "Current" (a missao que esta na tela) | "Mobs" (so mata)
         Mobs = {},          -- modo "Mobs": { ["Bandit"] = true }
         ExtraMobs = "",     -- nomes extras separados por virgula
-        LootChests = true,
+        LootChests = false,
+        FreeMouse = true,   -- nunca move nem clica com o mouse: ataque pelo pedido do jogo, dialogo por funcao ou tecla
         LootRadius = 30,
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
-    Move = { Mode = "Teleport", -- "Walk" | "Fly" | "Teleport"
-        FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, SprintKey = "None" },
+    Move = { Mode = "Fly", FlyWhenStuck = true, FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, SprintKey = "None" },
     Combat = {
         Range = 7, Interval = 0.15,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
@@ -481,7 +488,10 @@ function Store.load()
         c.Move.FlyPosition, c.Combat.Best, c.Combat.Interval = "Glue", "", DEFAULT_CONFIG.Combat.Interval
         c.Combat.Skills, c.Safety.RestBelow, c.Safety.MaxDeaths = false, 0, 0
     end
-    if c.Rev < 7 then c.Move.Mode = "Teleport" end
+    if c.Rev < 8 then -- pedido do Pedro: sem teleporte, voo bem mais rapido, mouse livre e so coisas da missao
+        c.Move.Mode, c.Move.FlySpeed = "Fly", DEFAULT_CONFIG.Move.FlySpeed
+        c.Farm.LootChests, c.Combat.Way = false, "Remote"
+    end
     c.Rev = VERSION
     return c
 end
@@ -706,13 +716,25 @@ function World.giver(name, fresh, compass)
     return c.found
 end
 
-function World.nearestPrompt(pos, radius, skip)
-    local best, bestD = nil, radius
-    for prompt in pairs(World.prompts) do
-        local p = prompt.Enabled and not (skip and skip[prompt]) and World.promptPos(prompt)
-        if p and (p - pos).Magnitude < bestD then best, bestD = prompt, (p - pos).Magnitude end
+-- Oficio, loja ou giro: nunca faz parte de uma missao, a nao ser que o texto dela cite o objeto.
+function World.isTrade(prompt)
+    for _, name in ipairs({ "OpenWorld", "Sellers" }) do
+        local cur = prompt.Parent
+        while cur and cur ~= workspace do
+            if cur.Name == name then return true end
+            cur = cur.Parent
+        end
     end
-    return best
+    return not Logic.isSafeButton(prompt.ObjectText .. " " .. prompt.ActionText)
+end
+
+-- Bau e saque nao sao da missao, a nao ser que o texto da etapa fale deles.
+function World.isLoot(prompt)
+    local label = Logic.key(prompt.ObjectText .. " " .. prompt.ActionText)
+    for _, w in ipairs({ "chest", "loot", "bau", "pick up" }) do
+        if string.find(" " .. label .. " ", " " .. w .. " ", 1, true) then return true end
+    end
+    return false
 end
 
 -- Le as placas dos NPCs ("Quest 60~69\nBandit Elite x10") e corrige a rota; NPC que ainda nao estava nela entra no fim.
@@ -945,13 +967,15 @@ function Input.clickPoint(targetPos)
     return nil
 end
 
--- Poe o mouse em cima do mob: skills de grimorio saem na direcao dele.
+-- Poe o mouse em cima do mob: skills de grimorio saem na direcao dele. Com o mouse livre quem mira e Combat.hookAim.
 function Input.aim(targetPos)
+    if CONFIG.Farm.FreeMouse then return end
     local p, onScreen = workspace.CurrentCamera:WorldToViewportPoint(targetPos)
     if onScreen and p.Z > 0 then VirtualInputManager:SendMouseMoveEvent(p.X, p.Y, game) end
 end
 
 function Input.click(targetPos)
+    if CONFIG.Farm.FreeMouse then return false end
     local x, y = Input.clickPoint(targetPos)
     if not x then return false end
     VirtualInputManager:SendMouseMoveEvent(x, y, game)
@@ -996,7 +1020,9 @@ function Input.signal(btn)
 end
 
 -- Clique de mouse no centro. Se a HUD do hub estiver por cima, ela some durante o clique.
-function Input.clickGui(g)
+-- manual: o jogador acabou de pedir (codigos), entao vale mesmo com o mouse livre.
+function Input.clickGui(g, manual)
+    if CONFIG.Farm.FreeMouse and not manual then return end
     local c = g.AbsolutePosition + g.AbsoluteSize / 2 + GuiService:GetGuiInset()
     local covered = Input.hubCovers(c.X, c.Y)
     if covered then State.gui.Enabled = false end
@@ -1008,8 +1034,8 @@ function Input.clickGui(g)
     if covered then State.gui.Enabled = true end
 end
 
-function Input.press(btn)
-    if not Input.signal(btn) then Input.clickGui(btn) end
+function Input.press(btn, manual)
+    if not Input.signal(btn) then Input.clickGui(btn, manual) end
 end
 
 -- Escolhe uma opcao do jogo. Cada nova tentativa no mesmo botao usa outra forma: funcao do botao, clique, tecla do atalho.
@@ -1017,11 +1043,16 @@ end
 Input.best = "funcao"
 local DIGIT_KEYS = { ["1"] = "One", ["2"] = "Two", ["3"] = "Three", ["4"] = "Four", ["5"] = "Five" }
 Input.tries, Input.log = setmetatable({}, { __mode = "k" }), {}
-function Input.choose(c)
-    local order = { "clique" }
+function Input.ways(c)
+    local order = CONFIG.Farm.FreeMouse and {} or { "clique" }
     if DIGIT_KEYS[c.digit or ""] then table.insert(order, "tecla " .. c.digit) end
     if c.scene then table.insert(order, "tecla espaco") end
-    if c.gui:IsA("GuiButton") then table.insert(order, "funcao") end
+    if c.gui:IsA("GuiButton") and type(getconnections) == "function" then table.insert(order, "funcao") end
+    return order
+end
+
+function Input.choose(c)
+    local order = Input.ways(c)
     for i, how in ipairs(order) do
         if Input.best and string.sub(how, 1, #Input.best) == Input.best then table.insert(order, 1, table.remove(order, i)); break end
     end
@@ -1059,7 +1090,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Movimento: andar (Pathfinding) ou voar (velocidade limitada, sem colisao)
 ------------------------------------------------------------------------------------------------
-local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1, jumps = 0, pulled = 0, misses = 0, noTpUntil = 0 }
+local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1 }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
@@ -1087,35 +1118,10 @@ connect(RunService.Stepped, function()
     end
 end)
 
--- Teleporte desfeito pelo servidor: esse trecho vai voando. Tres seguidos: fica em Voar.
-function Move.tpFailed()
-    Move.jump, Move.pulled, Move.misses = nil, Move.pulled + 1, Move.misses + 1
-    Move.noTpUntil = os.clock() + 20
-    if Move.misses < 3 or CONFIG.Move.Mode ~= "Teleport" then return end
-    Move.misses, CONFIG.Move.Mode = 0, "Fly"
-    markDirty()
-    notify("O jogo puxou de volta 3 teleportes seguidos. Troquei para Voar.")
-end
-
--- O puxao pode vir alguns segundos depois do salto. True se o ultimo teleporte acabou de ser desfeito.
-function Move.undone(root)
-    local j = Move.jump
-    if not j then return false end
-    if j.root ~= root or os.clock() - j.at > 4 then
-        if j.root == root then Move.misses = 0 end
-        Move.jump = nil
-        return false
-    end
-    if (root.Position - j.from).Magnitude > 20 or (root.Position - j.spot).Magnitude < 40 then return false end
-    Move.tpFailed()
-    return true
-end
-
 -- O servidor puxou de volta: desacelera e, se continuar, volta para o modo Andar.
 function Move.onPull()
     local now = os.clock()
-    local _, _, root = World.character()
-    if root and Move.undone(root) then return end
+    Move.pullCount = (Move.pullCount or 0) + 1
     table.insert(Move.pulls, now)
     while now - Move.pulls[1] > 10 do table.remove(Move.pulls, 1) end
     if #Move.pulls < 3 then return end
@@ -1128,7 +1134,7 @@ function Move.onPull()
         return
     end
     Move.slow *= 0.75
-    if Move.slow < 0.45 then
+    if CONFIG.Move.FlySpeed * Move.slow < 27 then
         Move.slow = 1
         CONFIG.Move.Mode = "Walk"
         markDirty()
@@ -1155,7 +1161,6 @@ connect(RunService.Heartbeat, function(dt)
     end
     local delta = goal - pos
     local step = CONFIG.Move.FlySpeed * Move.slow * math.min(dt, 0.1)
-    if Move.follow and CONFIG.Move.Mode == "Teleport" and delta.Magnitude < 60 then step = delta.Magnitude end -- gruda no mob na hora
     local new = delta.Magnitude <= step and goal or pos + delta.Unit * step
     if look and (look - new).Magnitude > 0.5 then
         -- O golpe sai na frente do personagem: vira o corpo inteiro para o mob, inclusive para baixo.
@@ -1199,7 +1204,7 @@ function Move.flyTo(goal, within, alive, toGround)
         local limit = os.clock() + (leg - root.Position).Magnitude / (CONFIG.Move.FlySpeed * Move.slow) * 2 + 6
         Move.goal, Move.follow = leg, nil
         while (root.Position - leg).Magnitude > reach do
-            if not alive() or not root.Parent or not (CONFIG.Move.Mode ~= "Walk" or Move.hopping) or os.clock() > limit then
+            if not alive() or not root.Parent or not (CONFIG.Move.Mode == "Fly" or Move.hopping) or os.clock() > limit then
                 Move.stop()
                 return false
             end
@@ -1208,39 +1213,6 @@ function Move.flyTo(goal, within, alive, toGround)
     end
     Move.stop()
     return true
-end
-
--- Salta direto para perto do destino e segura ali ate o servidor aceitar e o chao carregar. False se foi puxado de volta.
-function Move.tpTo(goal, within, alive, toGround)
-    local _, _, root = World.character()
-    if not root or not alive() then return false end
-    local from = root.Position
-    if not toGround and (from - goal).Magnitude <= within then return true end
-    if Move.undone(root) or os.clock() < Move.noTpUntil then return false end
-    Move.stop()
-    if flatDist(from, goal) > 150 and not groundAt(goal.X, goal.Z, goal.Y) then -- mapa ainda nao carregado la
-        local limit = os.clock() + 2
-        while alive() and os.clock() < limit and not groundAt(goal.X, goal.Z, goal.Y) do task.wait(0.1) end
-    end
-    local back = Vector3.new(from.X - goal.X, 0, from.Z - goal.Z)
-    local spot = goal + (back.Magnitude > 0.1 and back.Unit or Move.side) * math.min(within * 0.6, 4)
-    spot = toGround and Vector3.new(spot.X, (groundAt(spot.X, spot.Z, from.Y) or goal.Y) + 3, spot.Z) or spot + Vector3.new(0, 2, 0)
-    local look = Vector3.new(goal.X, spot.Y, goal.Z)
-    Move.jump, Move.jumps = { root = root, from = from, spot = spot, at = os.clock() }, Move.jumps + 1
-    local started, placed = os.clock(), false
-    repeat
-        if not alive() or not root.Parent then return false end
-        if placed and (root.Position - spot).Magnitude > 12 then
-            Move.tpFailed()
-            return false
-        end
-        root.CFrame = CFrame.lookAt(spot, look)
-        root.AssemblyLinearVelocity = Vector3.zero
-        placed = true
-        task.wait(0.05)
-        local held = os.clock() - started
-    until held > 0.4 and (held > 3 or groundAt(spot.X, spot.Z, spot.Y))
-    return toGround or (root.Position - goal).Magnitude <= within + 1
 end
 
 -- Segue uma lista de pontos; false se travar.
@@ -1316,8 +1288,7 @@ end
 function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if root and flatDist(root.Position, goal) > 150 then Move.preload(goal) end
-    if CONFIG.Move.Mode == "Teleport" and Move.tpTo(goal, within, alive, toGround) then return true end
-    if CONFIG.Move.Mode ~= "Walk" then return Move.flyTo(goal, within, alive, toGround) end
+    if CONFIG.Move.Mode == "Fly" then return Move.flyTo(goal, within, alive, toGround) end
     -- acabou de travar andando: por 20 s vai direto por cima, em vez de insistir na mesma parede
     local blocked = CONFIG.Move.FlyWhenStuck and Move.blockedAt and os.clock() - Move.blockedAt < 20
     if not blocked and Move.walkTo(goal, within, alive) then return true end
@@ -1441,6 +1412,13 @@ function Quest.target(obj)
     local d = root and Quest.compass()
     if d and math.min(math.abs((pos - root.Position).Magnitude - d), math.abs(flatDist(pos, root.Position) - d)) <= math.max(6, d * 0.02) then return pos end
     return nil
+end
+
+-- Guia que o jogo da para a etapa rastreada: "Mob", "Water Wizard".
+function Quest.guide(obj)
+    local g, name = LocalPlayer:GetAttribute(NAMES.Guide), LocalPlayer:GetAttribute(NAMES.QuestText)
+    if type(g) ~= "string" or type(name) ~= "string" or Logic.key(name) ~= obj.key then return nil end
+    return string.match(g, "^(%a+):(.+)$")
 end
 
 -- Escolta disponivel: nome de quem se protege, raio e posicao.
@@ -1647,39 +1625,88 @@ end
 function Quest.pickWord(choices, words, skip)
     for _, w in ipairs(words) do
         for _, c in ipairs(choices) do
-            if c.word == w and not (skip and skip[c.gui]) and Logic.isSafeButton(c.text) then return c end
+            if c.word == w and not (skip and skip[c.gui]) and Logic.isSafeButton(c.text) and #Input.ways(c) > 0 then return c end
         end
     end
     return nil
 end
 
-local CLOSE_WORDS = { cancelar = true, cancel = true, recusar = true, decline = true, adeus = true, goodbye = true }
+-- Ultima pagina da conversa: no print da v7 a etapa "Fale com o Guia da Montanha" so avanca depois do "1 FECHAR".
+local FINISH_WORDS = { "fechar", "close", "finish", "end", "done", "ok", "okay", "concluir", "terminar", "encerrar", "sair", "leave", "exit",
+    "adeus", "goodbye", "bye", "tchau", "ate logo" }
+local CLOSE_WORDS = { cancelar = true, cancel = true, recusar = true, decline = true }
+for _, w in ipairs(FINISH_WORDS) do CLOSE_WORDS[w] = true end
 
--- O que apertar agora: aceitar, avancar ou, depois de 1,5 s sem reconhecer nada, a primeira opcao que nao feche a conversa.
--- `before` = o que ja estava na tela; so vale se for uma opcao ao lado de um "Cancelar" ou se nada novo aparecer.
-function Quest.pickChoice(choices, before, idle)
-    local c = Quest.pickWord(choices, ACCEPT_WORDS, before) or idle > 1 and Quest.pickWord(choices, ACCEPT_WORDS)
+-- Texto da pagina da conversa: o maior rotulo na mesma caixa do botao. O botao costuma ser o mesmo objeto em todas as paginas.
+function Quest.page(c)
+    local box = c.gui.Parent
+    for _ = 1, 4 do
+        if not box or box:IsA("LayerCollector") then break end
+        local best = ""
+        for _, d in ipairs(box:GetDescendants()) do
+            if d:IsA("TextLabel") and #d.Text >= 15 and #d.Text > #best and Screen.isVisible(d) then best = d.Text end
+        end
+        if best ~= "" then return best end
+        box = box.Parent
+    end
+    return ""
+end
+
+-- Virou a pagina? Texto que so cresceu e o efeito de digitacao, nao outra pagina.
+function Quest.turned(old, new)
+    return old ~= "" and new ~= "" and string.sub(new, 1, #old) ~= old and string.sub(old, 1, #new) ~= new
+end
+
+-- O que apertar agora: aceitar, avancar, a primeira opcao que nao feche a conversa e, quando so sobrar ele, o botao de fechar.
+-- before: botoes que ja estavam na tela antes dela; desses so vale opcao numerada ou
+-- a conversa que ja estava aberta (open). Botao solto que nao e de conversa nunca e apertado. asked: opcoes ja escolhidas
+-- em cada pagina, para nao repetir a mesma pergunta em vez de fechar.
+function Quest.pickChoice(choices, before, idle, open, asked)
+    local others = {}
+    for _, x in ipairs(choices) do if before[x.gui] and not open and not x.digit then others[x.gui] = true end end
+    local c = Quest.pickWord(choices, ACCEPT_WORDS, before) or idle > 1 and Quest.pickWord(choices, ACCEPT_WORDS, others)
     if c then return c, true end
-    c = Quest.pickWord(choices, NEXT_WORDS, before) or idle > 3 and Quest.pickWord(choices, NEXT_WORDS)
+    c = Quest.pickWord(choices, NEXT_WORDS, before) or idle > 3 and Quest.pickWord(choices, NEXT_WORDS, others)
     if c or idle < 1.5 then return c or nil, false end
-    local box
-    for _, x in ipairs(choices) do if CLOSE_WORDS[x.word] then box = x.gui.Parent end end
+    local boxes = {}
+    for _, x in ipairs(choices) do if CLOSE_WORDS[x.word] or x.digit and not before[x.gui] then boxes[x.gui.Parent] = true end end
     local list, texts = {}, {}
     for _, x in ipairs(choices) do
-        if x.button and (not before[x.gui] or box and x.gui.Parent == box) then
+        local mine = boxes[x.gui.Parent] or not before[x.gui] and (x.digit or x.scene)
+        if x.button and mine and not CLOSE_WORDS[x.word] and not (asked and asked[x.word .. "|" .. Quest.page(x)]) and #Input.ways(x) > 0 then
             table.insert(list, x)
             table.insert(texts, x.text)
         end
     end
     local i = Logic.pickAnyChoice(texts)
-    return i and list[i] or nil, false
+    if i then return list[i], false end
+    for _, w in ipairs(FINISH_WORDS) do
+        for _, x in ipairs(choices) do
+            if x.word == w and (x.digit or boxes[x.gui.Parent] and not before[x.gui]) and #Input.ways(x) > 0 then return x, false end
+        end
+    end
+    return nil, false
 end
 
--- Cena da historia tocando fora de uma conversa (entrada de boss, por exemplo): aperta o "CUT (SPACE)".
+-- "CUT (SPACE)" sempre e cena. Outro botao de espaco ("LIFT (SPACE)") so vale numa etapa que nao e de matar ou logo depois
+-- de o hub interagir com algo da missao; comandos de movimento, nunca.
+local MOVE_WORDS = { jump = true, fly = true, dash = true, run = true, glide = true, climb = true, dismount = true, pular = true, voar = true, correr = true }
+function Quest.isSceneButton(c)
+    if not c.scene or not Logic.isSafeButton(c.text) or #Input.ways(c) == 0 then return false end
+    if c.word == "cut" or c.word == "skip" or c.word == "cortar" then return true end
+    if MOVE_WORDS[c.word] then return false end
+    return State.tracked ~= nil and State.tracked.kind ~= "kill" or os.clock() - (Quest.talkedAt or -99) < 20
+end
+
+-- Pagina que sobrou da conversa que o hub acabou de ter ("1 FECHAR" depois de a etapa ja ter mudado).
+function Quest.isLeftover(c)
+    return c.digit ~= nil and os.clock() - (Quest.talkedAt or -99) < 30 and (Quest.pickWord({ c }, NEXT_WORDS) or Quest.pickWord({ c }, FINISH_WORDS)) ~= nil
+end
+
 function Quest.skipScene()
     if not State.farming or Quest.talking then return end
     for _, c in ipairs(Screen.choices()) do
-        if c.scene and Logic.isSafeButton(c.text) then
+        if Quest.isSceneButton(c) or Quest.isLeftover(c) then
             local old = Quest.scene
             Quest.sceneAt = os.clock()
             if old and old.gui == c.gui and os.clock() - old.at < 1 then return end
@@ -1696,7 +1723,7 @@ end
 function Quest.dialog(...)
     Quest.talking = true
     local ok, result = pcall(Quest.converse, ...)
-    Quest.talking = false
+    Quest.talking, Quest.talkedAt = false, os.clock()
     if not ok then error(result, 0) end
     return result
 end
@@ -1706,15 +1733,17 @@ function Quest.converse(prompt, alive, done, quiet)
     local before, open = {}, false
     for _, c in ipairs(Screen.choices()) do
         before[c.gui] = true
-        open = open or CLOSE_WORDS[c.word] == true
+        open = open or CLOSE_WORDS[c.word] == true or c.digit ~= nil and (Quest.pickWord({ c }, NEXT_WORDS) or Quest.pickWord({ c }, ACCEPT_WORDS)) ~= nil
     end
+    table.clear(Input.tries)
+    local asked, closed = {}, false
     local started, idleAt = os.clock(), os.clock()
     local fired, opened, accepted, last, waits = false, false, false, nil, 0
     if not open then -- conversa ja aberta: apertar o NPC de novo poderia fecha-la
         fired = true
         Input.prompt(prompt)
     end
-    while alive() and os.clock() - started < 40 do
+    while alive() and (os.clock() - started < 40 or opened and os.clock() - idleAt < 8) do
         task.wait(0.35)
         Screen.scan(true)
         if done() then
@@ -1723,24 +1752,29 @@ function Quest.converse(prompt, alive, done, quiet)
         end
         local choices, still, closer = Screen.choices(), false, false
         for _, c in ipairs(choices) do
-            still = still or last ~= nil and c.gui == last.gui and c.text == last.text
+            still = still or last ~= nil and c.gui == last.gui and c.text == last.text and not Quest.turned(last.page, Quest.page(c))
             closer = closer or CLOSE_WORDS[c.word] == true
         end
         if last and not still then
             Input.worked(last)
-            accepted = accepted or last.accept
+            asked[last.word .. "|" .. last.page] = true
+            accepted, closed = accepted or last.accept, table.find(FINISH_WORDS, last.word) ~= nil
             last, idleAt = nil, os.clock()
         end
         if not last or os.clock() - last.at > 1.2 then
             local idle = os.clock() - idleAt
-            local c, accept = Quest.pickChoice(choices, before, last and 9 or idle)
+            local c, accept = Quest.pickChoice(choices, before, last and 9 or idle, open, asked)
             if c and (Input.tries[c.gui] or 0) < 9 then
+                local page = Quest.page(c)
                 Input.choose(c)
                 c.accept, c.at, opened = accept, os.clock(), true
+                c.page = page
                 last, idleAt = c, os.clock()
                 State.lastChoice = c.text
             elseif accepted and idle > 4 then
                 return "accepted"
+            elseif closed and idle > 4 then
+                return "closed" -- a conversa acabou e a etapa nao mudou
             elseif not fired and idle > 2 then
                 fired = true
                 Input.prompt(prompt)
@@ -1817,7 +1851,7 @@ local FLY_STANCES = {
 -- Combinacoes de slot e posicao, da preferida para a ultima: "2/Above", "2/Side", ...
 function Combat.setups()
     local stances = { "Ground" }
-    if CONFIG.Move.Mode ~= "Walk" then
+    if CONFIG.Move.Mode == "Fly" then
         stances = FLY_STANCES[CONFIG.Move.FlyPosition] or FLY_STANCES.Glue
         stances = table.clone(stances)
         if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, stances[1] == "Low" and "Above" or "Low")) end
@@ -1875,10 +1909,10 @@ function Combat.advance()
     Combat.note(Combat.id, Combat.score[Combat.id])
     local nextId, final = Combat.choose(Combat.setups(), Combat.score)
     if not nextId then
-        if Combat.way() == "Click" or not Combat.remote() then
+        if Combat.way() == "Click" or CONFIG.Farm.FreeMouse then
             State.hint = "Nenhum golpe comum acertou ainda. Use Extras > Gravar meu ataque e me mande o relatório."
         end
-        CONFIG.Combat.Way = Combat.way() == "Click" and "Remote" or "Click"
+        CONFIG.Combat.Way = (Combat.way() == "Click" or CONFIG.Farm.FreeMouse) and "Remote" or "Click"
         markDirty()
         Combat.score, Combat.calibrated = {}, false
         Combat.id = Combat.setups()[1]
@@ -1980,7 +2014,42 @@ function Combat.remote()
     return Combat.attackRemote
 end
 
-function Combat.way() return CONFIG.Combat.Way ~= "Click" and Combat.remote() and "Remote" or "Click" end
+function Combat.way() return (CONFIG.Combat.Way ~= "Click" or CONFIG.Farm.FreeMouse) and Combat.remote() and "Remote" or "Click" end
+
+-- Mira das skills sem encostar no mouse. O servidor pergunta a posicao do mouse por RemoteFunction; enquanto o hub solta uma
+-- skill, a resposta do proprio jogo segue igual, so com a posicao trocada pela do mob. O formato da resposta nao foi medido:
+-- so troca se ela for Vector3 ou CFrame, e o relatorio mostra o que veio.
+Combat.aim = { hooks = {}, at = -99, swaps = 0 }
+function Combat.hookAim()
+    local aim = Combat.aim
+    if aim.done or type(getcallbackvalue) ~= "function" then return end
+    aim.done = true
+    for _, path in ipairs(NAMES.Aim) do
+        local rf = game:GetService("ReplicatedStorage")
+        for _, name in ipairs(path) do rf = rf and rf:FindFirstChild(name) end
+        local ok, original = pcall(getcallbackvalue, rf, "OnClientInvoke")
+        if rf and rf:IsA("RemoteFunction") and ok and type(original) == "function" then
+            table.insert(aim.hooks, { rf = rf, original = original })
+            rf.OnClientInvoke = function(...)
+                local r = table.pack(original(...))
+                aim.kind = typeof(r[1])
+                if CONFIG.Farm.FreeMouse and aim.root and aim.root.Parent and os.clock() - aim.at < 2 then
+                    if aim.kind == "Vector3" then
+                        r[1], aim.swaps = aim.root.Position, aim.swaps + 1
+                    elseif aim.kind == "CFrame" then
+                        r[1], aim.swaps = CFrame.new(aim.root.Position), aim.swaps + 1
+                    end
+                end
+                return table.unpack(r, 1, r.n)
+            end
+        end
+    end
+end
+
+function Combat.unhookAim()
+    for _, h in ipairs(Combat.aim.hooks) do pcall(function() h.rf.OnClientInvoke = h.original end) end
+    table.clear(Combat.aim.hooks)
+end
 
 function Combat.hit(target)
     Combat.clicks += 1
@@ -1993,6 +2062,10 @@ function Combat.hit(target)
         if b then Input.press(b) end
         return
     end
+    if CONFIG.Farm.FreeMouse then
+        State.hint = "O jogo mudou o pedido de ataque. Para bater clicando, desligue Mouse livre em Início."
+        return
+    end
     if not Input.click(target.root.Position) then Combat.noSpot = (Combat.noSpot or 0) + 1 end
 end
 
@@ -2003,6 +2076,8 @@ function Combat.skills(dist, target)
         if state == "wait" and os.clock() - (Combat.castAt[k] or os.clock()) > 30 then state = "unknown" end -- nenhuma medida demora tanto
         if state == "ready" or state == "unknown" then
             Combat.nextSkill[k] = os.clock() + (state == "ready" and CONFIG.Combat.SkillInterval or math.max(CONFIG.Combat.SkillInterval, 5))
+            Combat.hookAim()
+            Combat.aim.root, Combat.aim.at = target.root, os.clock()
             Input.aim(target.root.Position)
             Input.key(k)
             Combat.casts, Combat.castAt[k], Combat.lastCast = Combat.casts + 1, os.clock(), os.clock()
@@ -2197,9 +2272,7 @@ function Farm.loot(pos)
     if not CONFIG.Farm.LootChests then return end
     for prompt in pairs(World.prompts) do
         local p = World.promptPos(prompt)
-        local label = string.lower(prompt.ObjectText .. " " .. prompt.ActionText)
-        if p and prompt.Enabled and (p - pos).Magnitude <= CONFIG.Farm.LootRadius
-            and (string.find(label, "chest", 1, true) or string.find(label, "loot", 1, true) or string.find(label, "pick up", 1, true)) then
+        if p and prompt.Enabled and (p - pos).Magnitude <= CONFIG.Farm.LootRadius and World.isLoot(prompt) then
             State.status = "Pegando baú"
             if Move.to(p, 6, Farm.alive) then Input.prompt(prompt) end
             return
@@ -2260,7 +2333,7 @@ end
 
 -- No modo Voar segura o personagem no lugar enquanto o numero da tela atualiza.
 local function settle(root)
-    if CONFIG.Move.Mode ~= "Walk" then Move.goal, Move.follow = root.Position, nil end
+    if CONFIG.Move.Mode == "Fly" then Move.goal, Move.follow = root.Position, nil end
     task.wait(0.5)
 end
 
@@ -2334,11 +2407,10 @@ function Nav.match(from, skip, story)
     local d, at = Nav.distance(), Quest.target(State.tracked)
     if not d and not at then return nil end
     local best, bestErr = nil, at and 15 or math.max(3, d * 0.01)
-    local openWorld = workspace:FindFirstChild("OpenWorld") -- lenha, fogueira e outros oficios
     local stories = story and workspace:FindFirstChild("StoryObjects") or nil
     for prompt in pairs(World.prompts) do
         local p = prompt.Enabled and not skip[prompt] and World.promptPos(prompt)
-        if p and not (openWorld and prompt:IsDescendantOf(openWorld)) and not (stories and not prompt:IsDescendantOf(stories)) then
+        if p and not World.isTrade(prompt) and not (stories and not prompt:IsDescendantOf(stories)) then
             local err = at and (p - at).Magnitude or math.min(math.abs((p - from).Magnitude - d), math.abs(flatDist(p, from) - d))
             if err < bestErr then best, bestErr = prompt, err end
         end
@@ -2432,7 +2504,7 @@ function Track.talk(obj)
     if not root then return end
     task.wait(0.5)
     if not found then g = World.giver(obj.subject, true, Nav.distance()) end
-    local prompt = g and g.prompt or World.nearestPrompt(root.Position, 45, tried)
+    local prompt = g and g.prompt or Track.promptAt(obj, tried)
     local pos = prompt and World.promptPos(prompt)
     if not pos then
         Track.prompts[obj.key], Track.useMarker[obj.key] = nil, true
@@ -2446,13 +2518,16 @@ function Track.talk(obj)
         Track.fails[obj.key], Track.prompts[obj.key], State.hint = nil, nil, nil
         Store.remember("givers", obj.subject, pos)
     elseif Farm.alive() then
-        tried[prompt], Track.useMarker[obj.key] = result ~= "accepted" or nil, true -- na proxima vez tenta outro NPC perto do marcador
+        local again = result == "accepted" or result == "closed" and not found and g ~= nil -- e o NPC citado: fala com ele de novo
+        tried[prompt], Track.useMarker[obj.key] = not again or nil, not (result == "closed" and again) -- na proxima vez tenta outro NPC perto do marcador
         Track.fail(obj, "Conversei, mas a missão não avançou. Mande o relatório com o diálogo aberto")
     end
 end
 
 -- Nome do mob que o texto da missao cita, se o hub conhecer.
 function Track.mobName(obj)
+    local guide, value = Quest.guide(obj)
+    if guide == "Mob" then return value end
     local named = Store.place().alias[obj.key] or Logic.findName(obj.text, Quest.knownNames())
     if not named and obj.kind == "kill" then -- a plaquinha em cima do mob usa o mesmo idioma da missao
         for hum in pairs(World.humanoids) do
@@ -2474,7 +2549,8 @@ function Track.nearestMob(obj, maxDist)
         if mob then mob.named = true end
         return mob
     end
-    local maxMisses = obj.cur and 1 or 4 -- sem contador na tela, um abate so nao prova que o mob e o errado
+    local guided = obj.kind ~= "kill" and Quest.guide(obj) ~= nil -- o jogo diz que a etapa nao e de matar: so quem atacar
+    local maxMisses = guided and 0 or obj.cur and 1 or 4 -- sem contador na tela, um abate so nao prova que o mob e o errado
     for _, m in ipairs(World.hostiles(root.Position, maxDist or 150)) do
         local attacker = m.dist <= 30 and LocalPlayer:GetAttribute(NAMES.InCombat) == true -- quem esta batendo sempre e alvo
         if (attacker or (Track.misses[obj.key .. "/" .. Logic.key(m.model.Name)] or 0) < maxMisses) and (State.skipMob[m.model] or 0) <= os.clock()
@@ -2570,6 +2646,31 @@ function Track.hit(obj, near)
     Track.misses[id] = (Track.misses[id] or 0) + 1
 end
 
+-- Prompt da missao perto daqui: o que o texto cita ou o que esta no ponto marcado. Lenha, fogueira, vendedor e o que mais
+-- estiver em volta ficam de fora.
+function Track.promptAt(obj, skip)
+    local _, _, root = World.character()
+    if not root then return nil end
+    local at, escort = Quest.target(obj), Quest.escort()
+    if not at and (Nav.distance() or 0) <= 20 then at = root.Position end -- chegou no marcador da bussola
+    local best, bestD
+    for prompt in pairs(World.prompts) do
+        local p = prompt.Enabled and not (skip and skip[prompt]) and World.promptPos(prompt)
+        if p and (p - root.Position).Magnitude <= 45 then
+            local cited = Logic.hasWords(obj.text, prompt.ObjectText) or escort and escort.name and Logic.matchesAny(prompt.ObjectText, { escort.name })
+            local d = (p - (at or root.Position)).Magnitude
+            local reach = 20
+            if obj.kind == "talk" then -- conversar: outro NPC um pouco mais longe do marcador tambem pode ser o certo
+                local model = prompt:FindFirstAncestorOfClass("Model")
+                if model and model:FindFirstChildOfClass("Humanoid") then reach = 45 end
+            end
+            local other = World.isTrade(prompt) or World.isLoot(prompt) and not (Logic.hasWords(obj.text, "chest") or Logic.hasWords(obj.text, "bau"))
+            if (cited or at and d <= reach and not other) and (not best or d < bestD) then best, bestD = prompt, d end
+        end
+    end
+    return best
+end
+
 -- Prompt cujo objeto aparece no texto da etapa ("Torn Grimoire Page" em "Collect the torn grimoire pages"): o que
 -- estiver na distancia da bussola ou, sem ela, o mais perto.
 function Track.object(obj, skip)
@@ -2610,7 +2711,7 @@ function Track.other(obj)
         Track.hit(obj, near)
         return
     end
-    local prompt = target or World.nearestPrompt(root.Position, 45, tried)
+    local prompt = target or Track.promptAt(obj, tried)
     if prompt then
         tried[prompt] = true
         State.status = "Interagindo"
@@ -2648,6 +2749,7 @@ function Track.defend(obj)
         g = { key = obj.key, start = -999, threat = -999, since = os.clock() }
         Track.guard = g
     end
+    State.ward = { text = obj.text, at = os.clock() }
     local escort = Quest.escort()
     local center = Quest.target(obj) or escort and escort.pos
     local radius = (escort and escort.radius or 36) + 15
@@ -2674,7 +2776,7 @@ function Track.defend(obj)
         if not ok and calm() then Track.fail(obj, why or "Não consegui chegar em quem precisa de defesa") end
         return
     end
-    local prompt = os.clock() - g.start > 45 and os.clock() - g.threat > 20 and World.nearestPrompt(center or root.Position, 45)
+    local prompt = os.clock() - g.start > 45 and os.clock() - g.threat > 20 and Track.promptAt(obj)
     if prompt then
         g.start = os.clock()
         State.status = "Começando a defesa"
@@ -2690,7 +2792,7 @@ end
 
 function Track.run(obj)
     if Track.key ~= obj.key then Track.key, State.hint = obj.key, nil end
-    Track[obj.kind](obj)
+    Track[obj.kind == "other" and Quest.guide(obj) == "Mob" and "kill" or obj.kind](obj)
 end
 
 -- Procura o mob em aneis em volta do acampamento gravado, do NPC ou de onde o farm comecou.
@@ -2737,8 +2839,9 @@ end
 -- Sem missao para fazer agora, mas com mob batendo: revida em vez de ficar parado apanhando.
 function Farm.fightBack(root)
     if LocalPlayer:GetAttribute(NAMES.InCombat) ~= true then return false end
+    local ward = State.ward -- quem ele estava protegendo ha pouco nao e inimigo
     for _, mob in ipairs(World.hostiles(root.Position, 25)) do
-        if (State.skipMob[mob.model] or 0) <= os.clock() then
+        if not (ward and os.clock() - ward.at < 120 and Logic.hasWords(ward.text, mob.model.Name)) and (State.skipMob[mob.model] or 0) <= os.clock() then
             State.status = "Revidando " .. mob.model.Name
             local result = Combat.fight(mob, 40, Farm.alive)
             if result == "abate" then State.kills += 1 elseif result == "tempo" then State.skipMob[mob.model] = os.clock() + 30 end
@@ -2835,7 +2938,7 @@ function Codes.redeem(list)
             Codes.status = ("Enviando %d de %d: %s"):format(i, #list, code)
             box.Text = code
             task.wait(0.3)
-            Input.press(btn)
+            Input.press(btn, true)
             CONFIG.Codes.Tried[code] = true
             markDirty()
             sent += 1
@@ -3046,13 +3149,15 @@ function Farm.report()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
     add("Nivel: %s (%s) | modo %s | movimento %s %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.Mode, CONFIG.Move.FlySpeed, State.status, tostring(State.hint))
-    add("Teleportes: %d | desfeitos pelo servidor: %d", Move.jumps, Move.pulled)
-    add("Ataque: %s | calibrado: %s | cliques %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
+    add("Voo: velocidade agora %d | puxoes do servidor %d", CONFIG.Move.FlySpeed * Move.slow, Move.pullCount or 0)
+    add("Ataque: %s | calibrado: %s | golpes %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
     add("Arma: na mao %s | tecla do slot apertada %d vezes%s | ataque por %s | pedido de ataque do jogo %s", tostring(Combat.armed(Combat.parts(Combat.setup()))),
         Combat.presses, Combat.blind >= 2 and " (nao mudou a leitura)" or "", Combat.way() == "Remote" and "pedido do jogo" or "clique", Combat.remote() and "achado" or "NAO achado")
     local skills = {}
     for _, k in ipairs({ "Z", "X", "C", "V", "E" }) do table.insert(skills, k .. "=" .. tostring(Combat.skillState(k))) end
+    add("Mouse livre: %s | mira das skills: %d pedidos do jogo achados, resposta %s, %d trocadas", tostring(CONFIG.Farm.FreeMouse), #Combat.aim.hooks,
+        tostring(Combat.aim.kind), Combat.aim.swaps)
     add("Skills: %s | usadas %d", table.concat(skills, " "), Combat.casts)
     add("Vida: Humanoid %s | barra %s | Mastery %s", hum and ("%d/%d"):format(hum.Health, hum.MaxHealth) or "morto",
         tostring(Screen.value(NAMES.Vitals, "Health")), tostring(Screen.value(NAMES.Mastery, "Bar")))
@@ -3560,12 +3665,12 @@ function UI.build()
             Mobs = "Sem missão: mata os mobs marcados na aba Missões." })[CONFIG.Farm.Mode]
     end)
     local how = card(home, "Como se mover")
-    choice(how, "Movimento", { { "Teleport", "Teleporte" }, { "Fly", "Voar" }, { "Walk", "Andar" } }, CONFIG.Move, "Mode", Move.stop)
+    choice(how, "Movimento", { { "Fly", "Voar" }, { "Walk", "Andar" } }, CONFIG.Move, "Mode", Move.stop)
     note(how, function()
-        return ({ Teleport = "Salta direto para o mob, o NPC ou o ponto da missão. Se o jogo puxar de volta, vai voando.",
-            Fly = "Atravessa paredes até o destino, na velocidade da aba Combate.",
-            Walk = "Anda pelo chão como um jogador. Mais lento e menos arriscado." })[CONFIG.Move.Mode]
+        return CONFIG.Move.Mode == "Walk" and "Anda pelo chão como um jogador. Mais lento e menos arriscado."
+            or ("Atravessa paredes a %d studs por segundo. A velocidade fica em Combate > Voo."):format(CONFIG.Move.FlySpeed * Move.slow)
     end)
+    toggle(how, "Mouse livre", "O hub não move nem clica com o seu mouse", CONFIG.Farm, "FreeMouse")
     toggle(how, "Voar quando travar", "Andando: passa por cima do obstáculo e volta a andar", CONFIG.Move, "FlyWhenStuck")
 
     ---------------- Missoes ----------------
@@ -3621,7 +3726,7 @@ function UI.build()
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
     choice(fly, "Posição", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
-    slider(fly, "Velocidade do voo", CONFIG.Move, "FlySpeed", 20, 120, 5, " st/s")
+    slider(fly, "Velocidade do voo", CONFIG.Move, "FlySpeed", 20, 600, 10, " st/s", function() Move.slow = 1 end)
     slider(fly, "Altura em cima do mob", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
     local safe = card(combat, "Segurança")
     slider(safe, "Fugir com vida abaixo de (0 = nunca)", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
@@ -3672,7 +3777,7 @@ function UI.build()
         task.delay(4, function() b.Text = "Copiar relatório" end)
     end)
     local other = card(extras, "Outros")
-    toggle(other, "Abrir baús perto do abate", "Baús com botão de interagir", CONFIG.Farm, "LootChests")
+    toggle(other, "Abrir baús perto do abate", "Não faz parte das missões", CONFIG.Farm, "LootChests")
     toggle(other, "Anti-AFK", "Evita cair por inatividade", CONFIG.Safety, "AntiAfk")
 
     ---------------- Ajustes ----------------
@@ -3748,6 +3853,7 @@ function State.unload()
     State.running = false
     for _, c in ipairs(State.connections) do c:Disconnect() end
     Spy.on = false
+    Combat.unhookAim()
     if State.gui then State.gui:Destroy() end
     env.__GrimoiresHub = nil
 end
