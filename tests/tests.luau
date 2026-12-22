@@ -10,20 +10,21 @@ print = realPrint
 local HUB = "GrimoiresHub/config.json"
 
 -- config salva quebrada ou com tipos errados nao pode derrubar o hub
-SIM.files[HUB] = '{"Combat":{"Range":"dez","Interval":0.3},"Farm":{"Mode":"Auto"},"Safety":{"RestBelow":45,"ResumeAt":65},"Move":{"FlyPosition":"Side"},"Lixo":1}'
+SIM.files[HUB] = '{"Combat":{"Range":"dez","Interval":0.3},"Farm":{"Mode":"Auto","BossChests":false},"Safety":{"RestBelow":45,"ResumeAt":65},"Move":{"FlyPosition":"Side","Mode":"Walk","FlyWhenStuck":false,"SprintKey":"LeftShift"},"Lixo":1}'
 SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
 local L = T.Logic
 check("config: tipo errado volta ao padrao", C.Combat.Range == 7, C.Combat.Range)
+check("config: opcao desligada continua desligada", C.Farm.BossChests == false)
+C.Farm.BossChests = true
 check("config: valor valido e mantido", C.Farm.Mode == "Auto" and C.Safety.ResumeAt == 65, C.Safety.ResumeAt)
 check("config antiga: passa a colar no mob, so com M1, sem recuar e sem parar", C.Combat.Interval == 0.15 and C.Combat.Slot == "2" and C.Move.FlyPosition == "Glue"
-    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 13)
-check("config antiga: voa rapido, sem teleporte, mouse livre e sem abrir bau", C.Move.Mode == "Fly" and C.Move.FlySpeed == 300 and C.Farm.FreeMouse == true and C.Farm.LootChests == false)
-C.Move.Mode = "Walk"
+    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 14)
+check("config antiga: voa rapido, sem teleporte, mouse livre e sem abrir bau", C.Move.FlySpeed == 300 and C.Farm.FreeMouse == true and C.Farm.LootChests == false)
 C.Safety.RestBelow, C.Safety.ResumeAt, C.Safety.MaxDeaths = 30, 80, 4 -- opcoes que continuam na tela
-check("config: chave desconhecida some", C.Lixo == nil)
+check("config: chave desconhecida some, e o modo Andar salvo tambem", C.Lixo == nil and C.Move.Mode == nil and C.Move.FlyWhenStuck == nil and C.Move.SprintKey == nil)
 
 -- logica pura
 check("nome: nivel, tags e GUID", L.key("<b>Bandit Scouts</b> [Lv. 10]") == "bandit scout" and L.key("BanditScout-1a2b3c4d-56e8-4bb8") == "bandit scout", L.key("<b>Bandit Scouts</b> [Lv. 10]"))
@@ -111,7 +112,7 @@ check("contagem do hub bate com a do mundo", S.missions == #W.missions, S.missio
 check("nunca clicou em cima do hub", W.clicksOnHub == 0, W.clicksOnHub)
 check("nunca comprou nem recusou", not W.bought and not W.declined)
 check("nao bateu em jogador", W.playerHits == 0, W.playerHits)
-check("posicao de ataque gravada", C.Combat.Best == "2/Ground" and T.Combat.calibrated, C.Combat.Best)
+check("posicao de ataque gravada", C.Combat.Best == "2/Low" and T.Combat.calibrated, C.Combat.Best)
 check("apertou skills", (W.keys.Z or 0) > 0 and not W.keys.E and not W.keys.B)
 check("NPCs gravados", T.Store.position("givers", "Bandit Scout Quest Giver") ~= nil)
 
@@ -161,7 +162,7 @@ local pressed = W.keys.One or 0
 local before = #W.missions
 T.Farm.set(true)
 runSim(90)
-check("slot 1: saca uma vez so", C.Combat.Best == "1/Ground" and W.keys.One == pressed + 1, C.Combat.Best .. " | " .. tostring(W.keys.One - pressed) .. " | " .. table.concat(T.Combat.log, " ; "))
+check("slot 1: saca uma vez so", C.Combat.Best == "1/Low" and W.keys.One == pressed + 1, C.Combat.Best .. " | " .. tostring(W.keys.One - pressed) .. " | " .. table.concat(T.Combat.log, " ; "))
 check("e completou missao com ele", #W.missions > before)
 T.Combat.recalibrate()
 W.needSlot, C.Combat.Slot = nil, "2"
@@ -187,7 +188,6 @@ W.refuse = false
 
 -- 6) voando
 reset(1)
-C.Move.Mode = "Fly"
 before = #W.missions
 T.Farm.set(true)
 runSim(60)
@@ -200,16 +200,17 @@ reset(12)
 W.pull = Vector3.new(20, 3, 6)
 T.Farm.set(true)
 runSim(40)
-check("servidor puxando de volta: troca para Andar", C.Move.Mode == "Walk", C.Move.Mode)
-W.pull = nil
+check("servidor puxando de volta: desacelera ate o minimo e continua voando", math.abs(T.Move.slow * 300 - 27) < 0.1 and S.farming and (T.Move.goal or T.Move.follow) ~= nil,
+    T.Move.slow * 300 .. " " .. S.status)
+W.pull, T.Move.slow = nil, 1
 
 -- 7) preso no lugar: desiste e avisa, sem travar
 reset(12)
-W.frozen, C.Move.FlyWhenStuck = true, false
+W.pull, W.leash = root().Position, 1
 T.Farm.set(true)
 runSim(60)
 check("preso: bloqueia a missao em vez de insistir", (S.blocked["Bandit Scout"] or 0) > 0, S.status)
-W.frozen, C.Move.FlyWhenStuck = false, true
+W.pull, W.leash, T.Move.slow = nil, nil, 1
 
 -- 8) vida baixa e mortes
 reset(1)

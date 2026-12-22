@@ -2,7 +2,7 @@
 -- Ambiente Roblox simulado para testar o hub fora do jogo (mock minimo, nao e o Roblox real).
 local realOs, realTypeof = os, typeof
 local SIM = { time = 0, threads = {}, logs = {}, warns = {}, files = {}, clicks = {}, errors = {} }
-local os = { clock = function() return SIM.time end, date = realOs.date, time = realOs.time }
+local os = { clock = function() return SIM.time end, date = realOs.date, time = function() return 1800000000 + SIM.time // 1 end }
 
 local function mt(name) return { __type = name } end
 
@@ -157,7 +157,7 @@ local PARENTS = {
 local EVENTS = {
     MouseButton1Click = true, MouseButton2Click = true, MouseButton1Down = true, MouseButton1Up = true, Activated = true,
     InputBegan = true, InputChanged = true, InputEnded = true, FocusLost = true, DescendantAdded = true, ChildAdded = true,
-    DescendantRemoving = true, Heartbeat = true, Stepped = true, Idled = true, CharacterAdded = true, Completed = true, Changed = true, Died = true, Triggered = true,
+    DescendantRemoving = true, Heartbeat = true, Stepped = true, Idled = true, CharacterAdded = true, Completed = true, Changed = true, Died = true, Triggered = true, OnTeleport = true, TeleportInitFailed = true,
 }
 local DEFAULTS = { Visible = true, Enabled = true, Health = 100, MaxHealth = 100, WalkSpeed = 16, CanCollide = true,
     MaxActivationDistance = 10, HoldDuration = 0, ActionText = "", ObjectText = "", Text = "",
@@ -344,6 +344,7 @@ workspace.CurrentCamera.ViewportSize = Vector2.new(1280, 720)
 service("RunService").Heartbeat = Signal()
 service("RunService").Stepped = Signal()
 local UIS = service("UserInputService")
+INST[UIS].extra.GetFocusedTextBox = function() return SIM.typing end
 local Players = service("Players")
 local HttpService = service("HttpService")
 local StarterGui = service("StarterGui")
@@ -357,8 +358,14 @@ end
 INST[service("VirtualInputManager")].extra.SendMouseMoveEvent = function(_, ...) if SIM.onMouseMove then SIM.onMouseMove(...) end end
 INST[service("VirtualInputManager")].extra.SendKeyEvent = function(_, down, key) if SIM.onKey then SIM.onKey(down, key and key.Name) end end
 INST[service("VirtualUser")].extra.CaptureController = function() end
-INST[service("VirtualUser")].extra.ClickButton2 = function() end
+INST[service("VirtualUser")].extra.ClickButton2 = function() SIM.idleClicks = (SIM.idleClicks or 0) + 1 end
 INST[service("ContextActionService")].extra.GetAllBoundActionInfo = function() return {} end
+SIM.teleports = {} -- places para onde o cliente pediu para ir
+INST[service("TeleportService")].extra.Teleport = function(_, place)
+    table.insert(SIM.teleports, place)
+    if SIM.onTeleport then SIM.onTeleport(place) end
+end
+INST[service("MarketplaceService")].extra.GetProductInfo = function(_, place) return { Name = SIM.placeNames and SIM.placeNames[place] or "Grimoires Era" } end
 SIM.tags = {} -- [tag] = { objetos }
 INST[service("CollectionService")].extra.GetTagged = function(_, tag) return SIM.tags[tag] or {} end
 -- O tween aplica o valor final na hora do Play

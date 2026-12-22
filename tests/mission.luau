@@ -71,7 +71,6 @@ SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
-C.Move.Mode = "Walk"
 local L = T.Logic
 
 -- leitura
@@ -167,7 +166,6 @@ W.onTalk = function() W.line.Text, W.done2 = "Descanse", true end
 W.line.Text, W.count.Text, W.scale, W.target = "Fale com a Bibliotecária", "", 0.28, Vector3.new(1400, 3, -2600)
 W.stream = function() addTalker("Librarian", W.target + Vector3.new(3, 0, 3), true) end
 root().CFrame, W.moveTarget = CFrame.new(Vector3.new(0, 3, 0)), nil
-C.Move.Mode = "Fly"
 runSim(1)
 T.Farm.set(true)
 local t0 = SIM.time
@@ -176,7 +174,6 @@ check("voando: chega com outra escala de metros", W.done2 == true, S.status .. "
 T.Farm.set(false)
 
 -- 3) sem o marcador na bussola: diz o que ligar
-C.Move.Mode = "Walk"
 W.line.Text, W.target, W.compass.Visible = "Fale com o Ferreiro", nil, false
 runSim(1)
 T.Farm.set(true)
@@ -184,32 +181,21 @@ runSim(3)
 check("sem marcador: pede para ligar o Rastrear", S.hint ~= nil and string.find(S.hint, "Rastrear", 1, true) ~= nil, S.hint)
 T.Farm.set(false)
 
--- 4) preso numa parede: passa por cima; com a opcao desligada avisa e nao fica rodando para sempre
-W.compass.Visible, W.target, W.scale, W.frozen = true, Vector3.new(900, 3, 0), 1, true
-W.done4, W.talkers = nil, {}
-W.onTalk = function() W.line.Text, W.done4 = "Descanse", true end
-W.stream = function() addTalker("Blacksmith", W.target + Vector3.new(3, 0, 3), true) end
-runSim(1)
-T.Farm.set(true)
-for _ = 1, 150 do
-    if W.done4 then break end
-    runSim(2)
-end
-check("preso andando: voa por cima e chega", W.done4 == true, S.status .. " | " .. tostring(S.hint) .. " | " .. W.compass.Text)
-T.Farm.set(false)
-C.Move.FlyWhenStuck, T.Store.place().givers = false, {}
+-- 4) preso no lugar: avisa e nao fica rodando para sempre
+W.compass.Visible, W.target, W.scale, W.talkers = true, Vector3.new(900, 3, 0), 1, {}
+T.Store.place().givers = {}
 root().CFrame, W.moveTarget = CFrame.new(Vector3.new(0, 3, 0)), nil
-W.line.Text = "Fale com o Ferreiro"
+W.pull, W.leash = Vector3.new(0, 3, 0), 1
 runSim(1)
 T.Farm.set(true)
 local stuckHint
 for _ = 1, 150 do
     runSim(2)
-    if string.find(S.filling or S.hint or "", "Voar", 1, true) then stuckHint = S.filling or S.hint; break end
+    if string.find(S.filling or S.hint or "", "chegar no marcador", 1, true) then stuckHint = S.filling or S.hint; break end
 end
-check("preso: sugere Voar", stuckHint ~= nil, S.status .. " | " .. tostring(S.hint))
+check("preso: diz que nao chegou", stuckHint ~= nil, S.status .. " | " .. tostring(S.hint))
 T.Farm.set(false)
-W.frozen = false
+W.pull, W.leash, T.Move.slow = nil, nil, 1
 
 -- 5) bussola em dois textos separados
 W.target = nil

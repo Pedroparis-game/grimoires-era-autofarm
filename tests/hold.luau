@@ -293,11 +293,6 @@ do
     check("desligar no meio: solta a tecla e devolve o personagem", not keys.down.Space and not T.Move.paused and not T.Act.busy)
 end
 
--- modo Andar
-C.Move.Mode = "Walk"
-run("modo Andar", {}, 120)
-C.Move.Mode = "Fly"
-
 -- com o farm ligado quando o minijogo ja esta na tela
 setup({})
 root().CFrame = CFrame.new(braziers[1].pos)

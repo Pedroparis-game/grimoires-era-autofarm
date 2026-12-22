@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v13 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v14 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -29,20 +29,23 @@
       depois de uma cena de uns 3 s, e so subiu com o personagem ainda perto. O bau de boss nasce em Workspace.BossRewardChests
       (BossChest_Witch_Matron.RootPart.BossChest) e o hub abriu cinco. "ALL 0" e "SQUAD 0" sao abas do chat. Cada mob tem os
       atributos Boss, MobLevel, DisplayName e EvadeHome (de onde ele nao se afasta); a aba Boss usa os quatro.
+    MEDIDO pelo Pedro em 22/12/2026: depois de uma noite de farm (200 niveis) ele estava na camara AFK e o hub tinha fechado. O executor e
+      o Arceus X. DEDUZIDO dai: a camara e outro place, porque a troca de place e o que fecha um script. Ver Afk.
     DA WIKI grimoires-era.wiki, lida em 22/12/2026 e NAO conferida no jogo (paginas materials, mining-guide, stolen-supply-crate,
-      arcane-knight-exam, beginner-guide): coletar abre uma roda com um ponto girando e o E vale no trecho verde; cortar lenha e com o mouse
+      arcane-knight-exam, beginner-guide, afk-rewards): coletar abre uma roda com um ponto girando e o E vale no trecho verde; cortar lenha e com o mouse
       em cima de uma linha; minerar e bater com a picareta equipada ate a "Iron Deposit" acabar; a caixa roubada tem a acao "Recover"; no
       exame, segurar levanta a pedra e soltar deixa cair. O hub reconhece esses casos pelo que aparece, e nao pelo nome.
     DEDUZIDO: "SO_C5_Beacons" em "Tags:SO_C5_Beacons" seria uma tag do CollectionService (Track.tagged). Sem objeto com a tag, nada muda.
     DESCONHECIDO: as telas das outras etapas que nao sao de matar (o modulo Act decide pelo que ve: texto, tecla, barra, faixa verde), o
       formato das tabelas Datas.MainQuests, Datas.Missions e Datas.BoardQuests (Farm.questMap le qualquer uma que tenha etapas), a
+      que faz o jogo mandar para a camara AFK, o PlaceId dela, se o menu inicial aparece na volta e se o Arceus X tem queue_on_teleport, a
       velocidade de voo que o servidor aceita, o formato da resposta de MousePosition (mira das skills), a tela de atributos (pontos) e a
       de giro de grimorio.
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 13
+local VERSION = 14
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -105,7 +108,7 @@ local DEFAULT_CONFIG = {
         LootRadius = 30,
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
-    Move = { Mode = "Fly", FlyWhenStuck = true, FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, SprintKey = "None" },
+    Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5 }, -- o hub so voa
     Combat = {
         Range = 7, Interval = 0.15,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
@@ -130,7 +133,6 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
-local PathfindingService = game:GetService("PathfindingService")
 local VirtualInputManager = { service = game:GetService("VirtualInputManager"), at = -99 } -- at: quando o hub apertou por ultimo
 for _, n in ipairs({ "SendKeyEvent", "SendMouseMoveEvent", "SendMouseButtonEvent" }) do
     VirtualInputManager[n] = function(self, ...)
@@ -146,7 +148,13 @@ local StarterGui = game:GetService("StarterGui")
 local LocalPlayer = Players.LocalPlayer
 
 local env = (getgenv and getgenv()) or _G
-if env.__GrimoiresHub and env.__GrimoiresHub.Unload then pcall(env.__GrimoiresHub.Unload) end
+do -- so vale o hub que esta neste servidor: o de antes de uma troca de place ja morreu
+    local old = env.__GrimoiresHub
+    if old and (old.Job == nil or old.Job == game.JobId) then
+        if old.Auto and os.clock() - old.Auto < 60 then return end -- acabou de reabrir sozinho depois de uma troca de place
+        if old.Unload then pcall(old.Unload) end
+    end
+end
 
 local State = {
     running = true, farming = false, status = "Parado", hint = nil,
@@ -436,15 +444,17 @@ function Logic.pickQuest(route, level, o)
     return best
 end
 
--- Botoes que o hub nunca aperta (compras, gastos e coisas que apagam progresso).
+-- Botoes que o hub nunca aperta (compras, gastos, coisas que apagam progresso e a ida para a camara AFK).
 function Logic.isSafeButton(text)
     local s = Logic.fold(text)
     for _, w in ipairs({ "robux", "r$", "buy", "purchase", "comprar", "gamepass", "reset", "sell", "delete", "spin",
-        "ignore", "decline", "cancel", "vender", "resetar", "redefinir", "excluir", "girar", "ignorar", "recusar", "loja", "shop" }) do
+        "afk", "ignore", "decline", "cancel", "vender", "resetar", "redefinir", "excluir", "girar", "ignorar", "recusar", "loja", "shop" }) do
         if string.find(s, w, 1, true) then return false end
     end
     return true
 end
+
+function Logic.isAfk(text) return string.find(Logic.fold(text), "%f[%a]afk%f[%A]") ~= nil end
 
 -- Texto de um botao sem o atalho de teclado: "1 ACEITAR", "[1] Aceitar" e "ACEITAR 1" -> "aceitar", "1".
 function Logic.choice(text)
@@ -588,7 +598,8 @@ end
 function Logic.merge(def, saved)
     local out = {}
     for k, v in pairs(def) do
-        local s = type(saved) == "table" and saved[k] or nil
+        local s = nil
+        if type(saved) == "table" then s = saved[k] end -- sem "or nil": o false salvo de uma opcao desligada se perdia
         if type(v) == "table" then
             if next(v) == nil or k == "SkillKeys" then
                 out[k] = table.clone(type(s) == "table" and s or v)
@@ -630,9 +641,10 @@ function Store.load()
         c.Combat.Skills, c.Safety.RestBelow, c.Safety.MaxDeaths = false, 0, 0
     end
     if c.Rev < 8 then -- pedido do Pedro: sem teleporte, voo bem mais rapido, mouse livre e so coisas da missao
-        c.Move.Mode, c.Move.FlySpeed = "Fly", DEFAULT_CONFIG.Move.FlySpeed
+        c.Move.FlySpeed = DEFAULT_CONFIG.Move.FlySpeed
         c.Farm.LootChests, c.Combat.Way = false, "Remote"
     end
+    if c.Rev < 14 then c.Safety.AntiAfk = true end -- pedido do Pedro: nunca mais parar na camara AFK
     c.Rev = VERSION
     return c
 end
@@ -1352,13 +1364,17 @@ function Input.aim(targetPos)
 end
 
 -- Com o mouse livre, o mouse so pode ser usado quando o jogador saiu: nenhuma tecla nem movimento dele nos ultimos AWAY segundos.
-Input.AWAY, Input.humanAt = 90, os.clock()
+Input.AWAY, Input.humanAt, Input.pressedAt = 90, os.clock(), os.clock() -- pressedAt: so tecla, clique ou toque
 function Input.mouseOk() return not CONFIG.Farm.FreeMouse or CONFIG.Farm.MouseWhenAway and os.clock() - Input.humanAt > Input.AWAY end
 function Input.human(i)
     if os.clock() - VirtualInputManager.at < 0.4 then return end -- foi o proprio hub
     local kind = i.UserInputType
-    if kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.MouseWheel or kind == Enum.UserInputType.MouseButton1
-        or kind == Enum.UserInputType.MouseButton2 or kind == Enum.UserInputType.Keyboard or kind == Enum.UserInputType.Touch then Input.humanAt = os.clock() end
+    if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.MouseButton2 or kind == Enum.UserInputType.Keyboard
+        or kind == Enum.UserInputType.Touch then
+        Input.humanAt, Input.pressedAt = os.clock(), os.clock()
+    elseif kind == Enum.UserInputType.MouseMovement or kind == Enum.UserInputType.MouseWheel then
+        Input.humanAt = os.clock()
+    end
 end
 connect(UserInputService.InputBegan, Input.human)
 connect(UserInputService.InputChanged, Input.human)
@@ -1380,17 +1396,6 @@ function Input.key(name)
     VirtualInputManager:SendKeyEvent(true, key, false, game)
     task.wait(0.07)
     VirtualInputManager:SendKeyEvent(false, key, false, game)
-end
-
-function Input.sprint(on)
-    local k = CONFIG.Move.SprintKey
-    if on and k ~= "None" and not Input.sprinting then
-        Input.sprinting = k
-        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode[k], false, game)
-    elseif not on and Input.sprinting then
-        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode[Input.sprinting], false, game)
-        Input.sprinting = nil
-    end
 end
 
 -- Chama direto as funcoes ligadas ao botao. false se nao houver nenhuma.
@@ -1519,13 +1524,13 @@ function Input.start(prompt, n)
 end
 
 ------------------------------------------------------------------------------------------------
--- Movimento: andar (Pathfinding) ou voar (velocidade limitada, sem colisao)
+-- Movimento: so voando, com velocidade limitada e sem colisao
 ------------------------------------------------------------------------------------------------
 local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1 }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
--- Solta o personagem para o jogo: em pe, com colisao e sem correr.
+-- Solta o personagem para o jogo: em pe e com colisao.
 function Move.release()
     Move.last = nil
     if Move.tilted then -- estava olhando para baixo: fica em pe antes de cair
@@ -1535,7 +1540,6 @@ function Move.release()
     end
     for part, was in pairs(Move.collide) do if part.Parent then part.CanCollide = was end end
     table.clear(Move.collide)
-    Input.sprint(false)
 end
 
 function Move.stop()
@@ -1546,11 +1550,7 @@ end
 -- Enquanto um minijogo esta aberto o hub nao toca no personagem. MEDIDO no video da v10: o jogo leva o personagem para uns 10 m
 -- da fogueira, e a etapa so contou nas vezes em que ele continuou la; quando o hub voou para longe, nao contou.
 function Move.pause(on)
-    if on and not Move.paused then
-        Move.release()
-        local _, hum, root = World.character()
-        if hum and CONFIG.Move.Mode ~= "Fly" then hum:MoveTo(root.Position) end
-    end
+    if on and not Move.paused then Move.release() end
     Move.paused, Move.last = on, nil
 end
 -- Espera a pausa acabar; devolve quanto tempo passou.
@@ -1563,7 +1563,7 @@ end
 -- Fica parado onde esta (voando) enquanto segura ou espera alguma coisa.
 function Move.stay()
     local _, _, root = World.character()
-    if root and CONFIG.Move.Mode == "Fly" then Move.goal, Move.follow = root.Position, nil end
+    if root then Move.goal, Move.follow = root.Position, nil end
 end
 
 connect(RunService.Stepped, function()
@@ -1578,7 +1578,8 @@ connect(RunService.Stepped, function()
     end
 end)
 
--- O servidor puxou de volta: desacelera e, se continuar, volta para o modo Andar.
+-- O servidor puxou de volta: desacelera, ate o minimo de MIN studs por segundo.
+Move.MIN = 27
 function Move.onPull()
     local now = os.clock()
     Move.pullCount = (Move.pullCount or 0) + 1
@@ -1586,21 +1587,10 @@ function Move.onPull()
     while now - Move.pulls[1] > 10 do table.remove(Move.pulls, 1) end
     if #Move.pulls < 3 then return end
     table.clear(Move.pulls)
-    if Move.hopping then
-        CONFIG.Move.FlyWhenStuck, Move.hopping = false, false
-        markDirty()
-        Move.stop()
-        notify("O jogo puxou o personagem de volta. Desliguei Voar quando travar.")
-        return
-    end
-    Move.slow *= 0.75
-    if CONFIG.Move.FlySpeed * Move.slow < 27 then
-        Move.slow = 1
-        CONFIG.Move.Mode = "Walk"
-        markDirty()
-        Move.stop()
-        notify("O jogo está puxando o personagem de volta. Troquei Voar por Andar.")
-    end
+    local floor = math.min(1, Move.MIN / CONFIG.Move.FlySpeed)
+    if Move.slow <= floor then return end
+    Move.slow = math.max(Move.slow * 0.75, floor)
+    if Move.slow == floor then notify("O jogo está puxando o personagem de volta. O voo ficou no mínimo.") end
 end
 
 connect(RunService.Heartbeat, function(dt)
@@ -1616,10 +1606,7 @@ connect(RunService.Heartbeat, function(dt)
     local _, _, root = World.character()
     if not root then return end
     local pos = root.Position
-    if Move.last and (pos - Move.last).Magnitude > 8 then
-        Move.onPull()
-        if not (Move.goal or Move.follow) then return end
-    end
+    if Move.last and (pos - Move.last).Magnitude > 8 then Move.onPull() end
     local delta = goal - pos
     local step = CONFIG.Move.FlySpeed * Move.slow * math.min(dt, 0.1)
     local new = delta.Magnitude <= step and goal or pos + delta.Unit * step
@@ -1648,15 +1635,17 @@ local function groundAt(x, z, fromY)
     return hit and hit.Position.Y
 end
 
--- toGround: a altura do destino e desconhecida, entao mede o chao quando ja esta em cima dele.
-function Move.flyTo(goal, within, alive, toGround)
+-- Pede ao Roblox para carregar o destino antes de chegar (sem esperar a resposta).
+function Move.preload(pos)
+    task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
+end
+
+-- Vai voando ate `within` studs do destino. toGround: a altura dele e desconhecida, entao mede o chao quando ja esta em cima dele.
+function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
+    if flatDist(root.Position, goal) > 150 then Move.preload(goal) end
     local legs = Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude)
-    if Move.hopping and #legs == 1 then -- por cima do obstaculo, nunca por dentro dele
-        local top = math.max(root.Position.Y, goal.Y) + CONFIG.Move.FlyAltitude
-        legs = { Vector3.new(root.Position.X, top, root.Position.Z), Vector3.new(goal.X, top, goal.Z), goal }
-    end
     for i, leg in ipairs(legs) do
         if toGround and i == #legs and i > 1 then
             leg = Vector3.new(goal.X, (groundAt(goal.X, goal.Z, root.Position.Y) or goal.Y) + 3, goal.Z)
@@ -1666,7 +1655,7 @@ function Move.flyTo(goal, within, alive, toGround)
         Move.goal, Move.follow = leg, nil
         while Move.paused or (root.Position - leg).Magnitude > reach do
             if Move.paused then limit += Move.idle(alive) end
-            if not alive() or not root.Parent or not (CONFIG.Move.Mode == "Fly" or Move.hopping) or os.clock() > limit then
+            if not alive() or not root.Parent or os.clock() > limit then
                 Move.stop()
                 return false
             end
@@ -1675,102 +1664,6 @@ function Move.flyTo(goal, within, alive, toGround)
     end
     Move.stop()
     return true
-end
-
--- Segue uma lista de pontos; false se travar.
-function Move.followPoints(points, goal, within, alive)
-    for _, wp in ipairs(points) do
-        local _, hum, root = World.character()
-        if not hum then return false end
-        if wp.jump then hum.Jump = true end
-        hum:MoveTo(wp.pos)
-        local lastPos, lastAt = root.Position, os.clock()
-        while flatDist(root.Position, wp.pos) > 3.5 do
-            if Move.paused then
-                Move.idle(alive)
-                hum:MoveTo(wp.pos)
-                lastPos, lastAt = root.Position, os.clock()
-            end
-            if not alive() or not root.Parent then return false end
-            if flatDist(root.Position, goal) <= within then return true end
-            task.wait(0.1)
-            if os.clock() - lastAt > 1.2 then
-                if (root.Position - lastPos).Magnitude < 1.5 then return false end
-                lastPos, lastAt = root.Position, os.clock()
-                hum:MoveTo(wp.pos)
-            end
-        end
-    end
-    return true
-end
-
-function Move.path(from, to)
-    local path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5, AgentCanJump = true })
-    local ok = pcall(function() path:ComputeAsync(from, to) end)
-    if not ok or path.Status ~= Enum.PathStatus.Success then return nil end
-    local pts = {}
-    for _, w in ipairs(path:GetWaypoints()) do
-        table.insert(pts, { pos = w.Position, jump = w.Action == Enum.PathWaypointAction.Jump })
-    end
-    return pts
-end
-
-function Move.walkTo(goal, within, alive)
-    local _, hum, root = World.character()
-    if not hum then return false end
-    local limit = os.clock() + 20 + flatDist(root.Position, goal) / math.max(hum.WalkSpeed, 8) * 2.5
-    local fails = 0
-    Input.sprint(true)
-    while alive() and root.Parent and os.clock() < limit do
-        limit += Move.idle(alive)
-        local dist = flatDist(root.Position, goal)
-        if dist <= within then
-            hum:MoveTo(root.Position)
-            Input.sprint(false)
-            return true
-        end
-        local leg = goal
-        if dist > 180 then -- longe demais para uma rota so: anda em trechos de 150 studs
-            local dir = Vector3.new(goal.X - root.Position.X, 0, goal.Z - root.Position.Z).Unit * 150
-            local x, z = root.Position.X + dir.X, root.Position.Z + dir.Z
-            leg = Vector3.new(x, groundAt(x, z, root.Position.Y) or root.Position.Y, z)
-        end
-        if not Move.followPoints(Move.path(root.Position, leg) or { { pos = leg } }, goal, within, alive) then
-            fails += 1
-            if fails > 6 or not alive() then break end
-            hum.Jump = true
-            local side = root.CFrame.RightVector * (fails % 2 == 0 and 8 or -8)
-            hum:MoveTo(root.Position + side)
-            task.wait(0.6)
-        end
-    end
-    Input.sprint(false)
-    return false
-end
-
--- Pede ao Roblox para carregar o destino antes de chegar (sem esperar a resposta).
-function Move.preload(pos)
-    task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
-end
-
-function Move.to(goal, within, alive, toGround)
-    local _, _, root = World.character()
-    if root and flatDist(root.Position, goal) > 150 then Move.preload(goal) end
-    if CONFIG.Move.Mode == "Fly" then return Move.flyTo(goal, within, alive, toGround) end
-    -- acabou de travar andando: por 20 s vai direto por cima, em vez de insistir na mesma parede
-    local blocked = CONFIG.Move.FlyWhenStuck and Move.blockedAt and os.clock() - Move.blockedAt < 20
-    if not blocked and Move.walkTo(goal, within, alive) then return true end
-    if not blocked and alive() then Move.blockedAt = os.clock() end
-    return Move.hop(goal, within, alive)
-end
-
--- No modo Andar: passa voando por cima de onde travou e pousa no chao do destino.
-function Move.hop(goal, within, alive)
-    if not CONFIG.Move.FlyWhenStuck or not alive() then return false end
-    Move.hopping = true
-    local ok = Move.flyTo(goal, within, alive, true)
-    Move.hopping = false
-    return ok
 end
 
 ------------------------------------------------------------------------------------------------
@@ -3792,7 +3685,6 @@ Combat.STANCES = {
     Stick = { name = "colado do lado do mob", offset = function() return Move.side * 2.5 end },
     Side = { name = "do lado do mob", offset = function() return Move.side * 3.5 end },
     Upright = { name = "em cima do mob, em pé", upright = true, offset = function() return Vector3.new(0, 6, 0) end }, -- a da v2, que acertou no video
-    Ground = { name = "no chão" },
 }
 
 local FLY_STANCES = {
@@ -3803,13 +3695,9 @@ local FLY_STANCES = {
 
 -- Combinacoes de slot e posicao, da preferida para a ultima: "2/Above", "2/Side", ...
 function Combat.setups()
-    local stances = { "Ground" }
-    if CONFIG.Move.Mode == "Fly" then
-        stances = FLY_STANCES[CONFIG.Move.FlyPosition] or FLY_STANCES.Glue
-        stances = table.clone(stances)
-        if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, stances[1] == "Low" and "Above" or "Low")) end
-        if not CONFIG.Combat.AutoStance then stances = { stances[1] } end
-    end
+    local stances = table.clone(FLY_STANCES[CONFIG.Move.FlyPosition] or FLY_STANCES.Glue)
+    if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, stances[1] == "Low" and "Above" or "Low")) end
+    if not CONFIG.Combat.AutoStance then stances = { stances[1] } end
     local out = {}
     for _, st in ipairs(stances) do table.insert(out, CONFIG.Combat.Slot .. "/" .. st) end
     return out
@@ -3817,7 +3705,7 @@ end
 
 function Combat.parts(id) return string.match(id, "^([^/]+)/(.+)$") end
 
--- Combinacao em uso. A salva vale enquanto existir na lista (trocar de Voar para Andar muda a lista).
+-- Combinacao em uso. A salva vale enquanto existir na lista (a posicao escolhida em Combate > Voo muda a lista).
 function Combat.setup()
     local list = Combat.setups()
     if not Combat.id or not table.find(list, Combat.id) then
@@ -4043,27 +3931,16 @@ end
 
 function Combat.lowHealth(hum) return World.health(hum) * 100 < CONFIG.Safety.RestBelow end
 
--- Mantem distancia e direcao do alvo. Voando, o motor de voo segue o mob sozinho. Devolve o alcance que vale nessa posicao.
-function Combat.hold(target, hum, root)
+-- Mantem distancia e direcao do alvo: o motor de voo segue o mob sozinho. Devolve o alcance que vale nessa posicao.
+function Combat.hold(target, root)
     local _, st = Combat.parts(Combat.setup())
-    if st ~= "Ground" then
-        if Move.follow ~= target.root then
-            local d = Vector3.new(root.Position.X - target.root.Position.X, 0, root.Position.Z - target.root.Position.Z)
-            Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
-            Move.goal, Move.follow = nil, target.root
-        end
-        Move.offset, Move.upright = Combat.STANCES[st].offset(), Combat.STANCES[st].upright == true
-        return math.max(Move.offset.Magnitude + 3, CONFIG.Combat.Range)
+    if Move.follow ~= target.root then
+        local d = Vector3.new(root.Position.X - target.root.Position.X, 0, root.Position.Z - target.root.Position.Z)
+        Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
+        Move.goal, Move.follow = nil, target.root
     end
-    local pos = target.root.Position
-    if flatDist(root.Position, pos) > CONFIG.Combat.Range * 0.6 then
-        hum:MoveTo(pos)
-    else
-        hum:MoveTo(root.Position)
-        local look = Vector3.new(pos.X, root.Position.Y, pos.Z)
-        if (look - root.Position).Magnitude > 0.5 then root.CFrame = CFrame.lookAt(root.Position, look) end
-    end
-    return CONFIG.Combat.Range + 1
+    Move.offset, Move.upright = Combat.STANCES[st].offset(), Combat.STANCES[st].upright == true
+    return math.max(Move.offset.Magnitude + 3, CONFIG.Combat.Range)
 end
 
 -- maxTime: segundos sem acertar para desistir do mob; acertando, luta ate um dos dois morrer.
@@ -4086,7 +3963,7 @@ function Combat.fight(target, maxTime, alive, probe)
         if os.clock() - started > maxTime then result = "tempo"; break end
         if Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then lastHit = os.clock() end -- cena da historia: ninguem apanha
         Combat.draw(char)
-        local reach = Combat.hold(target, hum, root)
+        local reach = Combat.hold(target, root)
         local dist = (target.root.Position - root.Position).Magnitude
         local id = Combat.setup()
         local sc = Combat.score[id] or { t = 0, hits = 0 }
@@ -4146,6 +4023,9 @@ end
 -- Ciclo do farm
 ------------------------------------------------------------------------------------------------
 local Farm = {}
+-- Camara AFK; as funcoes ficam antes das do relatorio.
+local Afk = { EVERY = 45, at = -99, signs = 0, seen = {}, path = Store.dir .. "/afk.json",
+    queue = queue_on_teleport or queueonteleport or syn and syn.queue_on_teleport or fluxus and fluxus.queue_on_teleport }
 
 function Farm.alive() return State.running and State.farming end
 
@@ -4155,6 +4035,10 @@ function Farm.wait(seconds)
 end
 
 function Farm.set(on)
+    if on and Afk.here then
+        if Afk.going then Afk.going, State.status, State.hint = false, "Parado", Afk.ASK else task.spawn(Afk.goBack) end
+        return
+    end
     if on and not Farm.gameOk() then
         State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. ")."
         return
@@ -4169,8 +4053,8 @@ function Farm.set(on)
         State.farmTime += os.clock() - State.farmStart
         State.status = "Parado"
         Move.stop()
-        local _, hum, root = World.character()
-        if hum then hum:MoveTo(root.Position) end
+        Afk.saved.beat, Afk.saved.at = nil, nil -- desligado de proposito: nao religa sozinho
+        Afk.write()
     end
 end
 
@@ -4335,13 +4219,12 @@ function Boss.wait(root)
     State.hint = b and "Ele pode estar numa fase protegida. Tento de novo em alguns segundos."
         or not place and ("Ainda não sei onde %s nasce. Vou até ele assim que aparecer no mapa."):format(name)
         or info and info.every and ("Segundo a wiki, ele nasce a cada %d minutos em cada servidor."):format(info.every / 60) or nil
-    local walk = CONFIG.Move.Mode == "Walk"
-    local goal = place and (walk and place or place + Vector3.new(0, 30, 0))
-    if goal and (root.Position - goal).Magnitude > (walk and 25 or 12) then
-        Move.to(goal, walk and 15 or 5, alive)
+    local goal = place and place + Vector3.new(0, 30, 0)
+    if goal and (root.Position - goal).Magnitude > 12 then
+        Move.to(goal, 5, alive)
         return
     end
-    if (walk or not place) and Farm.fightBack(root) then return end
+    if not place and Farm.fightBack(root) then return end
     Move.stay()
     Farm.wait(0.3)
 end
@@ -4372,9 +4255,9 @@ function Nav.distance()
     return nil
 end
 
--- No modo Voar segura o personagem no lugar enquanto o numero da tela atualiza.
+-- Segura o personagem no lugar enquanto o numero da tela atualiza.
 local function settle(root)
-    if CONFIG.Move.Mode == "Fly" then Move.goal, Move.follow = root.Position, nil end
+    Move.goal, Move.follow = root.Position, nil
     task.wait(0.5)
 end
 
@@ -4391,7 +4274,7 @@ function Nav.approach(stopAt, alive)
         if d <= 5 or ratio and d / ratio <= stopAt + 6 then return true end
         if d < bestD * 0.95 then bestD, stuck = d, 0 else stuck += 1 end
         if stuck >= 5 then
-            return false, CONFIG.Move.Mode == "Walk" and "Travei no caminho. Em Início > Como se mover, ligue Voar quando travar" or "Não consegui chegar no marcador"
+            return false, "Não consegui chegar no marcador"
         end
         left = d
         local samples = { { x = root.Position.X, z = root.Position.Z, d = d } }
@@ -5280,7 +5163,6 @@ function Park.tick()
     w.seen = w.seen or t.kind == "kill" and Park.seen(t)
     local soft = (Park.SOFT[kind] or Park.SOFT.other) * (p and 0.6 or 1)
     if kind == "kill" and not w.seen then soft *= 0.5 end
-    if CONFIG.Move.Mode == "Walk" then soft *= 2 end
     if w.idle > soft or w.total > (Park.HARD[kind] or Park.HARD.other) then Park.park(t) end
 end
 
@@ -5606,6 +5488,214 @@ function Esp.tick()
     end
 end
 
+------------------------------------------------------------------------------------------------
+-- Camara AFK. MEDIDO pelo Pedro em 22/12/2026: depois de uma noite farmando ele acordou na camara AFK, com o hub fechado. O script so
+-- fecha sozinho quando o jogo troca de place, e grimoires-era.wiki/afk-rewards chama a camara de "AFK Place". NAO MEDIDO: o que faz o
+-- jogo mandar para la, o nome e o PlaceId dela. Por isso sao duas partes:
+--   1) sinais de presenca enquanto o jogador esta fora: clique vazio, que o Roblox conta como atividade, e as teclas de andar;
+--   2) se mesmo assim houver troca de place, o hub se deixa na fila do executor (queue_on_teleport), abre do outro lado, volta e religa.
+------------------------------------------------------------------------------------------------
+Afk.URL = "https://raw.githubusercontent.com/Pedroparis-game/grimoires-era-autofarm/main/src/GrimoiresHub.lua"
+Afk.ASK = "Você está na câmara AFK. Aperte INICIAR FARM para eu voltar ao jogo e farmar."
+Afk.LOADER = ([[
+if not game:IsLoaded() then game.Loaded:Wait() end
+for _ = 1, 30 do
+    local ok, src = pcall(function() return game:HttpGet("%s") end)
+    local run = ok and loadstring(src)
+    if run then run() return end
+    task.wait(10)
+end
+]]):format(Afk.URL)
+
+-- Guardado em arquivo, porque a troca de place apaga tudo: { beat = farm ligado ate quando, place = onde, at = quando saiu,
+-- manual = o jogador estava mexendo, hops = { idas a camara }, log = { o que aconteceu } }
+Afk.saved = {}
+if Store.available and isfile(Afk.path) then
+    local ok, data = pcall(function() return HttpService:JSONDecode(readfile(Afk.path)) end)
+    if ok and type(data) == "table" then Afk.saved = data end
+end
+for _, k in ipairs({ "beat", "at" }) do if type(Afk.saved[k]) ~= "number" then Afk.saved[k] = nil end end
+if not tonumber(Afk.saved.place) then Afk.saved.place = nil end -- em texto: o PlaceId tem 15 algarismos e o JSON pode arredondar
+for _, k in ipairs({ "hops", "log" }) do if type(Afk.saved[k]) ~= "table" then Afk.saved[k] = {} end end
+
+function Afk.write()
+    if not Store.available then return end
+    pcall(function()
+        if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(Store.dir) then makefolder(Store.dir) end
+        writefile(Afk.path, HttpService:JSONEncode(Afk.saved))
+    end)
+end
+
+function Afk.note(text)
+    -- so ASCII: o JSON do Roblox recusa um acento cortado no meio, e ai nada do arquivo seria gravado
+    table.insert(Afk.saved.log, os.date("%d/%m %H:%M ") .. string.sub((string.gsub(Logic.plain(text), "[\128-\255]", "")), 1, 300))
+    if #Afk.saved.log > 12 then table.remove(Afk.saved.log, 1) end
+    Afk.write()
+end
+
+-- Sinal de presenca. Voando, o W e o S nao tiram o personagem do lugar.
+function Afk.sign()
+    Afk.at, Afk.signs = os.clock(), Afk.signs + 1
+    if os.clock() - Input.humanAt > 5 then -- com a mao no mouse o clique atrapalharia
+        VirtualInputManager.at = os.clock() -- este clique e do hub, nao do jogador
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end
+    if Act.busy or Move.paused or Quest.inScene() or UserInputService:GetFocusedTextBox() then return end
+    Input.key("W")
+    Input.key("S")
+end
+
+-- Aviso de AFK do jogo, na tela ou num atributo do jogador: responde na hora e anota, porque e a pista do que dispara a troca.
+function Afk.look()
+    local found = false
+    local function saw(id, text)
+        if Afk.seen[id] then return end
+        Afk.seen[id], found = true, true
+        Afk.note(text)
+    end
+    for _, t in ipairs(Screen.scan().texts) do
+        if Logic.isAfk(t.Text) then saw(string.gsub(t.Text, "%d+", "#"), "a tela mostrou: " .. t.Text) end
+    end
+    for k, v in pairs(LocalPlayer:GetAttributes()) do
+        if string.find(string.lower(k), "afk", 1, true) then saw(k .. tostring(v ~= false), ("atributo %s = %s"):format(k, tostring(v))) end
+    end
+    if found and os.clock() - Afk.at > 5 then Afk.sign() end
+end
+
+function Afk.tick()
+    if Afk.here or not CONFIG.Safety.AntiAfk then return end
+    if State.farming and os.time() - (Afk.saved.beat or 0) >= 60 then
+        Afk.saved.beat, Afk.saved.place = os.time(), tostring(game.PlaceId)
+        Afk.write()
+    end
+    local quiet = os.clock() - Input.pressedAt
+    if quiet >= Afk.EVERY and os.clock() - Afk.at >= Afk.EVERY then Afk.sign() end
+    if quiet >= Afk.EVERY then Afk.look() end
+end
+
+-- O jogo esta trocando de place: guarda o que estava acontecendo e deixa o hub na fila para abrir do outro lado.
+function Afk.leave(state, place)
+    if state == Enum.TeleportState.Failed then
+        Afk.left, Afk.saved.at = nil, nil
+        Afk.write()
+        return
+    end
+    if Afk.left then return end
+    Afk.left = true
+    local quiet, _, _, root = os.clock() - Input.humanAt, World.character()
+    if (State.farming or Afk.going) and CONFIG.Safety.AntiAfk then
+        Afk.saved.at, Afk.saved.manual = os.time(), quiet < 60 and not Afk.going
+        if State.farming then Afk.saved.place = tostring(game.PlaceId) end
+        if type(Afk.queue) == "function" and not Afk.queued then Afk.queued = pcall(Afk.queue, Afk.LOADER) end
+    end
+    Afk.note(("saiu do place %s para o %s | farm %s ha %s | jogador parado ha %d s | %d sinais, o ultimo ha %d s | %s | em %s"):format(tostring(game.PlaceId),
+        tostring(place), State.farming and "ligado" or "desligado", Logic.formatTime(Farm.elapsed()), quiet, Afk.signs, math.min(os.clock() - Afk.at, 9999),
+        State.status, root and ("%d, %d, %d"):format(root.Position.X, root.Position.Y, root.Position.Z) or "sem personagem"))
+    Store.dirty = true
+    Store.save()
+end
+
+-- Este place e a camara? due: o farm estava ligado antes da troca, entao parar aqui e errado.
+function Afk.chamber(due)
+    if game.PlaceId == GAME.PlaceId then return false end
+    local ok, info = pcall(function() return game:GetService("MarketplaceService"):GetProductInfo(game.PlaceId) end)
+    local name = ok and type(info) == "table" and tostring(info.Name) or "?"
+    if Logic.isAfk(name) or due and not Farm.gameOk() then return true, name end
+    for i = 1, due and 60 or 10 do -- outro mapa do jogo tem a pasta de mobs
+        if workspace:FindFirstChild(NAMES.Mobs) then return false, name end
+        for _, t in ipairs(Screen.scan().texts) do if i > (due and 10 or 3) and Logic.isAfk(t.Text) then return true, name end end
+        task.wait(1)
+    end
+    return due and true or false, name
+end
+
+function Afk.goBack()
+    if Afk.going then return end
+    Afk.going = true
+    local home, n = tonumber(Afk.saved.place) or GAME.PlaceId, 0
+    if home == game.PlaceId then home = GAME.PlaceId end
+    while State.running and Afk.going do
+        n += 1
+        State.status = "Voltando para o jogo"
+        State.hint = n > 1 and ("O jogo ainda não me levou de volta. Tentativa %d."):format(n) or nil
+        local ok, err = pcall(function() game:GetService("TeleportService"):Teleport(home, LocalPlayer) end)
+        if not ok then Afk.note("a volta falhou: " .. tostring(err)) end
+        local limit = os.clock() + (n <= 3 and 20 or n <= 10 and 60 or 300)
+        while State.running and Afk.going and os.clock() < limit do task.wait(0.5) end
+    end
+end
+
+-- De volta ao jogo: passa pelo menu inicial, se houver, e liga o farm. "Play" e o nome do botao na wiki (beginner-guide), sem medicao.
+function Afk.resume()
+    State.status, State.hint = "Voltando ao farm", "O jogo trocou de servidor. Vou religar o farm."
+    local from, tapped = os.clock(), 0
+    while State.running and not State.farming and os.clock() - from < 180 do
+        local play = tapped < 5 and Screen.findButton({ "play", "jogar" })
+        if play and Screen.onScreen(play) then
+            tapped += 1
+            Input.press(play, not Afk.saved.manual)
+            task.wait(3)
+        elseif World.character() and os.clock() - from > 5 then
+            break
+        else
+            task.wait(1)
+        end
+    end
+    Afk.saved.at = nil
+    if not State.running or State.farming then return Afk.write() end
+    if not World.character() then
+        local names = {}
+        for _, b in ipairs(Screen.scan(true).buttons) do if #names < 12 then table.insert(names, Screen.buttonText(b)) end end
+        Afk.note("voltou, mas sem personagem depois de 3 min | botoes na tela: " .. table.concat(names, " ; "))
+    end
+    Afk.write()
+    Farm.set(true)
+end
+
+-- Roda uma vez, quando o hub abre.
+function Afk.arrive()
+    local now, s = os.time(), Afk.saved
+    local due = s.at ~= nil and now - s.at < 900
+    -- o jogo pode trocar de place sem avisar o hub; com o link na pasta autoexec do executor, o farm ligado ha pouco tambem conta
+    local lost = not due and s.beat ~= nil and now - s.beat < 300 and s.place ~= tostring(game.PlaceId)
+    local here, name = Afk.chamber(due or lost)
+    if not here then
+        if due then Afk.resume() end
+        return
+    end
+    Afk.here = true
+    Afk.note(("chegou na camara: place %s, '%s'"):format(tostring(game.PlaceId), tostring(name)))
+    State.status, State.hint = "Parado", Afk.ASK
+    if not (due or lost) or due and s.manual or not CONFIG.Safety.AntiAfk then return end
+    local recent = {}
+    for _, t in ipairs(s.hops) do if type(t) == "number" and now - t < 3600 then table.insert(recent, t) end end
+    table.insert(recent, now)
+    s.hops = recent
+    Afk.write()
+    local pause = #recent > 6 and 600 or 10 -- o jogo insistindo em mandar para ca: nao fica indo e voltando sem parar
+    State.hint = ("O jogo me mandou para a câmara AFK. Volto a farmar em %s. Mexa no jogo para ficar aqui."):format(pause > 60 and "10 minutos" or "10 segundos")
+    local touched, limit = Input.pressedAt, os.clock() + pause
+    while State.running and os.clock() < limit do
+        if Input.pressedAt ~= touched then State.hint = Afk.ASK; return end
+        task.wait(0.5)
+    end
+    Afk.goBack()
+end
+
+-- Objetos do jogo com AFK no nome, para o relatorio: dizem como o jogo decide.
+function Afk.names()
+    local out = {}
+    for _, place in ipairs({ game:GetService("ReplicatedStorage"), LocalPlayer }) do
+        for _, d in ipairs(place:GetDescendants()) do
+            if #out < 15 and string.find(string.lower(d.Name), "afk", 1, true) and not (State.gui and d:IsDescendantOf(State.gui)) then
+                table.insert(out, d.ClassName .. " " .. d:GetFullName())
+            end
+        end
+    end
+    return out
+end
+
 -- Tabela em texto, com limite de profundidade e de tamanho.
 function Logic.dump(value, depth, limit)
     local out, size, seen = {}, 0, {}
@@ -5832,8 +5922,8 @@ function Farm.report()
     local from = root and root.Position or Vector3.zero
     local lvl, src = Quest.level()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
-    add("Nivel: %s (%s) | modo %s | movimento %s %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
-        CONFIG.Move.Mode, CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
+    add("Nivel: %s (%s) | modo %s | voo %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
+        CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
     add("Voo: velocidade agora %d | puxoes do servidor %d", CONFIG.Move.FlySpeed * Move.slow, Move.pullCount or 0)
     add("Ataque: %s | calibrado: %s | golpes %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
@@ -5856,6 +5946,10 @@ function Farm.report()
         tostring(LocalPlayer:GetAttribute(NAMES.QuestText)), tostring(LocalPlayer:GetAttribute("QuestGuide")),
         escort and ("%s, raio %s, posicao %s"):format(tostring(escort.name), tostring(escort.radius), tostring(escort.pos)) or "nenhuma")
     add("Escolhas apertadas: %s", #Input.log > 0 and table.concat(Input.log, " | ") or "nenhuma")
+    add("Camara AFK: protecao %s | reabrir depois da troca de place: %s | sinais %d, o ultimo ha %d s", tostring(CONFIG.Safety.AntiAfk),
+        type(Afk.queue) == "function" and "o executor tem" or "o executor NAO tem", Afk.signs, math.min(os.clock() - Afk.at, 9999))
+    section("Trocas de place e avisos de AFK", Afk.saved.log, 12)
+    section("Objetos do jogo com AFK no nome", Afk.names(), 15)
     section("Comeco das etapas", Track.starts, 8)
     section("Etapas que travaram (o hub farmou outra coisa e voltou depois)", Park.log, 10)
     section("Etapas que nao sao de matar", Act.log, 10)
@@ -6376,15 +6470,14 @@ function UI.build()
             Boss = CONFIG.Farm.Boss == "" and "Sem missão: mata só um boss. Escolha qual na aba Boss."
                 or ("Sem missão: mata só %s, toda vez que ele nascer. Troque na aba Boss."):format(CONFIG.Farm.Boss) })[CONFIG.Farm.Mode]
     end)
-    local how = card(home, "Como se mover")
-    choice(how, "Movimento", { { "Fly", "Voar" }, { "Walk", "Andar" } }, CONFIG.Move, "Mode", Move.stop)
-    note(how, function()
-        return CONFIG.Move.Mode == "Walk" and "Anda pelo chão como um jogador. Mais lento e menos arriscado."
-            or ("Atravessa paredes a %d studs por segundo. A velocidade fica em Combate > Voo."):format(CONFIG.Move.FlySpeed * Move.slow)
-    end)
-    toggle(how, "Mouse livre", "O hub não move nem clica com o seu mouse", CONFIG.Farm, "FreeMouse")
-    toggle(how, "Mouse só quando você sair", "Só em minijogo de clique, 90 s depois de você parar", CONFIG.Farm, "MouseWhenAway")
-    toggle(how, "Voar quando travar", "Andando: passa por cima do obstáculo e volta a andar", CONFIG.Move, "FlyWhenStuck")
+    local away = card(home, "Quando você sai do computador")
+    toggle(away, "Não cair na câmara AFK", "Dá sinais de presença; se for levado, volta e religa o farm", CONFIG.Safety, "AntiAfk")
+    note(away, function()
+        return CONFIG.Safety.AntiAfk and type(Afk.queue) ~= "function"
+            and "Seu executor não reabre o hub sozinho depois de uma troca de place. Coloque o link do hub no autoexec dele." or nil
+    end, C.gold)
+    toggle(away, "Mouse livre", "O hub não move nem clica com o seu mouse", CONFIG.Farm, "FreeMouse")
+    toggle(away, "Mouse só quando você sair", "Só em minijogo de clique, 90 s depois de você parar", CONFIG.Farm, "MouseWhenAway")
 
     ---------------- Missoes ----------------
     local missions = tab("Missões")
@@ -6503,6 +6596,10 @@ function UI.build()
     local fly = card(combat, "Voo")
     choice(fly, "Posição", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
     slider(fly, "Velocidade do voo", CONFIG.Move, "FlySpeed", 20, 600, 10, " st/s", function() Move.slow = 1 end)
+    note(fly, function()
+        return Move.slow < 1 and ("O jogo está puxando o personagem de volta, então reduzi para %d studs por segundo."):format(CONFIG.Move.FlySpeed * Move.slow)
+            or "O hub só voa e atravessa paredes."
+    end)
     slider(fly, "Altura em cima do mob", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
     local safe = card(combat, "Segurança")
     slider(safe, "Fugir com vida abaixo de (0 = nunca)", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
@@ -6567,7 +6664,6 @@ function UI.build()
     local other = card(extras, "Outros")
     toggle(other, "Abrir baú de boss", "Depois de matar o boss, abre o baú e volta à missão", CONFIG.Farm, "BossChests")
     toggle(other, "Abrir baús perto do abate", "Não faz parte das missões", CONFIG.Farm, "LootChests")
-    toggle(other, "Anti-AFK", "Evita cair por inatividade", CONFIG.Safety, "AntiAfk")
 
     ---------------- Ajustes ----------------
     local settings = tab("Ajustes")
@@ -6578,8 +6674,6 @@ function UI.build()
     local lim = card(settings, "Limites")
     slider(lim, "Parar o farm após", CONFIG.Safety, "StopAfterMin", 0, 480, 15, " min")
     note(lim, function() return CONFIG.Safety.StopAfterMin == 0 and "0 = sem limite de tempo." or nil end)
-    label(lim, "Tecla de correr", 13, C.text, MEDIUM, { Size = UDim2.new(1, 0, 0, 16), LayoutOrder = nextOrder() })
-    choice(lim, "Correr", { { "None", "Nenhuma" }, { "LeftShift", "Shift" }, { "LeftControl", "Ctrl" } }, CONFIG.Move, "SprintKey")
     local bye = card(settings, "Encerrar")
     local confirmAt = 0
     action(bye, "Encerrar hub", function(b)
@@ -6682,6 +6776,7 @@ every(2, "mapa", World.learn)
 every(1, "boss", Boss.learn)
 every(0.5, "esp", Esp.tick)
 every(5, "config", Store.save)
+every(5, "camara AFK", Afk.tick)
 every(0.1, "farm", function()
     if not State.farming then return end
     local ok, err = pcall(Farm.step)
@@ -6693,11 +6788,11 @@ every(0.1, "farm", function()
     end
 end)
 
-connect(LocalPlayer.Idled, function()
-    if not CONFIG.Safety.AntiAfk then return end
-    VirtualInputManager.at = os.clock() -- este clique e do hub, nao do jogador
-    VirtualUser:CaptureController()
-    VirtualUser:ClickButton2(Vector2.new())
+connect(LocalPlayer.Idled, function() if CONFIG.Safety.AntiAfk then Afk.sign() end end)
+connect(LocalPlayer.OnTeleport, Afk.leave)
+connect(game:GetService("TeleportService").TeleportInitFailed, function(_, result, message)
+    Afk.left = nil
+    if Afk.going then Afk.note(("a volta falhou: %s %s"):format(tostring(result), tostring(message))) end
 end)
 
 local function watchDeath(char)
@@ -6715,9 +6810,15 @@ connect(UserInputService.InputBegan, function(i, processed)
 end)
 
 env.__GrimoiresHub = {
-    Version = VERSION, Unload = State.unload, Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, ROUTE = ROUTE },
+    Version = VERSION, Job = game.JobId, Unload = State.unload,
+    Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
+    Config = CONFIG, State = State, Report = Farm.report,
+    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end
 notify("Grimoires Hub v" .. VERSION .. " carregado. Aperte INICIAR FARM ou F6.")
+task.spawn(function()
+    local ok, err = pcall(Afk.arrive)
+    if not ok then State.fault("camara AFK", err) end
+end)

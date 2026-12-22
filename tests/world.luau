@@ -295,7 +295,7 @@ INST[workspace].extra.Raycast = function(_, origin) return { Position = Vector3.
 local function step(dt)
     local me, h = root(), human()
     if not me or h.Health <= 0 then return end
-    if W.moveTarget and not W.frozen then
+    if W.moveTarget then
         local d = Vector3.new(W.moveTarget.X - me.Position.X, 0, W.moveTarget.Z - me.Position.Z)
         local new = d.Magnitude <= 16 * dt and me.Position + d or me.Position + d.Unit * 16 * dt
         if d.Magnitude > 0.01 then me.CFrame = CFrame.lookAt(new, new + d) end
@@ -311,7 +311,7 @@ local function step(dt)
         if (m.PrimaryPart.Position - me.Position).Magnitude < 7 then hurt = true end
     end
     if hurt then h.Health = math.max(0, h.Health - W.mobDps * dt) else h.Health = math.min(100, h.Health + 5 * dt) end
-    if W.pull and (me.Position - W.pull).Magnitude > 12 then me.CFrame = CFrame.new(W.pull) end
+    if W.pull and (me.Position - W.pull).Magnitude > (W.leash or 12) then me.CFrame = CFrame.new(W.pull) end
 end
 
 local function runSim(seconds)

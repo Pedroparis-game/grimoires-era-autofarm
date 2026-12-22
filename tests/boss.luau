@@ -123,6 +123,7 @@ check("nao fica matando os mobs em volta", hurtOrcs == 0, hurtOrcs)
 check("mouse parado", W.mouseClicks == 0 and W.mouseMoves == 0, W.mouseClicks .. " " .. W.mouseMoves)
 check("nao pega missao nem mexe em outro objeto", B.prompts == 0 and W.accepts == 0 and W.repeats == 0, B.prompts .. " " .. W.accepts)
 check("mede quanto demora para renascer", math.abs((Boss.respawn["orc king"] or 0) - B.back) <= 1.6, tostring(Boss.respawn["orc king"]))
+runSim(1) -- o ultimo abate leva um instante para ser contado
 check("conta os abates do boss", Boss.kills["orc king"] == B.killed["Orc King"], tostring(Boss.kills["orc king"]))
 
 -- 4) boss que demora: espera alto, em cima de onde ele nasce, e os mobs de baixo nao batem
@@ -254,12 +255,11 @@ check("missao na tela nao tira do boss", C.Farm.Boss == "Orc King" and string.fi
 banner.Visible, W.quest = false, nil
 show()
 
--- 14) relatorio, tela e modo Andar
+-- 14) relatorio e tela
 local rep = H.Report()
 check("relatorio mostra o boss, o lugar e o tempo", string.find(rep, "Boss escolhido: Orc King", 1, true) ~= nil and string.find(rep, "Orc King | nivel 900 | ", 1, true) ~= nil
     and string.find(rep, "nasce em 900, 3, 200", 1, true) ~= nil, string.match(rep, "== Bosses vistos.-\n\n"))
 T.Farm.set(false)
-C.Move.Mode = "Walk"
 clear()
 local near = Vector3.new(120, 3, 0)
 root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
@@ -267,9 +267,8 @@ spawnBoss("Boar Boss", near, 60, { level = 80, home = near })
 type_("boar")
 press(U.controls["Caçar boss"])
 ok = until_(90, function() return (B.killed["Boar Boss"] or 0) >= 2 end)
-check("modo Andar: mata e espera no chao", ok and root().Position.Y < 8, tostring(B.killed["Boar Boss"]) .. " " .. S.status)
+check("mata e espera em cima de onde ele nasce", ok and until_(20, function() return root().Position.Y > 25 end), tostring(B.killed["Boar Boss"]) .. " " .. S.status)
 T.Farm.set(false)
-C.Move.Mode = "Fly"
 
 check("nenhum erro interno no relatorio", #S.faults == 0, S.faults[1] and S.faults[1].err)
 S.unload()

@@ -88,7 +88,6 @@ SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
-C.Move.Mode = "Walk"
 local L = T.Logic
 
 -- leitura
@@ -183,7 +182,7 @@ W.damage = function(m)
     end
 end
 T.Farm.set(false)
-C.Move.Mode, C.Move.FlyPosition, C.Move.FlyHeight, D.how, D.accepts = "Fly", "Above", 6, "tecla", 0
+C.Move.FlyPosition, C.Move.FlyHeight, D.how, D.accepts = "Above", 6, "tecla", 0
 layout(false)
 show(false)
 line.Text, target = "Fale com o Guardião da Estrada", Vector3.new(14, 3, 0)

@@ -184,7 +184,7 @@ SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
-C.Farm.Mode, C.Move.Mode = "Current", "Fly"
+C.Farm.Mode = "Current"
 
 -- leitura
 check("nivel vem do PlayerLevel, nao do atributo Level", T.Quest.level() == 63, T.Quest.level())
@@ -520,7 +520,7 @@ local function restart(pos)
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
     F.zone, F.dps, F.hits, F.killed, F.mouse = nil, 0, 0, nil, 0
     T.Move.slow, T.Move.pulls, T.Move.pullCount, S.bossKill, S.bossFight = 1, {}, 0, nil, nil
-    C.Move.Mode, C.Move.FlySpeed, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = "Fly", 300, "Glue", false, 0, 0.15
+    C.Move.FlySpeed, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = 300, "Glue", false, 0, 0.15
     C.Combat.Way, C.Farm.FreeMouse = "Remote", true
     T.Combat.recalibrate()
     root().CFrame, W.moveTarget = CFrame.new(pos), nil
@@ -556,7 +556,7 @@ end)
 hunt(3000)
 t0 = SIM.time
 while not F.killed and SIM.time - t0 < 120 do runSim(1) end
-check("servidor segura a velocidade: desacelera e chega voando", F.killed ~= nil and C.Move.Mode == "Fly" and T.Move.slow < 1, ("%s | %.2f | %d puxoes | %s"):format(C.Move.Mode, T.Move.slow, T.Move.pullCount, S.status))
+check("servidor segura a velocidade: desacelera e chega voando", F.killed ~= nil and T.Move.slow < 1, ("%.2f | %d puxoes | %s"):format(T.Move.slow, T.Move.pullCount, S.status))
 judge:Disconnect()
 
 restart(Vector3.new(0, 3, 0))
