@@ -517,7 +517,96 @@ LocalPlayer:SetAttribute("InCombat", false)
 T.Farm.set(false)
 for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
 
--- 9) por nivel: pega a missao de nivel 60 longe, mata os 10 e repete
+-- 8d) teleporte: mob, NPC e ponto da missao, sem passar pelo caminho
+local function restart(pos)
+    T.Farm.set(false)
+    for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+    W.pull, F.zone, F.dps, F.hits, F.killed = nil, nil, 0, 0, nil
+    T.Move.jump, T.Move.misses, T.Move.noTpUntil, T.Move.slow, T.Move.jumps, T.Move.pulled = nil, 0, 0, 1, 0, 0
+    C.Move.Mode, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval, C.Combat.Way = "Teleport", "Glue", false, 0, 0.15, "Remote"
+    T.Combat.recalibrate()
+    root().CFrame, W.moveTarget = CFrame.new(pos), nil
+end
+local function hunt(hp)
+    boss = W.spawnMob("Rogue Mage", Vector3.new(700, 3, 560), hp)
+    W.mobs[boss].back = false
+    F.onKill = function(name) F.killed = name; goal(nil) end
+    goal("Defeat the Rogue Mage", bossPos)
+    runSim(1)
+    T.Farm.set(true)
+end
+restart(Vector3.new(0, 3, 0))
+local halfway = 0
+local watch = service("RunService").Heartbeat:Connect(function()
+    local p = root() and root().Position
+    if p and (p - Vector3.new(0, 3, 0)).Magnitude > 60 and (p - Vector3.new(700, 3, 560)).Magnitude > 60 then halfway += 1 end
+end)
+hunt(2924)
+runSim(4)
+check("teleporte: em 4 s ja esta batendo no boss a 900 studs", F.hits > 3 and halfway == 0, ("%d acertos | %d quadros no caminho | %s | %s"):format(F.hits, halfway, S.status, tostring(S.hint)))
+check("teleporte: continua colado", (bossPos() - root().Position).Magnitude <= 3.5, (bossPos() - root().Position).Magnitude)
+human().Health = 0
+F.slot, F.hits = nil, 0
+runSim(9)
+check("teleporte: morreu, renasce e volta na hora", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
+watch:Disconnect()
+
+restart(Vector3.new(0, 3, 0))
+F.onPrompt = function(p)
+    F.talked = p
+    if p == F.want then goal(nil) end
+end
+ok, why = talkTo("Talk to the Farmer", rightFarmer)
+check("teleporte: vai ate o NPC da missao", ok and tonumber(string.match(why, "^%d+")) < 12, why)
+restart(Vector3.new(0, 3, 0))
+LocalPlayer:SetAttribute("QuestAlvo", Vector3.new(-400, 3, 900))
+LocalPlayer:SetAttribute("QuestAlvoNome", "Reach the old bridge")
+goal("Reach the old bridge", function() return Vector3.new(-400, 3, 900) end)
+runSim(1)
+T.Farm.set(true)
+runSim(3)
+check("teleporte: vai ate o ponto da missao", (root().Position - Vector3.new(-400, 3, 900)).Magnitude < 14, (root().Position - Vector3.new(-400, 3, 900)).Magnitude .. " | " .. S.status)
+LocalPlayer:SetAttribute("QuestAlvo", nil)
+goal(nil)
+runSim(2)
+
+-- o servidor desfaz o salto na hora: segue voando e, depois de tres, fica em Voar
+restart(Vector3.new(0, 3, 0))
+local undo = service("RunService").Heartbeat:Connect(function()
+    local p = root() and root().Position
+    if p and F.was and (p - F.was).Magnitude > 60 then root().CFrame = CFrame.new(F.was); F.undone = (F.undone or 0) + 1 end
+    F.was = root() and root().Position
+end)
+F.was = nil
+hunt(600)
+t0 = SIM.time
+while not F.killed and SIM.time - t0 < 60 do runSim(1) end
+check("salto desfeito: chega voando e mata", F.killed ~= nil and F.undone == 1 and T.Move.pulled == 1, ("%s | %s desfeitos | %d percebidos | %s"):format(tostring(F.killed), tostring(F.undone), T.Move.pulled, S.status))
+for i = 1, 2 do
+    F.was, F.killed = nil, nil
+    T.Farm.set(false)
+    root().CFrame, T.Move.noTpUntil = CFrame.new(Vector3.new(0, 3, 0)), 0
+    hunt(300)
+    t0 = SIM.time
+    while not F.killed and SIM.time - t0 < 60 do runSim(1) end
+end
+check("tres saltos desfeitos: fica em Voar", C.Move.Mode == "Fly" and F.killed ~= nil, C.Move.Mode .. " | " .. T.Move.pulled)
+undo:Disconnect()
+F.was = nil
+
+-- o servidor so desfaz um segundo e meio depois
+restart(Vector3.new(0, 3, 0))
+hunt(50000)
+runSim(1.5)
+root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
+runSim(1)
+check("salto desfeito mais tarde tambem e percebido", T.Move.pulled == 1, T.Move.pulled .. " | " .. S.status)
+runSim(20)
+check("e volta a bater", (bossPos() - root().Position).Magnitude <= 3.5, S.status)
+restart(Vector3.new(0, 3, 0))
+goal(nil)
+
+-- 9) por nivel, teleportando: pega a missao de nivel 60 longe, mata os 10 e repete
 C.Farm.Mode, F.zone, F.dps = "Auto", nil, 0
 goal(nil)
 for i = 1, 10 do W.spawnMob("Bandit Elite", Vector3.new(-1300 + i * 12, 3, 400), 480) end

@@ -71,6 +71,7 @@ SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
+C.Move.Mode = "Walk"
 local L = T.Logic
 
 -- leitura

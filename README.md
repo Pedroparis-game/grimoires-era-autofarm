@@ -1,8 +1,8 @@
-# Grimoires Hub v6 (Grimoires Era, Roblox)
+# Grimoires Hub v7 (Grimoires Era, Roblox)
 
 Autofarm em **um único arquivo Luau** para o [Grimoires Era](https://www.roblox.com/games/120299741604934) novo, lançado em outubro de 2026 (Place ID `120299741604934`). No jogo antigo de mesmo nome (Place ID `14115013144`) o farm não liga.
 
-> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). A v6 mantém o mesmo golpe e muda o jeito de lutar: cola no mob, só usa M1, não foge por vida baixa e volta quando morre. **Essas mudanças ainda não foram testadas dentro do jogo**, só numa simulação feita por este projeto.
+> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). A v6 passou a colar no mob e bater só com M1. A v7 mantém essa luta e troca o voo por teleporte até o mob, o NPC e o ponto da missão. **A v6 e a v7 ainda não foram verificadas dentro do jogo**, só numa simulação feita por este projeto.
 
 ![HUD](docs/hud.png)
 
@@ -16,7 +16,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Pedroparis-game/grimo
 
 Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua) inteiro e colar no executor.
 
-1. Em **Início > Como se mover**, escolha **Voar** ou **Andar**.
+1. Em **Início > Como se mover**, o padrão é **Teleporte**. Também há **Voar** e **Andar**.
 2. Em **Início > O que fazer**, escolha **Por nível** (missões repetíveis, melhor para XP) ou **Missão atual** (a história rastreada no jogo).
 3. Aperte **INICIAR FARM** ou F6.
 4. O botão **–** minimiza para uma bolinha arrastável. Toque nela para reabrir.
@@ -37,14 +37,17 @@ Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua)
 - **Só mobs:** mata os mobs marcados, sem missão.
 - **Ataque:** usa o slot 2 (grimório) e manda o mesmo pedido de ataque que o jogo manda no seu clique. Se ele não acertar em posição nenhuma, passa a clicar com o mouse. Conta um acerto quando a sua maestria sobe, porque ela sobe o mesmo número do seu dano. Assim o dano de outros jogadores não engana o hub.
 - **Arma na mão:** só aperta a tecla do slot quando o personagem está sem o grimório na mão, então ela nunca guarda a arma.
-- **Colado no mob:** voando, fica a uns 3 studs dele, por cima e olhando para baixo, e acompanha se ele andar. Só muda de posição se os golpes não acertarem: primeiro cola do lado, depois tenta de mais alto. Em **Combate > Voo** dá para escolher **Em cima** ou **Do lado**.
+- **Teleporte:** salta direto para o mob, para o NPC e para o ponto da missão, inclusive depois de renascer. Segura no lugar por 0,4 s e espera o chão carregar.
+- **Colado no mob:** no Teleporte e no Voar, fica a uns 3 studs dele, por cima e olhando para baixo, e acompanha se ele andar. Só muda de posição se os golpes não acertarem: primeiro cola do lado, depois tenta de mais alto. Em **Combate > Voo** dá para escolher **Em cima** ou **Do lado**.
 - **Só M1:** bate sem parar, a cada 0,15 s. As skills começam desligadas; para usar, ligue **Combate > Usar skills**.
 - **Sem recuo:** luta até o mob ou você morrer. Se morrer, renasce, volta para a mesma missão e continua, sem limite de mortes. Quem quiser fugir com vida baixa ou parar depois de algumas mortes acha as duas opções em **Combate > Segurança**; 0 quer dizer nunca. O hub nunca ataca jogadores nem moradores.
 - **Extras:** marcadores (ESP), códigos, baús perto do abate, anti-AFK e limite de tempo.
 
 ## Movimento e risco de ban
 
-O padrão é **Andar**, com **Voar quando travar** ligado: se ficar preso, o hub passa por cima do obstáculo e volta a andar. Dá para desligar em **Início > Como se mover**. **Voar** atravessa paredes e é mais rápido, mas é o que mais chama a atenção de um anticheat. O jogo parece ter anticheat próprio: as listas de códigos trazem um `AntiCheatFixSorry`, da atualização 4. O hub não tenta burlar nada disso, e o risco de ban nunca é zero. Se o servidor puxar o personagem de volta várias vezes durante o voo, o hub volta para Andar e desliga essa opção.
+O padrão é **Teleporte**. Se o servidor desfizer um salto, o hub percebe e faz aquele trecho voando; depois de três seguidos, fica em **Voar**. O relatório mostra quantos saltos foram feitos e quantos foram desfeitos. **Voar** atravessa paredes na velocidade escolhida. **Andar** vai pelo chão e, com **Voar quando travar** ligado, passa por cima do obstáculo e volta a andar. Se o servidor puxar o personagem várias vezes durante o voo, o hub volta para Andar.
+
+Teleporte e voo chamam mais a atenção de um anticheat do que andar. O jogo parece ter um próprio: as listas de códigos trazem um `AntiCheatFixSorry`, da atualização 4. O hub não tenta burlar nada disso, e o risco de ban nunca é zero.
 
 ## Rota
 
@@ -80,6 +83,7 @@ Lida das placas em cima dos NPCs (`Quest 60~69 / Bandit Elite x10`), PlaceVersio
 
 ## O que ainda falta medir
 
+- Se o servidor aceita o teleporte, e até que distância.
 - Se o servidor aceita o pedido de ataque vindo do hub em cada posição em volta do mob. O relatório mostra os acertos de cada uma.
 - O pedido das skills: na gravação só apareceu o golpe comum. Por enquanto elas saem pelas teclas. Para medir, use **Extras > Gravar meu ataque** e aperte Z e X durante os 12 segundos.
 - Como a missão da carroça avança (`Steps`, `Goal 4`) e se ela recomeça quando você morre.

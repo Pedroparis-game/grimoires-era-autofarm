@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v6 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v7 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -20,7 +20,7 @@
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 6
+local VERSION = 7
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -64,7 +64,8 @@ local DEFAULT_CONFIG = {
         LootRadius = 30,
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
-    Move = { Mode = "Walk", FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, SprintKey = "None" },
+    Move = { Mode = "Teleport", -- "Walk" | "Fly" | "Teleport"
+        FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, SprintKey = "None" },
     Combat = {
         Range = 7, Interval = 0.15,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
@@ -480,6 +481,7 @@ function Store.load()
         c.Move.FlyPosition, c.Combat.Best, c.Combat.Interval = "Glue", "", DEFAULT_CONFIG.Combat.Interval
         c.Combat.Skills, c.Safety.RestBelow, c.Safety.MaxDeaths = false, 0, 0
     end
+    if c.Rev < 7 then c.Move.Mode = "Teleport" end
     c.Rev = VERSION
     return c
 end
@@ -1057,7 +1059,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Movimento: andar (Pathfinding) ou voar (velocidade limitada, sem colisao)
 ------------------------------------------------------------------------------------------------
-local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1 }
+local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1, jumps = 0, pulled = 0, misses = 0, noTpUntil = 0 }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
@@ -1085,9 +1087,35 @@ connect(RunService.Stepped, function()
     end
 end)
 
+-- Teleporte desfeito pelo servidor: esse trecho vai voando. Tres seguidos: fica em Voar.
+function Move.tpFailed()
+    Move.jump, Move.pulled, Move.misses = nil, Move.pulled + 1, Move.misses + 1
+    Move.noTpUntil = os.clock() + 20
+    if Move.misses < 3 or CONFIG.Move.Mode ~= "Teleport" then return end
+    Move.misses, CONFIG.Move.Mode = 0, "Fly"
+    markDirty()
+    notify("O jogo puxou de volta 3 teleportes seguidos. Troquei para Voar.")
+end
+
+-- O puxao pode vir alguns segundos depois do salto. True se o ultimo teleporte acabou de ser desfeito.
+function Move.undone(root)
+    local j = Move.jump
+    if not j then return false end
+    if j.root ~= root or os.clock() - j.at > 4 then
+        if j.root == root then Move.misses = 0 end
+        Move.jump = nil
+        return false
+    end
+    if (root.Position - j.from).Magnitude > 20 or (root.Position - j.spot).Magnitude < 40 then return false end
+    Move.tpFailed()
+    return true
+end
+
 -- O servidor puxou de volta: desacelera e, se continuar, volta para o modo Andar.
 function Move.onPull()
     local now = os.clock()
+    local _, _, root = World.character()
+    if root and Move.undone(root) then return end
     table.insert(Move.pulls, now)
     while now - Move.pulls[1] > 10 do table.remove(Move.pulls, 1) end
     if #Move.pulls < 3 then return end
@@ -1127,6 +1155,7 @@ connect(RunService.Heartbeat, function(dt)
     end
     local delta = goal - pos
     local step = CONFIG.Move.FlySpeed * Move.slow * math.min(dt, 0.1)
+    if Move.follow and CONFIG.Move.Mode == "Teleport" and delta.Magnitude < 60 then step = delta.Magnitude end -- gruda no mob na hora
     local new = delta.Magnitude <= step and goal or pos + delta.Unit * step
     if look and (look - new).Magnitude > 0.5 then
         -- O golpe sai na frente do personagem: vira o corpo inteiro para o mob, inclusive para baixo.
@@ -1170,7 +1199,7 @@ function Move.flyTo(goal, within, alive, toGround)
         local limit = os.clock() + (leg - root.Position).Magnitude / (CONFIG.Move.FlySpeed * Move.slow) * 2 + 6
         Move.goal, Move.follow = leg, nil
         while (root.Position - leg).Magnitude > reach do
-            if not alive() or not root.Parent or not (CONFIG.Move.Mode == "Fly" or Move.hopping) or os.clock() > limit then
+            if not alive() or not root.Parent or not (CONFIG.Move.Mode ~= "Walk" or Move.hopping) or os.clock() > limit then
                 Move.stop()
                 return false
             end
@@ -1179,6 +1208,39 @@ function Move.flyTo(goal, within, alive, toGround)
     end
     Move.stop()
     return true
+end
+
+-- Salta direto para perto do destino e segura ali ate o servidor aceitar e o chao carregar. False se foi puxado de volta.
+function Move.tpTo(goal, within, alive, toGround)
+    local _, _, root = World.character()
+    if not root or not alive() then return false end
+    local from = root.Position
+    if not toGround and (from - goal).Magnitude <= within then return true end
+    if Move.undone(root) or os.clock() < Move.noTpUntil then return false end
+    Move.stop()
+    if flatDist(from, goal) > 150 and not groundAt(goal.X, goal.Z, goal.Y) then -- mapa ainda nao carregado la
+        local limit = os.clock() + 2
+        while alive() and os.clock() < limit and not groundAt(goal.X, goal.Z, goal.Y) do task.wait(0.1) end
+    end
+    local back = Vector3.new(from.X - goal.X, 0, from.Z - goal.Z)
+    local spot = goal + (back.Magnitude > 0.1 and back.Unit or Move.side) * math.min(within * 0.6, 4)
+    spot = toGround and Vector3.new(spot.X, (groundAt(spot.X, spot.Z, from.Y) or goal.Y) + 3, spot.Z) or spot + Vector3.new(0, 2, 0)
+    local look = Vector3.new(goal.X, spot.Y, goal.Z)
+    Move.jump, Move.jumps = { root = root, from = from, spot = spot, at = os.clock() }, Move.jumps + 1
+    local started, placed = os.clock(), false
+    repeat
+        if not alive() or not root.Parent then return false end
+        if placed and (root.Position - spot).Magnitude > 12 then
+            Move.tpFailed()
+            return false
+        end
+        root.CFrame = CFrame.lookAt(spot, look)
+        root.AssemblyLinearVelocity = Vector3.zero
+        placed = true
+        task.wait(0.05)
+        local held = os.clock() - started
+    until held > 0.4 and (held > 3 or groundAt(spot.X, spot.Z, spot.Y))
+    return toGround or (root.Position - goal).Magnitude <= within + 1
 end
 
 -- Segue uma lista de pontos; false se travar.
@@ -1254,7 +1316,8 @@ end
 function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if root and flatDist(root.Position, goal) > 150 then Move.preload(goal) end
-    if CONFIG.Move.Mode == "Fly" then return Move.flyTo(goal, within, alive, toGround) end
+    if CONFIG.Move.Mode == "Teleport" and Move.tpTo(goal, within, alive, toGround) then return true end
+    if CONFIG.Move.Mode ~= "Walk" then return Move.flyTo(goal, within, alive, toGround) end
     -- acabou de travar andando: por 20 s vai direto por cima, em vez de insistir na mesma parede
     local blocked = CONFIG.Move.FlyWhenStuck and Move.blockedAt and os.clock() - Move.blockedAt < 20
     if not blocked and Move.walkTo(goal, within, alive) then return true end
@@ -1754,7 +1817,7 @@ local FLY_STANCES = {
 -- Combinacoes de slot e posicao, da preferida para a ultima: "2/Above", "2/Side", ...
 function Combat.setups()
     local stances = { "Ground" }
-    if CONFIG.Move.Mode == "Fly" then
+    if CONFIG.Move.Mode ~= "Walk" then
         stances = FLY_STANCES[CONFIG.Move.FlyPosition] or FLY_STANCES.Glue
         stances = table.clone(stances)
         if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, stances[1] == "Low" and "Above" or "Low")) end
@@ -2197,7 +2260,7 @@ end
 
 -- No modo Voar segura o personagem no lugar enquanto o numero da tela atualiza.
 local function settle(root)
-    if CONFIG.Move.Mode == "Fly" then Move.goal, Move.follow = root.Position, nil end
+    if CONFIG.Move.Mode ~= "Walk" then Move.goal, Move.follow = root.Position, nil end
     task.wait(0.5)
 end
 
@@ -2983,6 +3046,7 @@ function Farm.report()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
     add("Nivel: %s (%s) | modo %s | movimento %s %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.Mode, CONFIG.Move.FlySpeed, State.status, tostring(State.hint))
+    add("Teleportes: %d | desfeitos pelo servidor: %d", Move.jumps, Move.pulled)
     add("Ataque: %s | calibrado: %s | cliques %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
     add("Arma: na mao %s | tecla do slot apertada %d vezes%s | ataque por %s | pedido de ataque do jogo %s", tostring(Combat.armed(Combat.parts(Combat.setup()))),
@@ -3496,10 +3560,11 @@ function UI.build()
             Mobs = "Sem missão: mata os mobs marcados na aba Missões." })[CONFIG.Farm.Mode]
     end)
     local how = card(home, "Como se mover")
-    choice(how, "Movimento", { { "Walk", "Andar" }, { "Fly", "Voar" } }, CONFIG.Move, "Mode", Move.stop)
+    choice(how, "Movimento", { { "Teleport", "Teleporte" }, { "Fly", "Voar" }, { "Walk", "Andar" } }, CONFIG.Move, "Mode", Move.stop)
     note(how, function()
-        return CONFIG.Move.Mode == "Walk" and "Anda pelo chão como um jogador. Mais lento e menos arriscado."
-            or "Atravessa paredes e chega rápido, mas é o que mais chama a atenção do anticheat."
+        return ({ Teleport = "Salta direto para o mob, o NPC ou o ponto da missão. Se o jogo puxar de volta, vai voando.",
+            Fly = "Atravessa paredes até o destino, na velocidade da aba Combate.",
+            Walk = "Anda pelo chão como um jogador. Mais lento e menos arriscado." })[CONFIG.Move.Mode]
     end)
     toggle(how, "Voar quando travar", "Andando: passa por cima do obstáculo e volta a andar", CONFIG.Move, "FlyWhenStuck")
 
