@@ -2,7 +2,7 @@
 
 Autofarm em **um único arquivo Luau** para o [Grimoires Era](https://www.roblox.com/games/120299741604934) novo, lançado em outubro de 2026 (Place ID `120299741604934`). No jogo antigo de mesmo nome (Place ID `14115013144`) o farm não liga.
 
-> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). O relatório da v7 mostrou 214 acertos, 32 abates e 5 missões. A v8 mantém esse ataque, tira o teleporte, voa muito mais rápido, deixa o mouse livre, só interage com o que é da missão e avança os diálogos que terminam em **FECHAR**. **A v8 ainda não foi verificada dentro do jogo**, só numa simulação feita por este projeto.
+> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). O relatório da v7 mostrou 214 acertos, 32 abates e 5 missões. A v8 mantém esse ataque, tira o teleporte, voa muito mais rápido, deixa o mouse livre, só interage com o que é da missão e avança os diálogos que terminam em **FECHAR**. **A v8 rodou no jogo** em 22/12/2026: 25 abates, 4 missões e 124 acertos em 290 golpes no relatório, e o Pedro disse que está tudo certo. A mira das skills com o mouse livre ainda não atuou: o jogo não perguntou a posição por `MousePosition` em nenhuma das 84 skills usadas.
 
 ![HUD](docs/hud.png)
 
@@ -87,8 +87,8 @@ Lida das placas em cima dos NPCs (`Quest 60~69 / Bandit Elite x10`), PlaceVersio
 
 ## O que ainda falta medir
 
-- Até que velocidade de voo o servidor aceita.
-- O formato da resposta de `MousePosition`, usada na mira das skills. O hub só troca a posição se ela vier como `Vector3` ou `CFrame`, e o relatório mostra o que veio.
+- Até que velocidade de voo o servidor aceita. A 240 studs por segundo, o relatório da v8 mostrou 2 puxões e nenhuma redução.
+- O formato da resposta de `MousePosition`, usada na mira das skills. Na v8 o pedido não foi chamado nenhuma vez, então as skills dele parecem mirar por outro caminho. O hub só troca a posição se ela vier como `Vector3` ou `CFrame`, e o relatório mostra o que veio.
 - Se o servidor aceita o pedido de ataque vindo do hub em cada posição em volta do mob. O relatório mostra os acertos de cada uma.
 - O pedido das skills: na gravação só apareceu o golpe comum. Por enquanto elas saem pelas teclas. Para medir, use **Extras > Gravar meu ataque** e aperte Z e X durante os 12 segundos.
 - Como a missão da carroça avança (`Steps`, `Goal 4`) e se ela recomeça quando você morre.
