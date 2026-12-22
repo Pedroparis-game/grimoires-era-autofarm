@@ -399,6 +399,241 @@ do
     G = {}
 end
 
+-- 13c) anel do video ("Ataque no batimento cardiaco"): nasce com 2,7x o raio do parado, fecha 2 raios por segundo, fica verde
+-- a partir de 1,4x e aceita entre 1,1x e 1,35x; quatro acertos quebram o cristal; errar escreve AGAIN e volta ao zero
+local crystals = Instance.new("Folder")
+crystals.Name, crystals.Parent = "Crystals", stories
+local function ring(o)
+    o = o or {}
+    local D, hits, gap, m, wait = o.size or 120, 0, nil, nil, 0.5
+    if G.panel then G.panel:Destroy() end
+    if G.board then G.board:Destroy() end
+    local layer = Instance.new("ScreenGui")
+    layer.Name, layer.Parent = "Beat", playerGui
+    local p = place(ui("Frame", layer, ""), 0, 0, 1280, 720)
+    p.BackgroundTransparency, p.Visible = 1, false
+    G = { panel = p, bad = 0, presses = 0, screen = layer }
+    local host, cx, cy = p, 640, 330
+    if o.board then
+        local b = Instance.new("BillboardGui")
+        b.Parent = lever.Parent
+        host, G.board = b, b
+        cx, cy = 200, 200
+    end
+    local title = place(ui("TextLabel", p, "Ataque no batimento cardíaco"), 400, 130, 480, 40)
+    title.BackgroundTransparency = 1
+    local quit = place(ui("TextButton", p, "X"), 1240, 120, 36, 36)
+    local text = place(ui("TextLabel", p, ""), 560, 150, 160, 40)
+    text.BackgroundTransparency = 1
+    local b = place(ui("TextButton", p, o.button or "ATAQUE (ESPAÇO)"), 960, 540, 250, 50)
+    if o.button == false then b.Text = "" ; b.Visible = false; title.Text = o.hint end
+    local function disc(d, rgb)
+        local home = host
+        if o.wrap then home = place(ui("Frame", host, ""), 0, 0, 1280, 720); home.BackgroundTransparency = 1 end -- cada anel na propria caixa
+        local f = place(ui("Frame", home, ""), 0, 0, 1, 1)
+        f.BackgroundTransparency = 1
+        local st = Instance.new("UIStroke")
+        st.Color, st.Parent = Color3.fromRGB(rgb[1], rgb[2], rgb[3]), f
+        local function size(v) f.AbsoluteSize, f.AbsolutePosition = Vector2.new(v, v), Vector2.new(cx - v / 2, cy - v / 2) end
+        size(d)
+        return { f = f, st = st, size = size }
+    end
+    disc(D, { 230, 190, 100 })
+    local from, speed = o.grow and -0.98 or o.from or 1.7, o.speed or 2
+    local lo, hi = o.lo or 0.1, o.hi or 0.35
+    local function press()
+        if not p.Visible or G.won then return end
+        G.presses += 1
+        if not m or m.used then G.bad += 1 return end -- apertar sem anel, ou duas vezes no mesmo, tambem e erro
+        local g = o.grow and -gap or gap
+        if g <= hi and g >= lo then
+            hits += 1
+            text.Text = o.mute and "" or o.word or hits >= 4 and "PAUSA!" or hits .. " / 4"
+            if o.flash then -- clarao verde que abre a partir do anel parado
+                local f, d = disc(D * 0.95, { 122, 253, 141 }), D * 0.95
+                task.spawn(function() while d < D * 1.5 do task.wait(); d += D * 0.015; f.size(d) end f.f:Destroy() end)
+            end
+            if hits >= 4 then task.delay(0.4, function() p.Visible = false; if G.board then G.board.Enabled = false end; G.won = true; line.Text = "Descanse" end) end
+        else
+            hits, G.bad = 0, G.bad + 1
+            if not o.mute then text.Text = "AGAIN" end
+        end
+        if o.keep then m.used = true return end -- o anel continua ate o fim
+        m.f:Destroy()
+        m, wait = nil, 0.23
+    end
+    G.step = function(dt)
+        if hits >= 4 then return end
+        if not m then
+            wait -= dt
+            if wait > 0 then return end
+            m, gap = disc(D * (1 + from), { 250, 250, 250 }), from
+        end
+        gap -= speed * dt * (o.grow and -1 or 1)
+        local g = o.grow and -gap or gap
+        m.size(math.max(1, D * (1 + gap)))
+        if not o.plain then m.st.Color = g <= hi + 0.05 and Color3.fromRGB(122, 253, 141) or Color3.fromRGB(250, 250, 250) end
+        if g < -0.3 then -- ninguem apertou
+            if not m.used then
+                hits, G.bad = 0, G.bad + 1
+                if not o.mute then text.Text = "AGAIN" end
+            end
+            m.f:Destroy()
+            m, wait = nil, 0.23
+        end
+    end
+    if o.how == "funcao" then b.MouseButton1Click:Connect(press) else G.key = function(k, down) if k == (o.key or "Space") and down then press() end end end
+    quit.MouseButton1Click:Connect(function() G.quit = true; p.Visible = false end)
+    G.kill = function() layer:Destroy() end
+end
+local function runRing(name, o, limit, badMax, text)
+    ring(o)
+    run(name, limit, text)
+    check(name .. ": poucos erros", G.bad <= badMax, G.bad)
+    check(name .. ": nao sai pelo X", not G.quit)
+    runSim(1)
+    check(name .. ": solta a tecla", not keys.down.Space)
+    G.kill()
+end
+T.Act.plan, T.Act.lights = nil, nil
+runRing("anel do video, pela tecla", {}, 25, 1)
+check("anel do video: o relatorio mostra as medidas", string.find(T.Act.log[#T.Act.log] or "", "acertos, nasce a", 1, true) ~= nil, T.Act.log[#T.Act.log])
+runRing("anel de novo: ja sabe", {}, 15, 0)
+runRing("anel do video com o texto da etapa dele", {}, 25, 0, "Destrua os cristais amaldiçoados")
+W.dt = 1 / 15
+runRing("anel a 15 quadros por segundo", {}, 40, 3)
+W.dt = 1 / 60
+runRing("anel a 60 quadros por segundo", {}, 25, 0)
+W.dt = nil
+runRing("anel pela funcao do botao", { how = "funcao" }, 40, 3)
+T.Act.plan, T.Act.lights = nil, nil
+runRing("anel sem mudar de cor, so vale em cima", { plain = true, lo = -0.12, hi = 0.12 }, 40, 3)
+T.Act.plan, T.Act.lights = nil, nil
+runRing("anel que abre", { grow = true, speed = 1.2, lo = 0, hi = 0.3 }, 40, 3)
+runRing("anel rapido e grande", { speed = 3, size = 200 }, 40, 3)
+runRing("anel com janela apertada", { lo = -0.05, hi = 0.1 }, 40, 3)
+runRing("anel num letreiro em cima do objeto", { board = true }, 40, 3)
+runRing("anel sem botao, so com a dica da tecla", { button = false, hint = "Press E on the beat", key = "E" }, 40, 4)
+T.Act.plan, T.Act.lights = nil, nil
+runRing("anel sem texto de acerto", { mute = true }, 40, 4)
+
+runRing("anel que nao some no aperto: um aperto por batida", { keep = true }, 25, 1)
+runRing("anel com cada peca na propria caixa", { wrap = true }, 25, 1)
+runRing("clarao depois do acerto nao e anel", { flash = true }, 25, 1)
+runRing("anel que escreve PERFECT em vez de contar", { word = "PERFECT!" }, 25, 1)
+check("PERFECT conta como acerto", string.find(T.Act.log[#T.Act.log] or "", "[34] acertos") ~= nil, T.Act.log[#T.Act.log])
+
+-- anel no meio de uma etapa de matar: o botao "(ESPACO)" com o anel basta
+ring({})
+T.Farm.set(false)
+goal("Defeat the Rogue Mage", Vector3.new(60, 3, 0))
+G.panel.Visible, T.Act.at, T.Quest.talkedAt = true, -99, nil
+runSim(0.3)
+T.Farm.set(true)
+do
+    local old, busy, swings = W.onAttack, 0, 0
+    local foe = W.spawnMob("Rogue Mage", Vector3.new(60, 3, 0), 1e6)
+    W.onAttack = function() swings += 1; if T.Act.busy then busy += 1 end end
+    local t = SIM.time
+    while not G.won and SIM.time - t < 20 do runSim(0.25) end
+    check("anel numa etapa de matar", G.won == true and G.bad <= 1, tostring(G.won) .. " " .. G.bad .. " | " .. table.concat(T.Act.log, " ; "))
+    check("durante o anel nao ataca", swings > 0 and busy <= 2, swings .. " " .. busy)
+    W.onAttack = old
+    for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+    T.Farm.set(false)
+    S.bossFight = nil
+end
+T.Farm.set(false)
+G.kill()
+
+-- ponteiro que gira num mostrador, com um pedaco verde; e a barra comum com o X de sair ao lado
+local function exitButton()
+    local quit = box("TextButton", "Leave", 440, 0, 30, 30, RED, "X")
+    for _, n in ipairs({ "MouseButton1Click", "Activated", "InputBegan" }) do quit[n]:Connect(function() G.quit = true end) end
+    local key = G.key
+    G.key = function(k, down) if k == "X" then G.quit = true end; if key then key(k, down) end end
+end
+local function dial(speed)
+    panel("Dial")
+    box("Frame", "Face", 180, 10, 120, 120, GREY)
+    local zone, pin = box("Frame", "Arc", 180, 10, 120, 120, GREEN), box("Frame", "Needle", 238, 10, 4, 120, WHITE)
+    box("TextLabel", "Tip", 160, 130, 160, 24, nil, "Press SPACE")
+    zone.Rotation, pin.Rotation = 140, 0
+    local hits = 0
+    G.step = function(dt) pin.Rotation = (pin.Rotation + speed * dt) % 360 end
+    G.key = function(k, down)
+        if k ~= "Space" or not down then return end
+        if math.abs((pin.Rotation - zone.Rotation + 180) % 360 - 180) <= 14 then hits += 1; zone.Rotation = (zone.Rotation + 130) % 360 else G.bad += 1 end
+        if hits >= 3 then win() end
+    end
+    exitButton()
+end
+dial(200)
+run("ponteiro girando ate o verde", 40)
+check("ponteiro: sem errar e sem sair", G.bad == 0 and not G.quit, G.bad)
+bar("tecla", 300, "TAKE OFF (SPACE)")
+exitButton()
+run("barra com o X de sair ao lado", 40)
+check("barra com X: nao sai", not G.quit)
+panel("Lonely")
+box("TextLabel", "Title", 140, 5, 200, 20, nil, "Mystery")
+exitButton()
+run(nil, 15)
+check("painel so com o X: nao fecha", not G.quit)
+
+-- "Destrua" sem nada para interagir: bate no objeto
+do
+    G.panel:Destroy()
+    G = {}
+    lever.Enabled = false
+    local swings, old = 0, W.onAttack
+    W.onAttack = function() swings += 1; if swings == 8 then line.Text = "Descanse"; G.won = true end end
+    run("destrua sem botao: quebra no golpe", 40, "Destroy the wooden barricade")
+    W.onAttack, lever.Enabled = old, true
+end
+
+-- a etapa "Destrua" e objeto quando nao ha mob com esse nome, e mob quando o jogo diz
+G = {}
+local function kindOf(text, guide)
+    goal(text)
+    LocalPlayer:SetAttribute("QuestGuide", guide)
+    runSim(0.6)
+    local t = T.Quest.readTracked()
+    return t and t.kind
+end
+check("destrua o cristal: objeto", kindOf("Destrua os cristais amaldiçoados", nil) == "other")
+check("destrua com o jogo dizendo que e mob", kindOf("Destrua os cristais amaldiçoados", "Mob:Cursed Crystal") == "kill")
+check("destroy com etiqueta do jogo", kindOf("Destroy the cursed crystals", "Tags:C4_Crystal") == "other")
+check("derrote continua sendo mob", kindOf("Derrote Acólitos das Bruxas 0/6", nil) == "kill")
+LocalPlayer:SetAttribute("QuestGuide", nil)
+
+-- um icone redondo pulsando na HUD nao e minijogo
+do
+    local icon = place(ui("Frame", hud, ""), 600, 300, 80, 80)
+    local dot = place(ui("Frame", hud, ""), 620, 320, 40, 40)
+    local on = true
+    icon.BackgroundColor3, dot.BackgroundColor3 = Color3.fromRGB(60, 60, 70), Color3.fromRGB(230, 230, 230)
+    task.spawn(function() while on do task.wait(); local v = 80 + 60 * math.abs(math.sin(SIM.time * 3)); dot.AbsoluteSize, dot.AbsolutePosition = Vector2.new(v, v), Vector2.new(640 - v / 2, 340 - v / 2) end end)
+    T.Act.at, keys.n = -99, {}
+    goal("Talk to the Village Elder", Vector3.new(9000, 3, 0))
+    T.Farm.set(true)
+    runSim(6)
+    check("icone pulsando na HUD: nao aperta nada", (keys.n.Space or 0) == 0, keys.n.Space)
+    panel("Pump")
+    box("TextLabel", "Tip", 160, 130, 160, 24, nil, "Press E repeatedly")
+    T.Act.log = {}
+    T.Act.touch()
+    G.panel.Visible = true
+    runSim(6)
+    check("icone pulsando na HUD: nao vira anel de outro minijogo", (keys.n.E or 0) > 10 and not string.find(table.concat(T.Act.log, " "), "anel", 1, true), tostring(keys.n.E) .. " | " .. table.concat(T.Act.log, " ; "))
+    G.panel:Destroy()
+    G = {}
+    T.Farm.set(false)
+    on = false
+    icon:Destroy(); dot:Destroy()
+    root().CFrame = CFrame.new(Vector3.new(40, 3, 0))
+end
+
 -- 14) bau de boss: aparece uns segundos depois, um pouco longe, e so abre segurando; os outros baus ficam fechados
 C.Combat.FlyPosition = "Glue"
 local opened, plain = 0, 0

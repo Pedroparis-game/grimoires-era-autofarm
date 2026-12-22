@@ -310,7 +310,7 @@ local function step(dt)
 end
 
 local function runSim(seconds)
-    local dt, stop = 1 / 30, SIM.time + seconds
+    local dt, stop = W.dt or 1 / 30, SIM.time + seconds
     local rs = service("RunService")
     while SIM.time < stop do
         SIM.time += dt
