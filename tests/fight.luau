@@ -226,6 +226,7 @@ check("so M1: nenhuma skill", not W.keys.Z and not W.keys.X)
 check("saca a arma uma vez por vida", F.slots == F.deaths + 1, F.slots .. " | " .. F.deaths)
 T.Farm.set(false)
 F.onSwing, F.mortal, F.killed, F.slots, F.hits, F.down, F.hp, lowest = nil, false, nil, 0, 0, 0, 1700, 1700
+S.bossKill, S.bossFight = nil, nil -- a proxima parte comeca longe daqui, sem esperar bau
 for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
 boss = W.spawnMob("Rogue Mage", Vector3.new(700, 3, 560), 2924)
 wield(nil)
@@ -518,7 +519,7 @@ local function restart(pos)
     T.Farm.set(false)
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
     F.zone, F.dps, F.hits, F.killed, F.mouse = nil, 0, 0, nil, 0
-    T.Move.slow, T.Move.pulls, T.Move.pullCount = 1, {}, 0
+    T.Move.slow, T.Move.pulls, T.Move.pullCount, S.bossKill, S.bossFight = 1, {}, 0, nil, nil
     C.Move.Mode, C.Move.FlySpeed, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = "Fly", 300, "Glue", false, 0, 0.15
     C.Combat.Way, C.Farm.FreeMouse = "Remote", true
     T.Combat.recalibrate()
@@ -586,7 +587,7 @@ object(world, "Camp", "Campfire", "Cook", Vector3.new(703, 3, 556), "CraftStatio
 local shopFolder = Instance.new("Folder")
 shopFolder.Name, shopFolder.Parent = "Sellers", workspace
 object(shopFolder, "Item Seller", "Item Seller", "Talk", Vector3.new(698, 3, 566))
-local chest = object(workspace, "Chest", "Boss Chest", "Open", Vector3.new(702, 3, 562))
+local chest = object(workspace, "Chest", "Treasure Chest", "Open", Vector3.new(702, 3, 562))
 local wizard, bystander = W.spawnMob("Water Wizard", Vector3.new(730, 3, 560), 200), W.spawnMob("Bandit Mage", Vector3.new(697, 3, 560), 404)
 W.mobs[wizard].back = false
 F.onKill = function(name) F.killed = name; goal("Investigate the ruined tower") end
@@ -607,7 +608,7 @@ runSim(1)
 T.Farm.set(true)
 runSim(15)
 check("so interage com o objeto da missao: nem fogueira, nem vendedor", table.find(touched, "Lost Lantern") ~= nil and not table.find(touched, "Campfire") and not table.find(touched, "Item Seller"), table.concat(touched, ", "))
-check("nao abre bau solto", not table.find(touched, "Boss Chest"), table.concat(touched, ", "))
+check("nao abre bau solto", not table.find(touched, "Treasure Chest"), table.concat(touched, ", "))
 local fly, lift = place(ui("TextButton", main, "JUMP  (SPACE)"), 900, 600, 120, 30), place(ui("TextButton", main, "LIFT  (SPACE)"), 1040, 600, 120, 30)
 local flew, lifted = 0, 0
 fly.Activated:Connect(function() flew += 1 end)

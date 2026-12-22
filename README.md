@@ -1,8 +1,8 @@
-# Grimoires Hub v8 (Grimoires Era, Roblox)
+# Grimoires Hub v9 (Grimoires Era, Roblox)
 
 Autofarm em **um único arquivo Luau** para o [Grimoires Era](https://www.roblox.com/games/120299741604934) novo, lançado em outubro de 2026 (Place ID `120299741604934`). No jogo antigo de mesmo nome (Place ID `14115013144`) o farm não liga.
 
-> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). O relatório da v7 mostrou 214 acertos, 32 abates e 5 missões. A v8 mantém esse ataque, tira o teleporte, voa muito mais rápido, deixa o mouse livre, só interage com o que é da missão e avança os diálogos que terminam em **FECHAR**. **A v8 rodou no jogo** em 22/12/2026: 25 abates, 4 missões e 124 acertos em 290 golpes no relatório, e o Pedro disse que está tudo certo. A mira das skills com o mouse livre ainda não atuou: o jogo não perguntou a posição por `MousePosition` em nenhuma das 84 skills usadas.
+> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). O relatório da v7 mostrou 214 acertos, 32 abates e 5 missões. A v8 mantém esse ataque, tira o teleporte, voa muito mais rápido, deixa o mouse livre, só interage com o que é da missão e avança os diálogos que terminam em **FECHAR**. **A v8 rodou no jogo** em 22/12/2026: 25 abates, 4 missões e 124 acertos em 290 golpes no relatório, e o Pedro disse que está tudo certo. Minutos depois o jogo desconectou o Pedro por movimento fora do normal (código 267), com o voo em 240; ele passou a usar 110. A v9 faz sozinha as etapas que não são de matar e abre o baú de boss. **A v9 ainda não foi verificada no jogo:** só passou na simulação.
 
 ![HUD](docs/hud.png)
 
@@ -32,8 +32,20 @@ Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua)
 - **Por nível:** lê nas placas dos NPCs qual missão serve para o seu nível, vai até o NPC, aceita, mata os mobs, aperta **Repeat Quest** e troca de missão quando você sobe.
 - **Missão atual:** segue a missão rastreada. Se ela cita um mob conhecido, vai direto até ele, a qualquer distância. Para conversar ou coletar, acha o objeto cujo nome aparece no texto ou que está na distância da bússola.
 - **Mouse livre:** o hub não move nem clica com o seu mouse. O ataque vai pelo pedido do jogo, e os diálogos pela função do botão ou pela tecla do número. Só os códigos, quando você manda enviar, podem clicar. Para o hub voltar a usar o mouse, desligue **Início > Mouse livre**.
-- **Só o que é da missão:** interage com o NPC ou objeto que o texto da etapa cita, ou com o que está no ponto marcado pelo jogo. Fogueira, lenha, vendedor, baú e botões soltos da tela ficam de fora.
+- **Só o que é da missão:** interage com o NPC ou objeto que o texto da etapa cita, ou com o que está no ponto marcado pelo jogo. Fogueira, lenha, vendedor, baú que não é de boss e botões soltos da tela ficam de fora.
 - **Diálogo e cenas:** aceita, avança todas as páginas, responde o que for preciso e aperta **FECHAR** quando só sobra ele. Se a conversa fechar sem a etapa mudar, fala com o NPC de novo. Pula cenas com **CUT (SPACE)**. Nunca aperta Cancelar.
+- **Etapas que não são de matar:** depois de mexer no objeto ou no NPC da missão, o hub olha o que apareceu na tela e decide pelo tipo, sem lista de missões:
+  - aperta e segura o tempo que o objeto pede;
+  - repete a tecla ou o botão, como no **LIFT (SPACE)**;
+  - segura e solta quando a marca entra na faixa verde ou quando a barra enche;
+  - aperta na hora certa quando a marca passa pela faixa;
+  - equilibra a marca no centro com A e D ou com as setas;
+  - toca em cada alvo vermelho até ele ficar verde;
+  - aperta uma sequência de teclas na ordem;
+  - coleta os objetos da etapa um por um, até o contador completar.
+
+  Ele testa primeiro a tecla, depois a função do botão, e só usa o mouse com o **Mouse livre** desligado. O que ele não reconhecer fica guardado sozinho em **Extras > Copiar relatório**, com os nomes e as posições da tela.
+- **Baú de boss:** quando um boss morre, espera até 5 segundos pelo baú que nascer por perto, abre e volta para a missão. Os outros baús continuam fechados. Desliga em **Extras > Abrir baú de boss**.
 - **Proteger, defender e escoltar:** vai até a posição que o jogo informa, fala com quem começa a defesa e mata todo mob que chegar perto do protegido ou de você, até a etapa mudar.
 - **Revide:** com o farm ligado e sem missão para fazer, bate em quem estiver em cima de você em vez de ficar parado.
 - **Só mobs:** mata os mobs marcados, sem missão.
@@ -87,7 +99,10 @@ Lida das placas em cima dos NPCs (`Quest 60~69 / Bandit Elite x10`), PlaceVersio
 
 ## O que ainda falta medir
 
-- Até que velocidade de voo o servidor aceita. A 240 studs por segundo, o relatório da v8 mostrou 2 puxões e nenhuma redução.
+- As telas das etapas que não são de matar. Só o **LIFT (SPACE)** foi visto. A barra de tempo, o equilíbrio de seis segundos e os círculos vermelhos vêm de guias da comunidade ([voo de vassoura](https://grimoireseras.wiki/guides/broom-flight/) e [Sense Mana](https://grimoireseras.wiki/guides/sense-mana/)); o resto foi montado na simulação. Um minijogo que só aceite clique de verdade precisa do **Mouse livre** desligado.
+- Atravessar argolas voando de vassoura ainda não é feito.
+- Onde nasce o baú de boss e como ele abre. O hub procura um objeto com `Chest` no nome, a até 150 studs, que tenha nascido depois da luta ou tenha `Boss` no nome. O relatório mostra se abriu.
+- Até que velocidade de voo o servidor aceita. A 240 studs por segundo, o relatório da v8 mostrou 2 puxões e nenhuma redução, e minutos depois veio a desconexão por movimento (código 267). O motivo exato não foi medido.
 - O formato da resposta de `MousePosition`, usada na mira das skills. Na v8 o pedido não foi chamado nenhuma vez, então as skills dele parecem mirar por outro caminho. O hub só troca a posição se ela vier como `Vector3` ou `CFrame`, e o relatório mostra o que veio.
 - Se o servidor aceita o pedido de ataque vindo do hub em cada posição em volta do mob. O relatório mostra os acertos de cada uma.
 - O pedido das skills: na gravação só apareceu o golpe comum. Por enquanto elas saem pelas teclas. Para medir, use **Extras > Gravar meu ataque** e aperte Z e X durante os 12 segundos.
@@ -103,7 +118,8 @@ sh tests/run.sh                # todos
 sh tests/run.sh mission.luau   # só a missão rastreada
 sh tests/run.sh dialog.luau    # só o diálogo e a luta por cima
 sh tests/run.sh fight.luau     # só a luta e as missões com os nomes do relatório
+sh tests/run.sh act.luau       # só as etapas que não são de matar e o baú de boss
 # precisa do binário `luau` no PATH: https://github.com/luau-lang/luau/releases
 ```
 
-A simulação cobre o ciclo de missões, a troca por nível, boss, voo, mortes, os três modos, códigos, relatório e a HUD. `mission.luau` monta a tela como no jogo em português, com a bússola, o NPC que só carrega de perto e o mob com nome traduzido. `dialog.luau` monta o diálogo com `2 CANCELAR` e `1 ACEITAR`, conversas de várias páginas que terminam em `1 FECHAR` e a missão da caravana inteira. `fight.luau` monta as pastas, placas e barras com os nomes do relatório: boss longe, vida só na barra da tela, posições que acertam mais ou menos, a tecla que saca e guarda a arma, o pedido de ataque, a defesa da carroça, outro jogador batendo no mesmo mob, o servidor que limita a velocidade do voo, objetos que não são da missão, cena no meio da luta e a gravação do ataque.
+A simulação cobre o ciclo de missões, a troca por nível, boss, voo, mortes, os três modos, códigos, relatório e a HUD. `mission.luau` monta a tela como no jogo em português, com a bússola, o NPC que só carrega de perto e o mob com nome traduzido. `dialog.luau` monta o diálogo com `2 CANCELAR` e `1 ACEITAR`, conversas de várias páginas que terminam em `1 FECHAR` e a missão da caravana inteira. `fight.luau` monta as pastas, placas e barras com os nomes do relatório: boss longe, vida só na barra da tela, posições que acertam mais ou menos, a tecla que saca e guarda a arma, o pedido de ataque, a defesa da carroça, outro jogador batendo no mesmo mob, o servidor que limita a velocidade do voo, objetos que não são da missão, cena no meio da luta e a gravação do ataque. `act.luau` monta minijogos inventados, cada um aceitando um jeito só de apertar, e o baú que aparece depois do boss.

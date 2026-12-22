@@ -156,7 +156,7 @@ local PARENTS = {
 local EVENTS = {
     MouseButton1Click = true, MouseButton2Click = true, MouseButton1Down = true, MouseButton1Up = true, Activated = true,
     InputBegan = true, InputChanged = true, InputEnded = true, FocusLost = true, DescendantAdded = true, ChildAdded = true,
-    DescendantRemoving = true, Heartbeat = true, Stepped = true, Idled = true, CharacterAdded = true, Completed = true, Changed = true, Died = true,
+    DescendantRemoving = true, Heartbeat = true, Stepped = true, Idled = true, CharacterAdded = true, Completed = true, Changed = true, Died = true, Triggered = true,
 }
 local DEFAULTS = { Visible = true, Enabled = true, Health = 100, MaxHealth = 100, WalkSpeed = 16, CanCollide = true,
     MaxActivationDistance = 10, HoldDuration = 0, ActionText = "", ObjectText = "", Text = "",
@@ -237,8 +237,8 @@ function methods:MoveTo(_) end
 function methods:ChangeState(_) end
 function methods:GetState() return Enum.HumanoidStateType.Running end
 function methods:Activate() SIM.toolActivations = (SIM.toolActivations or 0) + 1 end
-function methods:InputHoldBegin() end
-function methods:InputHoldEnd() end
+function methods:InputHoldBegin() if SIM.onHold then SIM.onHold(self, true) end end
+function methods:InputHoldEnd() if SIM.onHold then SIM.onHold(self, false) end end
 function methods:Play() local s = self s.Completed:Fire() end
 function methods:Cancel() end
 
@@ -462,6 +462,7 @@ local function fireproximityprompt(p)
     SIM.promptsFired = (SIM.promptsFired or 0) + 1
     if SIM.onPrompt then SIM.onPrompt(p) end
 end
+local function fireclickdetector(c) if SIM.onClickDetector then SIM.onClickDetector(c) end end
 local genv = {}
 local function getgenv() return genv end
 

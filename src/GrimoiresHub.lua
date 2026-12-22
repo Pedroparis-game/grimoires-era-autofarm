@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v8 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v9 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -18,13 +18,16 @@
       "Tags:ESC_C1_Wagon"); a ultima pagina de uma conversa tem so o botao "1 FECHAR"; o ataque pelo pedido do jogo acertou
       214 vezes, com 32 abates; o jogador tem o atributo AntiTeleportFlags, que estava em 1 depois dos teleportes da v7.
     MEDIDO nos prints: cada skill mostra "9s" enquanto recarrega e "Mastery 50" enquanto esta trancada.
-    DESCONHECIDO: a velocidade de voo que o servidor aceita, o formato da resposta de MousePosition (mira das skills), a tela de
+    MEDIDO nos relatorios da v7 e da v8, mesma PlaceVersion: um botao "LIFT (SPACE)" de etapa da historia (C3_Miners) passou com
+      apertos repetidos; mobs tem o atributo Boss; existe o remote Rep_Core.Remotes.BossChest.Opened (o hub nao o chama).
+    DESCONHECIDO: as telas das etapas que nao sao de matar (o modulo Act decide pelo que ve: texto, tecla, barra, faixa verde), o
+      lugar e a forma de abrir o bau de boss, a velocidade de voo que o servidor aceita, o formato da resposta de MousePosition (mira das skills), a tela de
       atributos (pontos) e a de giro de grimorio.
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 8
+local VERSION = 9
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -68,6 +71,7 @@ local DEFAULT_CONFIG = {
         Mobs = {},          -- modo "Mobs": { ["Bandit"] = true }
         ExtraMobs = "",     -- nomes extras separados por virgula
         LootChests = false,
+        BossChests = true,  -- bau que aparece quando um boss morre
         FreeMouse = true,   -- nunca move nem clica com o mouse: ataque pelo pedido do jogo, dialogo por funcao ou tecla
         LootRadius = 30,
     },
@@ -115,7 +119,7 @@ local State = {
     blocked = {},         -- [entry.id] = os.clock() ate quando pular
     deaths = {}, entryDeaths = {},
     connections = {}, hubFrames = {}, spiral = {},
-    repeatAt = -100,
+    repeatAt = -100, chests = 0, chestLog = {},
     skipMob = setmetatable({}, { __mode = "k" }), -- mobs inalcancaveis -> ate quando pular
 }
 
@@ -536,17 +540,21 @@ end
 ------------------------------------------------------------------------------------------------
 -- Mundo: personagem, mobs e NPCs achados pelo nome
 ------------------------------------------------------------------------------------------------
-local World = { humanoids = {}, prompts = {}, names = setmetatable({}, { __mode = "k" }) }
+local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, born = setmetatable({}, { __mode = "k" }), names = setmetatable({}, { __mode = "k" }) }
 
 function World.track(inst)
     if inst:IsA("Humanoid") then World.humanoids[inst] = true
-    elseif inst:IsA("ProximityPrompt") then World.prompts[inst] = true end
+    elseif inst:IsA("ProximityPrompt") then World.prompts[inst] = true
+    elseif inst:IsA("ClickDetector") then World.clicks[inst] = true
+    elseif (inst:IsA("Model") or inst:IsA("BasePart")) and string.find(string.lower(inst.Name), "chest", 1, true) then World.chests[inst] = true end
 end
 for _, d in ipairs(workspace:GetDescendants()) do World.track(d) end
-connect(workspace.DescendantAdded, World.track)
+connect(workspace.DescendantAdded, function(inst)
+    World.track(inst)
+    if World.prompts[inst] or World.clicks[inst] or World.chests[inst] then World.born[inst] = os.clock() end
+end)
 connect(workspace.DescendantRemoving, function(inst)
-    World.humanoids[inst] = nil
-    World.prompts[inst] = nil
+    World.humanoids[inst], World.prompts[inst], World.clicks[inst], World.chests[inst] = nil, nil, nil, nil
 end)
 
 function World.character()
@@ -737,6 +745,43 @@ function World.isLoot(prompt)
     return false
 end
 
+-- O mob tem o atributo Boss (medido: false nos comuns).
+function World.isBoss(model)
+    if model:GetAttribute("Boss") == true or Logic.hasWords(model.Name, "boss") then return true end
+    for _, e in ipairs(ROUTE) do if e.boss and Logic.matchesAny(model.Name, e.mobs) then return true end end
+    return false
+end
+
+-- Bau que o boss deixou: apareceu depois da morte dele ou diz "boss" no nome, perto de onde ele caiu. O lugar e o jeito de abrir
+-- nao foram medidos, entao vale prompt, objeto clicavel ou so encostar.
+function World.bossChest(pos, since, skip)
+    local best, bestD
+    for _, list in ipairs({ World.prompts, World.clicks, World.chests }) do
+        for inst in pairs(list) do
+            local at = not skip[inst] and (list ~= World.prompts or inst.Enabled) and (list == World.chests and World.partPos(inst) or World.promptPos(inst))
+            local d = at and (at - pos).Magnitude
+            if d and d <= 150 then
+                local name, up = list == World.prompts and inst.ObjectText .. " " .. inst.ActionText or "", inst
+                for _ = 1, 4 do
+                    if not up or up == workspace then break end
+                    name ..= " " .. up.Name
+                    up = up.Parent
+                end
+                name = " " .. Logic.key(name) .. " "
+                local chest = string.find(name, " chest ", 1, true) or string.find(name, " bau ", 1, true)
+                if chest and ((World.born[inst] or -99) >= since - 2 or string.find(name, " boss ", 1, true)) and (not best or d < bestD) then best, bestD = inst, d end
+            end
+        end
+        if best then return best, list end -- prompt antes de clique, clique antes de encostar
+    end
+    return nil
+end
+function World.partPos(inst)
+    if inst:IsA("BasePart") then return inst.Position end
+    local p = inst:FindFirstChildWhichIsA("BasePart", true)
+    return p and p.Position
+end
+
 -- Le as placas dos NPCs ("Quest 60~69\nBandit Elite x10") e corrige a rota; NPC que ainda nao estava nela entra no fim.
 function World.readRoute()
     local folder = workspace:FindFirstChild(NAMES.Givers, true)
@@ -785,6 +830,61 @@ end
 -- Tela do jogo: textos e botoes visiveis (a do hub fica de fora)
 ------------------------------------------------------------------------------------------------
 local Screen = { at = -1, texts = {}, buttons = {} }
+
+-- Tecla que um texto do jogo manda apertar e como: "LIFT  (SPACE)", "Hold E", "Segure ESPAÇO", "[F] Soltar", "E".
+-- Devolve a tecla ("Mouse" para clique), "tap" | "hold" | "release" | "mash" e se o texto e so a tecla.
+do
+    local NAMED = { space = "Space", espaco = "Space", spacebar = "Space", enter = "Return", shift = "LeftShift", click = "Mouse", clique = "Mouse",
+        lmb = "Mouse", mouse = "Mouse", tap = "Mouse", toque = "Mouse" }
+    local GLYPHS = { ["←"] = "Left", ["→"] = "Right", ["↑"] = "Up", ["↓"] = "Down" }
+    local HOW = { hold = "hold", holding = "hold", segure = "hold", segurar = "hold", mantenha = "hold", release = "release", solte = "release", soltar = "release",
+        mash = "mash", spam = "mash", repeatedly = "mash", rapidly = "mash", repetidamente = "mash" }
+    local PRESS = { press = true, hit = true, aperte = true, pressione = true, push = true, use = true, segure = true, mantenha = true, hold = true, release = true,
+        solte = true, mash = true, spam = true, keep = true }
+    local FILL = { the = true, a = true, o = true, key = true, tecla = true, botao = true, button = true, down = true, to = true, para = true, holding = true, pressing = true,
+        pressionado = true, pressionada = true, barra = true, de = true, bar = true }
+    local function keyOf(word, strict)
+        local f = Logic.fold(word)
+        if NAMED[f] then return NAMED[f] end
+        if #word == 1 and string.find(word, strict and "%u" or "%a") then return string.upper(word) end
+        return nil
+    end
+    function Logic.keyHint(raw)
+        local text = Logic.trim((string.gsub(raw, "<[^>]->", "")))
+        if GLYPHS[text] then return GLYPHS[text], "tap", true end
+        text = Logic.trim((string.gsub(Logic.plain(text), "%s+", " ")))
+        local how, words, seen = "tap", {}, {}
+        for w in string.gmatch(text, "%a+") do
+            table.insert(words, w)
+            local f = Logic.fold(w)
+            if HOW[f] and how == "tap" then how = HOW[f] end
+            seen[HOW[f] or NAMED[f] or f] = true
+        end
+        if seen.release and (seen.hold or seen.Mouse) then how = "hold" end -- "Clique e solte"
+        local inside = string.match(text, "[%(%[]%s*(%a+)%s*[%)%]]")
+        local key = inside and keyOf(inside)
+        if key then return key, how, #words == 1 end
+        if #words == 1 then
+            key = keyOf(words[1], true)
+            if key and key ~= "Mouse" then return key, how, true end
+        end
+        for i, w in ipairs(words) do
+            if PRESS[Logic.fold(w)] then
+                for j = i + 1, math.min(i + 4, #words) do
+                    local after = words[j + 1] and Logic.fold(words[j + 1])
+                    local k = keyOf(words[j], true)
+                    -- "A" e "O" sozinhos quase sempre sao artigo: so valem no fim da frase ou antes de "to"/"para"
+                    if k and not (FILL[Logic.fold(words[j])] and #words[j] == 1 and after and after ~= "to" and after ~= "para") then return k, how, false end
+                    if not FILL[Logic.fold(words[j])] then break end
+                end
+            end
+        end
+        local first = words[1] and Logic.fold(words[1])
+        if first == "click" or first == "clique" or first == "tap" or first == "toque" then return "Mouse", how, false end
+        if how == "hold" and #words <= 3 or how == "release" and #words <= 2 then return "Mouse", how, false end -- "SEGURE", "RELEASE!"
+        return nil
+    end
+end
 
 function Screen.isVisible(g)
     local cur = g
@@ -1038,6 +1138,24 @@ function Input.press(btn, manual)
     if not Input.signal(btn) then Input.clickGui(btn, manual) end
 end
 
+-- Segura de verdade, pelo tempo que o objeto pede. fireproximityprompt vem antes; isto e para quando o jogo confere o tempo.
+function Input.hold(prompt)
+    local done = false
+    local c = prompt.Triggered:Connect(function() done = true end)
+    local time = (prompt.HoldDuration or 0) + 0.25
+    prompt:InputHoldBegin()
+    task.wait(time)
+    prompt:InputHoldEnd()
+    task.wait(0.1)
+    if not done and prompt.Parent and prompt.Enabled then
+        local key = prompt.KeyboardKeyCode or Enum.KeyCode.E
+        VirtualInputManager:SendKeyEvent(true, key, false, game)
+        task.wait(time)
+        VirtualInputManager:SendKeyEvent(false, key, false, game)
+    end
+    c:Disconnect()
+end
+
 -- Escolhe uma opcao do jogo. Cada nova tentativa no mesmo botao usa outra forma: funcao do botao, clique, tecla do atalho.
 -- A que funcionar (Input.worked) passa a ser a primeira. Medido no relatorio da v3: a funcao do botao funcionou.
 Input.best = "funcao"
@@ -1104,6 +1222,12 @@ function Move.stop()
     for part, was in pairs(Move.collide) do if part.Parent then part.CanCollide = was end end
     table.clear(Move.collide)
     Input.sprint(false)
+end
+
+-- Fica parado onde esta (voando) enquanto segura ou espera alguma coisa.
+function Move.stay()
+    local _, _, root = World.character()
+    if root and CONFIG.Move.Mode == "Fly" then Move.goal, Move.follow = root.Position, nil end
 end
 
 connect(RunService.Stepped, function()
@@ -1309,6 +1433,9 @@ end
 -- Nivel e missao (lidos do jogo)
 ------------------------------------------------------------------------------------------------
 local Quest = {}
+-- Minijogos da missao; as funcoes ficam depois das de Quest. hud: o que ja fazia parte da tela normal do jogo.
+local Act = { hud = setmetatable({}, { __mode = "k" }), tried = setmetatable({}, { __mode = "k" }), since = setmetatable({}, { __mode = "k" }),
+    at = -99, done = -99, busy = false, log = {}, notes = {}, noted = {} }
 
 function Quest.readLevel()
     local own = LocalPlayer:GetAttribute(NAMES.Level)
@@ -1672,7 +1799,7 @@ function Quest.pickChoice(choices, before, idle, open, asked)
     for _, x in ipairs(choices) do if CLOSE_WORDS[x.word] or x.digit and not before[x.gui] then boxes[x.gui.Parent] = true end end
     local list, texts = {}, {}
     for _, x in ipairs(choices) do
-        local mine = boxes[x.gui.Parent] or not before[x.gui] and (x.digit or x.scene)
+        local mine = boxes[x.gui.Parent] or not before[x.gui] and (x.digit or Quest.isCut(x))
         if x.button and mine and not CLOSE_WORDS[x.word] and not (asked and asked[x.word .. "|" .. Quest.page(x)]) and #Input.ways(x) > 0 then
             table.insert(list, x)
             table.insert(texts, x.text)
@@ -1691,9 +1818,10 @@ end
 -- "CUT (SPACE)" sempre e cena. Outro botao de espaco ("LIFT (SPACE)") so vale numa etapa que nao e de matar ou logo depois
 -- de o hub interagir com algo da missao; comandos de movimento, nunca.
 local MOVE_WORDS = { jump = true, fly = true, dash = true, run = true, glide = true, climb = true, dismount = true, pular = true, voar = true, correr = true }
+function Quest.isCut(c) return c.scene and (c.word == "cut" or c.word == "skip" or c.word == "cortar") end
 function Quest.isSceneButton(c)
     if not c.scene or not Logic.isSafeButton(c.text) or #Input.ways(c) == 0 then return false end
-    if c.word == "cut" or c.word == "skip" or c.word == "cortar" then return true end
+    if Quest.isCut(c) then return true end
     if MOVE_WORDS[c.word] then return false end
     return State.tracked ~= nil and State.tracked.kind ~= "kill" or os.clock() - (Quest.talkedAt or -99) < 20
 end
@@ -1706,7 +1834,7 @@ end
 function Quest.skipScene()
     if not State.farming or Quest.talking then return end
     for _, c in ipairs(Screen.choices()) do
-        if Quest.isSceneButton(c) or Quest.isLeftover(c) then
+        if Quest.isCut(c) and Quest.isSceneButton(c) or Quest.isLeftover(c) then
             local old = Quest.scene
             Quest.sceneAt = os.clock()
             if old and old.gui == c.gui and os.clock() - old.at < 1 then return end
@@ -1722,7 +1850,9 @@ end
 -- outra forma. Devolve "done", "accepted" ou "timeout" (`quiet` = segundos sem abrir nada para desistir).
 function Quest.dialog(...)
     Quest.talking = true
+    Act.touch()
     local ok, result = pcall(Quest.converse, ...)
+    Act.touch()
     Quest.talking, Quest.talkedAt = false, os.clock()
     if not ok then error(result, 0) end
     return result
@@ -1750,6 +1880,7 @@ function Quest.converse(prompt, alive, done, quiet)
             if last then Input.worked(last) end
             return "done"
         end
+        if Act.busy then opened, idleAt = true, os.clock() end -- a conversa abriu um minijogo: espera ele terminar
         local choices, still, closer = Screen.choices(), false, false
         for _, c in ipairs(choices) do
             still = still or last ~= nil and c.gui == last.gui and c.text == last.text and not Quest.turned(last.page, Quest.page(c))
@@ -1821,6 +1952,614 @@ function Quest.accept(entry, alive)
         return true
     end
     return false, "não achei o botão de aceitar de " .. entry.giver
+end
+
+------------------------------------------------------------------------------------------------
+-- Etapas que nao sao conversa nem luta: segurar, apertar varias vezes, clicar e soltar na hora certa, equilibrar, clicar em
+-- alvos. O hub nao conhece esses minijogos pelo nome (as telas deles nao foram medidas): olha so o que apareceu na tela
+-- depois de mexer com a missao e decide pelo comportamento - o que se move, qual e a faixa certa, que tecla o jogo pede.
+-- MEDIDO: "LIFT  (SPACE)" (mineiros da STORY_3) aceitou apertos repetidos. Da wiki grimoireseras.wiki, sem medicao: barra com
+-- centro verde tres vezes, marcador para manter no centro por seis segundos, circulos vermelhos que ficam verdes.
+------------------------------------------------------------------------------------------------
+Act.LEAD, Act.WINDOW, Act.BEAT = 0.03, 45, 0.12 -- adianto do aperto; quanto dura o contexto da missao; intervalo entre apertos
+
+function Act.touch() Act.at = os.clock() end
+
+-- So vale perto de uma interacao da missao rastreada, e nunca numa etapa de matar.
+function Act.active()
+    local t = State.tracked
+    return State.farming and os.clock() - Act.at < Act.WINDOW and not (t and (t.kind == "kill" or t.kind == "defend"))
+end
+
+function Act.walk(visit)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local function down(o)
+        for _, c in ipairs(o:GetChildren()) do
+            if not c:IsA("GuiObject") then
+                if not c:IsA("LayerCollector") then down(c) end
+            elseif c.Visible and not (c:IsA("CanvasGroup") and c.GroupTransparency > 0.95) then
+                visit(c)
+                down(c)
+            end
+        end
+    end
+    for _, layer in ipairs(pg and pg:GetChildren() or {}) do
+        if layer:IsA("ScreenGui") and layer.Enabled and layer ~= State.gui then down(layer) end
+    end
+end
+
+-- Fora do contexto da missao, tudo que esta na tela e a HUD normal do jogo.
+function Act.learn()
+    if State.farming and not Act.active() then Act.walk(function(g) Act.hud[g] = true end) end
+end
+
+-- O que apareceu depois, separado por painel: { root = , items = {...} }.
+function Act.scenes()
+    local by, list = {}, {}
+    local vp = workspace.CurrentCamera.ViewportSize
+    Act.walk(function(g)
+        local p, z = g.AbsolutePosition, g.AbsoluteSize -- barra ainda vazia tem largura zero, e conta
+        if Act.hud[g] or math.max(z.X, z.Y) < 4 or p.X + z.X < 0 or p.X > vp.X or p.Y + z.Y < -60 or p.Y > vp.Y then return end
+        local root = g
+        while root.Parent and root.Parent:IsA("GuiObject") and not Act.hud[root.Parent] do root = root.Parent end
+        local box = root.Parent
+        if box and box:IsA("GuiObject") and (box.AbsoluteSize.X < vp.X * 0.7 or box.AbsoluteSize.Y < vp.Y * 0.7) then root = box end
+        local s = by[root]
+        if not s then
+            s = { root = root, items = {} }
+            by[root] = s
+            table.insert(list, s)
+        end
+        if #s.items < 250 then table.insert(s.items, g) end
+    end)
+    return list
+end
+
+function Act.rect(g)
+    local p, z = g.AbsolutePosition, g.AbsoluteSize
+    return { x = p.X, y = p.Y, w = z.X, h = z.Y, r = g.Rotation or 0 }
+end
+
+function Act.color(g)
+    if (g:IsA("ImageLabel") or g:IsA("ImageButton")) and (g.ImageTransparency or 0) < 0.9 and g.ImageColor3
+        and not (g.ImageColor3.R > 0.95 and g.ImageColor3.G > 0.95 and g.ImageColor3.B > 0.95) then return g.ImageColor3 end
+    return (g.BackgroundTransparency or 0) < 0.9 and g.BackgroundColor3 or nil
+end
+function Act.isGreen(g)
+    local c = Act.color(g)
+    return c ~= nil and c.G > 0.4 and c.G > c.R * 1.25 and c.G > c.B * 1.15
+end
+function Act.isRed(g)
+    local c = Act.color(g)
+    return c ~= nil and c.R > 0.4 and c.R > c.G * 1.5 and c.R > c.B * 1.5
+end
+
+local ZONE_WORDS = { "zone", "target", "green", "safe", "sweet", "perfect", "good", "goal", "center", "centre", "alvo", "zona", "centro", "verde" }
+function Act.zoneScore(g)
+    local name, score = Logic.fold(g.Name), Act.isGreen(g) and 2 or 0
+    for _, w in ipairs(ZONE_WORDS) do if string.find(name, w, 1, true) then return score + 2 end end
+    return score
+end
+
+-- Observa o painel por um instante: { [elemento] = { axis = "x"|"y"|"r", fill = cresce em vez de andar } }.
+function Act.movers(items, seconds)
+    local first, span, moving = {}, {}, {}
+    for _, g in ipairs(items) do first[g], span[g] = Act.rect(g), { x = 0, y = 0, w = 0, h = 0, r = 0 } end
+    local limit = os.clock() + seconds
+    repeat
+        task.wait()
+        for _, g in ipairs(items) do
+            if g.Parent then
+                local a, b, s = first[g], Act.rect(g), span[g]
+                s.x = math.max(s.x, math.abs(b.x + b.w / 2 - a.x - a.w / 2))
+                s.y = math.max(s.y, math.abs(b.y + b.h / 2 - a.y - a.h / 2))
+                s.w, s.h = math.max(s.w, math.abs(b.w - a.w)), math.max(s.h, math.abs(b.h - a.h))
+                s.r = math.max(s.r, math.abs(b.r - a.r))
+            end
+        end
+    until os.clock() >= limit
+    for g, s in pairs(span) do
+        if s.w > 3 or s.h > 3 then moving[g] = { axis = s.w >= s.h and "x" or "y", fill = true }
+        elseif s.x > 3 or s.y > 3 then moving[g] = { axis = s.x >= s.y and "x" or "y" }
+        elseif s.r > 3 then moving[g] = { axis = "r" } end
+    end
+    for g in pairs(moving) do -- quem anda junto com o pai nao conta
+        local up = g.Parent
+        while up and up:IsA("GuiObject") do
+            if moving[up] and not moving[up].fill then moving[g] = nil; break end
+            up = up.Parent
+        end
+    end
+    return moving
+end
+
+function Act.span(g, axis)
+    local r = Act.rect(g)
+    if axis == "x" then return r.x, r.x + r.w, r.y, r.y + r.h end
+    return r.y, r.y + r.h, r.x, r.x + r.w
+end
+
+-- A faixa certa para um marcador: cruza o caminho dele, e menor que a barra e e verde ou tem nome de alvo. Sem isso, so serve
+-- se houver uma unica faixa possivel.
+function Act.zoneFor(m, how, items)
+    local cands, track = {}, 0
+    if how.axis == "r" then
+        for _, g in ipairs(items) do
+            if g ~= m and Act.zoneScore(g) >= 2 and (g.Rotation or 0) ~= 0 then return g, 360 end
+        end
+        return nil
+    end
+    local mlo, mhi, clo, chi = Act.span(m, how.axis)
+    local up = m.Parent
+    if up and up:IsA("GuiObject") then local a, b = Act.span(up, how.axis); track = b - a end
+    for _, g in ipairs(items) do
+        if g ~= m and not g:IsDescendantOf(m) then
+            local lo, hi, glo, ghi = Act.span(g, how.axis)
+            if glo < chi and ghi > clo then
+                track = math.max(track, hi - lo)
+                if not m:IsDescendantOf(g) and hi - lo >= 4 then
+                    table.insert(cands, { g = g, size = hi - lo, score = Act.zoneScore(g), text = g:IsA("TextLabel") and g.Text ~= "" })
+                end
+            end
+        end
+    end
+    local best, plain, count = nil, nil, 0
+    for _, c in ipairs(cands) do
+        if c.size < track * 0.75 then
+            if c.score >= 2 and (not best or c.score > best.score or c.score == best.score and c.size < best.size) then best = c end
+            if c.score < 2 and not c.text and not c.g:IsA("GuiButton") and c.size > (how.fill and 0 or mhi - mlo) then plain, count = c, count + 1 end
+        end
+    end
+    best = best or count == 1 and plain or nil
+    return best and best.g, track
+end
+
+function Act.value(m, how)
+    if how.axis == "r" then return m.Rotation or 0 end
+    local lo, hi = Act.span(m, how.axis)
+    if not how.fill then return (lo + hi) / 2 end
+    if how.from == nil and how.lo and (lo ~= how.lo or hi ~= how.hi) then how.from = math.abs(lo - how.lo) < math.abs(hi - how.hi) and "hi" or "lo" end
+    how.lo, how.hi = how.lo or lo, how.hi or hi
+    return how.from == "lo" and lo or hi -- a ponta que cresce
+end
+
+-- Marcador na faixa daqui a LEAD segundos, com folga das bordas.
+function Act.inZone(x, v, zone, how)
+    if how.axis == "r" then return math.abs((x + v * Act.LEAD - (zone.Rotation or 0) + 180) % 360 - 180) < 10 end
+    local lo, hi = Act.span(zone, how.axis)
+    local pad, at = (hi - lo) * 0.15, x + v * Act.LEAD
+    return at >= lo + pad and at <= hi - pad
+end
+
+------------------------------------------------------------------------------------------------
+-- Jeitos de apertar: tecla, funcao do botao ou (so com o mouse livre desligado) clique
+------------------------------------------------------------------------------------------------
+function Act.connected(g, names)
+    if type(getconnections) ~= "function" then return false end
+    for _, n in ipairs(names) do
+        local ok, conns = pcall(function() return getconnections(g[n]) end)
+        if ok and type(conns) == "table" then
+            for _, c in ipairs(conns) do if c.Function then return true end end
+        end
+    end
+    return false
+end
+
+function Act.fire(g, down)
+    local c = g.AbsolutePosition + g.AbsoluteSize / 2
+    local input = { UserInputType = Enum.UserInputType.MouseButton1, KeyCode = Enum.KeyCode.Unknown, Delta = Vector3.zero,
+        UserInputState = down and Enum.UserInputState.Begin or Enum.UserInputState.End, Position = Vector3.new(c.X, c.Y, 0) }
+    for _, n in ipairs(down and { "InputBegan", "MouseButton1Down" } or { "InputEnded", "MouseButton1Up", "MouseButton1Click", "Activated" }) do
+        local ok, conns = pcall(function() return getconnections(g[n]) end)
+        for _, k in ipairs(ok and type(conns) == "table" and conns or {}) do
+            if k.Function then
+                if n == "InputBegan" or n == "InputEnded" or n == "Activated" then task.spawn(k.Function, input, n == "Activated" and 1 or false)
+                else task.spawn(k.Function, c.X, c.Y) end
+            end
+        end
+    end
+end
+
+function Act.send(way, down)
+    if way.key then
+        VirtualInputManager:SendKeyEvent(down, Enum.KeyCode[way.key], false, game)
+    elseif way.gui then
+        Act.fire(way.gui, down)
+    else
+        local c = way.mouse.AbsolutePosition + way.mouse.AbsoluteSize / 2 + GuiService:GetGuiInset()
+        if down then VirtualInputManager:SendMouseMoveEvent(c.X, c.Y, game) end
+        VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, down, game, 0)
+    end
+end
+function Act.tap(way)
+    Act.send(way, true)
+    task.wait(0.03)
+    Act.send(way, false)
+end
+
+function Act.ways(s, guess)
+    local list, down = {}, { "InputBegan", "MouseButton1Down", "MouseButton1Click", "Activated" }
+    local function add(w) table.insert(list, w) end
+    for _, h in ipairs(s.hints) do
+        if h.key ~= "Mouse" and not list[1] then add({ key = h.key, name = "tecla " .. h.key }) end
+    end
+    local big
+    for _, g in ipairs(s.items) do
+        if g:IsA("GuiButton") and Logic.isSafeButton(Screen.buttonText(g)) and not CLOSE_WORDS[Logic.choice(Screen.buttonText(g))] and Act.connected(g, down) then
+            if not big or g.AbsoluteSize.X * g.AbsoluteSize.Y > big.AbsoluteSize.X * big.AbsoluteSize.Y then big = g end
+        end
+    end
+    if not big then -- painel inteiro que escuta o clique
+        for _, g in ipairs(s.items) do
+            if not g:IsA("GuiButton") and Act.connected(g, { "InputBegan" }) then big = g; break end
+        end
+    end
+    if big then add({ gui = big, name = "funcao de " .. big.Name }) end
+    if guess and (not list[1] or not list[1].key) then add({ key = "Space", name = "tecla Space" }) end
+    if not CONFIG.Farm.FreeMouse then add({ mouse = big or s.root, name = "clique" }) end
+    return list
+end
+
+-- Aparencia do painel sem os numeros que correm sozinhos: serve para saber se o aperto teve efeito.
+function Act.look(s)
+    local out, n = {}, 0
+    for _, g in ipairs(s.items) do
+        if g.Parent and Screen.isVisible(g) then
+            n += 1
+            local c = Act.color(g)
+            if c then table.insert(out, ("%d%d%d"):format(c.R * 9, c.G * 9, c.B * 9)) end
+            if (g:IsA("TextLabel") or g:IsA("TextButton")) and not string.find(g.Text, "^%s*%d+[%.,:]%d+%s*s?%s*$") then table.insert(out, g.Text) end
+        end
+    end
+    return n .. "|" .. table.concat(out, ",")
+end
+
+function Act.open(s)
+    return s.root.Parent ~= nil and Screen.isVisible(s.root) and Screen.onScreen(s.root)
+end
+function Act.going(s) return (s.loose and State.farming or Act.active()) and Act.open(s) end
+
+------------------------------------------------------------------------------------------------
+-- Um jogador para cada tipo. Devolvem o jeito que funcionou, ou nil.
+------------------------------------------------------------------------------------------------
+-- Apertar varias vezes ("LIFT (SPACE)"): cada batida usa um dos jeitos, entao o que o jogo aceitar conta.
+function Act.mash(s, open)
+    local ways, started, n = Act.ways(s, false), os.clock(), 0
+    if #ways == 0 then return nil end
+    while Act.running(s, open) and os.clock() - started < 20 do
+        n += 1
+        Act.tap(ways[(n - 1) % #ways + 1])
+        task.wait(Act.BEAT)
+    end
+    return not Act.running(s, open) and ways[1].name .. " x" .. n or nil
+end
+function Act.running(s, open)
+    if open then return State.farming and open() end
+    return Act.going(s)
+end
+
+-- Barra com marcador andando: aperta quando ele entra na faixa certa.
+function Act.timing(s, m, how, zone, track)
+    local ways, wi, blind, hits = Act.ways(s, true), 1, 0, 0
+    if #ways == 0 then return nil end
+    local started, x, at, v, ready = os.clock(), Act.value(m, how), os.clock(), 0, 0
+    while Act.going(s) and os.clock() - started < 40 do
+        task.wait()
+        local now, nx = os.clock(), Act.value(m, how)
+        if now > at then
+            local nv = (nx - x) / (now - at)
+            if math.abs(nx - x) < track * 0.3 then v = nv end -- salto de volta ao comeco nao e velocidade
+        end
+        x, at = nx, now
+        if not m.Parent or not zone.Parent or not Screen.isVisible(m) or not Screen.isVisible(zone) then
+            if hits > 0 then break end
+        elseif now >= ready and Act.inZone(x, v, zone, how) then
+            local look, speed, z0 = Act.look(s), v, Act.span(zone, how.axis == "r" and "x" or how.axis)
+            Act.tap(ways[wi])
+            local limit, jumped, px, pt = os.clock() + 0.3, false, Act.value(m, how), os.clock()
+            repeat
+                task.wait()
+                local qx, qt = Act.value(m, how), os.clock()
+                if math.abs(speed) > 20 and qt > pt then -- parou ou pulou sem estar na ponta da barra
+                    local step = math.abs(qx - px)
+                    jumped = jumped or step < math.abs(speed) * (qt - pt) * 0.2 or step > track * 0.3 and qt - pt < 0.1
+                end
+                px, pt = qx, qt
+            until os.clock() >= limit
+            if not Act.open(s) or jumped or Act.look(s) ~= look or z0 ~= Act.span(zone, how.axis == "r" and "x" or how.axis) then
+                hits, blind = hits + 1, 0
+                Act.touch()
+            else
+                blind += 1
+                if blind >= 2 then wi, blind = wi % #ways + 1, 0 end
+            end
+            x, at, ready = Act.value(m, how), os.clock(), os.clock() + 0.1
+        end
+    end
+    return hits > 0 and ("%s, %d acertos"):format(ways[wi].name, hits) or nil
+end
+
+-- Segurar: solta quando a barra que comecou a andar entra na faixa certa, enche, ou o painel some ou manda soltar.
+function Act.hold(s, explicit)
+    for _, way in ipairs(Act.ways(s, true)) do
+        if not Act.going(s) then break end
+        local look, started, why = Act.look(s), os.clock(), nil
+        Act.send(way, true)
+        local moving = Act.movers(s.items, 0.25)
+        local m, how, zone, track
+        for g, h in pairs(moving) do
+            local z, t = Act.zoneFor(g, h, s.items)
+            if z and (not zone or Act.zoneScore(z) > Act.zoneScore(zone)) then m, how, zone, track = g, h, z, t end
+            if not m then m, how = g, h end
+        end
+        local x, at, still = m and Act.value(m, how), os.clock(), os.clock()
+        while not why do
+            task.wait()
+            local now = os.clock()
+            if not Act.going(s) then why = "sumiu"
+            elseif now - started > 15 then why = "demorou"
+            elseif m and not zone and how.fill and now - still > 0.8 then why = "encheu"
+            elseif not m and now - started > (explicit and 4 or 1.2) and Act.look(s) == look then why = "nada" -- este jeito nao faz efeito
+            else
+                for _, h in ipairs(Act.hints(s)) do if h.how == "release" then why = "mandou soltar" end end
+            end
+            if m and m.Parent then
+                local nx = Act.value(m, how)
+                local v = now > at and (nx - x) / (now - at) or 0
+                if math.abs(nx - x) > 0.2 then still = now end
+                x, at = nx, now
+                if zone and zone.Parent and Act.inZone(x, v, zone, how) then why = "na faixa" end
+            end
+        end
+        Act.send(way, false)
+        if why ~= "nada" and why ~= "demorou" then
+            Act.touch()
+            task.wait(0.4)
+            return way.name .. ", " .. why
+        end
+    end
+    return nil
+end
+
+-- Manter o marcador no centro com esquerda e direita. Aprende o sentido se a primeira tentativa afastar.
+function Act.balance(s, m, how, zone, track, left, right)
+    local held, sign, bad, started, x, at = nil, 1, 0, os.clock(), Act.value(m, how), os.clock()
+    local v, since, from = 0, 0, 0
+    local function press(key)
+        if key == held then return end
+        if held then VirtualInputManager:SendKeyEvent(false, Enum.KeyCode[held], false, game) end
+        if key then VirtualInputManager:SendKeyEvent(true, Enum.KeyCode[key], false, game) end
+        held, since, from = key, os.clock(), v
+    end
+    while Act.going(s) and m.Parent and Screen.isVisible(m) and os.clock() - started < 40 do
+        task.wait()
+        local now, nx = os.clock(), Act.value(m, how)
+        if now > at then v = v * 0.5 + (nx - x) / (now - at) * 0.5 end
+        x, at = nx, now
+        local center
+        if zone and zone.Parent then local lo, hi = Act.span(zone, how.axis); center = (lo + hi) / 2
+        else local lo, hi = Act.span(m.Parent, how.axis); center = (lo + hi) / 2 end
+        local e = (x + v * 0.15 - center) / track
+        if held and now - since > 0.25 then
+            local push = held == left and -sign or sign -- para onde o marcador deveria acelerar
+            if (v - from) * push < 0 then bad += 1 else bad = math.max(0, bad - 1) end
+            if bad >= 3 then sign, bad = -sign, 0 end
+            since, from = now, v
+        end
+        local dir = e > 0.03 and -1 or e < -0.03 and 1 or 0
+        press(dir == 0 and nil or dir * sign < 0 and left or right)
+        if now - started > 1 then Act.touch() end
+    end
+    press(nil)
+    return not Act.open(s) and left .. "/" .. right or nil
+end
+
+-- Alvos sem texto (circulos vermelhos que ficam verdes): aperta um por um ate mudarem ou sumirem.
+function Act.targets(s)
+    local groups = {}
+    for _, g in ipairs(s.items) do
+        if g:IsA("GuiButton") and Screen.buttonText(g) == "" then
+            local z = g.AbsoluteSize
+            if z.X >= 12 and z.X <= 220 and z.X / z.Y > 0.6 and z.X / z.Y < 1.6 then
+                groups[g.Parent] = groups[g.Parent] or {}
+                table.insert(groups[g.Parent], g)
+            end
+        end
+    end
+    local asked = false
+    for _, g in ipairs(s.items) do
+        if (g:IsA("TextLabel") or g:IsA("TextButton")) and g.Text ~= "" then
+            local t = " " .. Logic.fold(g.Text) .. " "
+            if not Logic.isSafeButton(g.Text) then return nil end -- painel de loja ou giro
+            for _, w in ipairs({ "click", "clique", "tap", "toque", "circle", "circulo", "target", "alvo" }) do asked = asked or string.find(t, w, 1, true) ~= nil end
+        end
+    end
+    for box, list in pairs(groups) do
+        local red, size = 0, list[1].AbsoluteSize.X
+        for _, g in ipairs(list) do
+            if Act.isRed(g) then red += 1 end
+            if math.abs(g.AbsoluteSize.X - size) > size * 0.4 then red = -99 end
+        end
+        if red >= 0 and (red >= 1 and red >= #list * 0.4 or asked and red + #list >= 2) then return box end
+    end
+    return nil
+end
+function Act.tapAll(s, box)
+    local tries, hit, started, idle = setmetatable({}, { __mode = "k" }), 0, os.clock(), os.clock()
+    while Act.going(s) and os.clock() - started < 60 and os.clock() - idle < 3 do
+        for _, g in ipairs(box:GetChildren()) do
+            if g:IsA("GuiButton") and Screen.buttonText(g) == "" and g.Visible and Screen.isVisible(g) and not Act.isGreen(g) and (tries[g] or 0) < 4 then
+                tries[g], hit, idle = (tries[g] or 0) + 1, hit + 1, os.clock()
+                local way = not Act.connected(g, { "InputBegan", "MouseButton1Down", "MouseButton1Click", "Activated" }) and not CONFIG.Farm.FreeMouse and { mouse = g } or { gui = g }
+                Act.tap(way)
+            end
+        end
+        task.wait(0.05)
+    end
+    return hit > 0 and ("%d alvos"):format(hit) or nil
+end
+
+-- Letras que o jogo manda apertar, da esquerda para a direita.
+function Act.keys(s)
+    local started, n = os.clock(), 0
+    while Act.going(s) and os.clock() - started < 30 do
+        local list = {}
+        for _, h in ipairs(Act.hints(s)) do if h.alone and h.key ~= "Mouse" and not Act.isGreen(h.gui) then table.insert(list, h) end end
+        if #list == 0 then break end
+        table.sort(list, function(a, b) return a.gui.AbsolutePosition.X < b.gui.AbsolutePosition.X end)
+        Act.tap({ key = list[1].key })
+        n += 1
+        task.wait(0.15)
+    end
+    return n > 0 and n .. " teclas" or nil
+end
+
+------------------------------------------------------------------------------------------------
+-- Escolher o tipo e jogar
+------------------------------------------------------------------------------------------------
+function Act.hints(s)
+    local list = {}
+    for _, g in ipairs(s.items) do
+        if (g:IsA("TextLabel") or g:IsA("TextButton")) and g.Text ~= "" and #g.Text < 120 and Screen.isVisible(g) then
+            local key, how, alone = Logic.keyHint(g.Text)
+            local word, digit = Logic.choice(g.Text)
+            if key and not digit and not MOVE_WORDS[word] then table.insert(list, { gui = g, key = key, how = how, alone = alone }) end
+        end
+    end
+    return list
+end
+
+-- Painel que o hub deve deixar quieto: conversa, loja, giro.
+function Act.mine(s)
+    for _, g in ipairs(s.items) do
+        if g:IsA("GuiButton") then
+            local text = Screen.buttonText(g)
+            local word, digit = Logic.choice(text)
+            if digit or MOVE_WORDS[word] or not Logic.isSafeButton(text) or CLOSE_WORDS[word] or Quest.pickWord({ { word = word, text = text, gui = g } }, ACCEPT_WORDS) then return false end
+        end
+    end
+    return true
+end
+
+-- Devolve o tipo e a funcao que joga.
+function Act.kind(s)
+    s.hints = Act.hints(s)
+    local words, keys = "", {}
+    for _, g in ipairs(s.items) do if (g:IsA("TextLabel") or g:IsA("TextButton")) and g.Text ~= "" then words ..= " " .. Logic.fold(g.Text) end end
+    for _, h in ipairs(s.hints) do keys[h.key] = h end
+    local box = Act.targets(s)
+    if box then return "alvos", function() return Act.tapAll(s, box) end end
+
+    local moving = Act.movers(s.items, 0.3)
+    local m, how, zone, track, any
+    for g, h in pairs(moving) do
+        local z, t = Act.zoneFor(g, h, s.items)
+        if z and (not zone or Act.zoneScore(z) > Act.zoneScore(zone)) then m, how, zone, track = g, h, z, t end
+        any = any or g
+    end
+    local sides = keys.A and keys.D and { "A", "D" } or (keys.Left and keys.Right) and { "Left", "Right" } or nil
+    local steady = string.find(words, "balanc", 1, true) or string.find(words, "equilib", 1, true) or string.find(words, "centrado", 1, true)
+        or string.find(words, "centered", 1, true) or string.find(words, "steady", 1, true)
+    if (sides or steady) and (m or any) then
+        m, how = m or any, how or moving[any]
+        local lo, hi = Act.span(m.Parent, how.axis == "y" and "y" or "x")
+        return "equilibrio", function() return Act.balance(s, m, how, zone, math.max(track or 0, hi - lo, 1), sides and sides[1] or "A", sides and sides[2] or "D") end
+    end
+    local holdHint
+    for _, h in ipairs(s.hints) do holdHint = holdHint or h.how == "hold" and h end
+    if holdHint then return "segurar", function() return Act.hold(s, true) end end
+    if zone then return "tempo certo", function() return Act.timing(s, m, how, zone, track) end end
+    for _, g in ipairs(s.items) do -- faixa verde parada, esperando o jogador segurar para a barra encher
+        if Act.zoneScore(g) >= 2 and not g:IsA("TextLabel") and #Act.ways(s, false) > 0 and g.Parent and g.Parent:IsA("GuiObject") and #g.Parent:GetChildren() >= 2 then
+            return "clicar e soltar", function() return Act.hold(s, false) end
+        end
+    end
+    local alone = 0
+    for _, h in ipairs(s.hints) do if h.alone and h.key ~= "Mouse" then alone += 1 end end
+    if alone > 0 and alone == #s.hints then return "teclas", function() return Act.keys(s) end end
+    if s.hints[1] then return "apertar", function() return Act.mash(s) end end
+    return nil
+end
+
+-- Descreve um painel para o relatorio.
+function Act.describe(s)
+    local out = {}
+    for _, g in ipairs(s.items) do
+        if #out >= 30 then break end
+        local r, c = Act.rect(g), Act.color(g)
+        local text = (g:IsA("TextLabel") or g:IsA("TextButton")) and g.Text or ""
+        table.insert(out, ("  %s %s%s %d,%d %dx%d%s"):format(g.ClassName, g.Name, text ~= "" and " '" .. string.sub(text, 1, 60) .. "'" or "", r.x, r.y, r.w, r.h,
+            c and (" cor %d,%d,%d"):format(c.R * 255, c.G * 255, c.B * 255) or ""))
+    end
+    return out
+end
+function Act.note(title, lines)
+    local t = State.tracked
+    local id = (t and t.key or "?") .. "/" .. title
+    if Act.noted[id] then return end
+    Act.noted[id] = true
+    if #Act.notes >= 6 then table.remove(Act.notes, 1) end
+    table.insert(Act.notes, { title = ("%s | etapa: %s"):format(title, t and t.text or "?"), lines = lines })
+    if Store.available then
+        local out = {}
+        for _, n in ipairs(Act.notes) do table.insert(out, n.title .. "\n" .. table.concat(n.lines, "\n")) end
+        pcall(writefile, Store.dir .. "/etapas.txt", table.concat(out, "\n\n"))
+    end
+end
+
+function Act.play(kind, fn, where)
+    if not Move.goal then Move.stay() end
+    Act.busy, State.status, State.hint = true, "Fazendo a etapa: " .. kind, nil
+    local ok, result = pcall(fn)
+    Act.busy = false
+    Move.stop()
+    if not ok then warn("[Grimoires Hub] minijogo: " .. tostring(result)); result = nil end
+    if result then Act.touch(); Act.done = os.clock() end
+    table.insert(Act.log, ("%s em '%s': %s"):format(kind, where, result or "sem efeito"))
+    if #Act.log > 10 then table.remove(Act.log, 1) end
+    return result
+end
+
+function Act.tick()
+    if not State.farming or Act.busy then return end
+    if Act.active() then
+        for _, s in ipairs(Act.scenes()) do if Act.try(s) then return end end
+    end
+    for _, c in ipairs(Screen.choices()) do -- "LIFT  (SPACE)" num botao que ja estava na tela
+        if Quest.isSceneButton(c) and not Quest.isCut(c) and (Act.tried[c.gui] or 0) < 3 then
+            local _, how = Logic.keyHint(c.text)
+            local s = { root = c.gui, items = { c.gui }, loose = true, hints = { { key = "Space", how = how, gui = c.gui } } }
+            Quest.scene, State.lastChoice = nil, c.text
+            Act.tried[c.gui] = (Act.tried[c.gui] or 0) + 1
+            local won = Act.play(how == "hold" and "segurar" or "apertar", function()
+                if how == "hold" then return Act.hold(s, true) end
+                return Act.mash(s, function() return c.gui.Parent ~= nil and Screen.isVisible(c.gui) and Screen.onScreen(c.gui) and Logic.choice(Screen.buttonText(c.gui)) == c.word end)
+            end, c.text)
+            if won then Act.tried[c.gui] = nil end
+            return
+        end
+    end
+end
+
+-- Joga o painel, se o tipo for conhecido. O que nao for conhecido vai para o relatorio.
+function Act.try(s)
+    if (Act.tried[s.root] or 0) >= 4 or not Act.mine(s) then return false end
+    local kind, fn = Act.kind(s)
+    if fn then
+        Act.tried[s.root] = (Act.tried[s.root] or 0) + 1
+        if Act.play(kind, fn, s.root.Name) then
+            Act.tried[s.root] = nil
+        else
+            Act.note("minijogo sem efeito (" .. kind .. ") em " .. s.root.Name, Act.describe(s))
+            if CONFIG.Farm.FreeMouse then State.hint = "Esse minijogo não respondeu à tecla nem ao botão. Se ele só aceita clique, desligue Mouse livre em Início nesta etapa." end
+        end
+        return true
+    end
+    Act.since[s.root] = Act.since[s.root] or os.clock()
+    if State.tracked and State.tracked.kind == "other" and #s.items >= 3 and os.clock() - Act.since[s.root] > 3 then
+        Act.note("painel que o hub nao conhece: " .. s.root.Name, Act.describe(s))
+    end
+    return false
 end
 
 ------------------------------------------------------------------------------------------------
@@ -2118,7 +2857,7 @@ end
 function Combat.fight(target, maxTime, alive, probe)
     local started, lastHp, last = os.clock(), target.hum.Health, os.clock()
     local lastHit, nextHit, farSince, attacked = os.clock(), 0, os.clock(), false
-    local result = "parado"
+    local result, boss = "parado", World.isBoss(target.model)
     Combat.mastery = nil
     State.hint = nil
     while alive() do
@@ -2145,6 +2884,7 @@ function Combat.fight(target, maxTime, alive, probe)
             if os.clock() >= nextHit then
                 nextHit, attacked = os.clock() + CONFIG.Combat.Interval, true
                 Combat.hit(target)
+                if boss then State.bossFight = { hum = target.hum, model = target.model, pos = target.root.Position, at = os.clock() } end
             end
             Combat.skills(dist, target)
         else
@@ -2266,6 +3006,59 @@ function Farm.rest(hum, root)
         end
         task.wait(0.3)
     end
+end
+
+-- Bau do boss que acabou de cair: espera uns segundos por ele, abre e volta para a missao. Se ele demorar, abre quando aparecer.
+function Farm.bossChest(root)
+    -- a etapa costuma mudar no mesmo instante em que o boss morre, entao a morte e conferida aqui e nao dentro da luta
+    local f = State.bossFight
+    if f and os.clock() - f.at < 90 and (f.hum.Health <= 0 or not f.model.Parent) then
+        State.bossFight = nil
+        State.bossKill = { pos = f.pos, at = os.clock(), since = f.at, name = f.model.Name, skip = {}, tries = 0 }
+    elseif f and os.clock() - f.at > 15 then
+        State.bossFight = nil
+    end
+    local k = State.bossKill
+    if not k then return false end
+    if not CONFIG.Farm.BossChests or os.clock() - k.at > 90 or k.tries >= 3 then State.bossKill = nil; return false end
+    local inst, list = World.bossChest(k.pos, k.since, k.skip)
+    if not inst then
+        if os.clock() - k.at > 5 then return false end
+        State.status = "Esperando o baú de " .. k.name
+        task.wait(0.2)
+        return true
+    end
+    local pos = list == World.chests and World.partPos(inst) or World.promptPos(inst)
+    if (pos - root.Position).Magnitude > 500 then State.bossKill = nil; return false end
+    State.status, State.hint, k.tries = "Abrindo o baú de " .. k.name, nil, k.tries + 1
+    local alive = Farm.alive
+    if not Move.to(pos, list == World.chests and 2 or 5, alive) then return true end
+    Move.stay()
+    local function left(seconds) -- abriu: o bau sumiu ou parou de aceitar
+        local limit = os.clock() + seconds
+        while alive() and os.clock() < limit do
+            if not inst.Parent or not inst:IsDescendantOf(workspace) or list == World.prompts and not inst.Enabled then return true end
+            task.wait(0.1)
+        end
+        return false
+    end
+    local opened
+    if list == World.prompts then
+        Input.prompt(inst)
+        opened = left(2)
+        if not opened and (inst.HoldDuration or 0) > 0 then Input.hold(inst); opened = left(2) end
+    elseif list == World.clicks then
+        if type(fireclickdetector) == "function" then fireclickdetector(inst) end
+        opened = left(2)
+    else
+        opened = left(2)
+    end
+    k.note = ("%s em %s: %s"):format(k.name, inst:GetFullName(), opened and "abriu" or "não sei se abriu")
+    Move.stop()
+    table.insert(State.chestLog, k.note)
+    if #State.chestLog > 6 then table.remove(State.chestLog, 1) end
+    if opened then State.chests += 1; State.bossKill = nil else k.skip[inst] = k.tries >= 2 or nil end
+    return true
 end
 
 function Farm.loot(pos)
@@ -2688,8 +3481,31 @@ function Track.object(obj, skip)
 end
 
 -- Encontrar, libertar, coletar etc.: vai ate o marcador, luta com quem estiver em cima e usa o botao de interagir.
+-- Objeto clicavel no ponto da missao ou citado no texto dela.
+function Track.clickAt(obj, skip)
+    local at, best, bestD = Quest.target(obj), nil, nil
+    for click in pairs(World.clicks) do
+        local p = not skip[click] and World.promptPos(click)
+        local model = p and click:FindFirstAncestorOfClass("Model")
+        local cited = model and model ~= workspace and Logic.hasWords(obj.text, model.Name)
+        local d = p and at and (p - at).Magnitude
+        if p and (cited or d and d <= 20) and (not best or (d or 0) < bestD) then best, bestD = click, d or 0 end
+    end
+    return best
+end
+
 function Track.other(obj)
     local alive = Track.alive(obj)
+    local function progress() return Track.changed(obj) or State.tracked ~= nil and (State.tracked.cur or 0) > (obj.cur or 0) end
+    local function settled(seconds) -- espera a etapa andar; um minijogo aberto conta como tempo parado
+        local limit = os.clock() + seconds
+        while Farm.alive() and os.clock() < limit do
+            if progress() then return true end
+            if Act.busy then limit = math.max(limit, os.clock() + 2) end
+            task.wait(0.15)
+        end
+        return false
+    end
     State.status = "Indo até a missão"
     local tried = Track.prompts[obj.key] or {}
     Track.prompts[obj.key] = tried
@@ -2711,19 +3527,65 @@ function Track.other(obj)
         Track.hit(obj, near)
         return
     end
+    Act.touch()
+    local ok = false
     local prompt = target or Track.promptAt(obj, tried)
+    local click = not prompt and type(fireclickdetector) == "function" and Track.clickAt(obj, tried)
+    local at = Quest.target(obj)
     if prompt then
         tried[prompt] = true
         State.status = "Interagindo"
         if not Move.to(World.promptPos(prompt), 6, alive) then return end
-        local result = Quest.dialog(prompt, Farm.alive, function()
-            return Track.changed(obj) or State.tracked ~= nil and (State.tracked.cur or 0) > (obj.cur or 0)
-        end, 4)
-        if result == "done" then Track.fails[obj.key], State.hint = nil, nil end
+        ok = Quest.dialog(prompt, Farm.alive, progress, 4) == "done"
+        if not ok and Act.busy then ok = settled(2) end
+        if not ok and (prompt.HoldDuration or 0) > 0 and prompt.Parent and prompt.Enabled and alive() then
+            State.status = "Segurando"
+            Move.stay()
+            Input.hold(prompt)
+            ok = settled(2)
+            Move.stop()
+        end
+    elseif click then
+        tried[click] = true
+        State.status = "Clicando no objeto"
+        if not Move.to(World.promptPos(click), 6, alive) then return end
+        fireclickdetector(click)
+        Act.touch()
+        ok = settled(2.5)
+    elseif at and not tried.point then -- nada para apertar: talvez baste encostar no ponto exato
+        tried.point = true
+        State.status = "Indo até o ponto exato"
+        ok = Move.to(at, 1.5, alive) and settled(2.5)
+    elseif os.clock() - Act.done < 8 then -- acabou de passar num minijogo: espera a proxima parte
+        settled(3)
+        return
+    else
+        Act.note("etapa sem interacao conhecida", Track.around(at))
+        Track.forget(obj)
+        Track.fail(obj, "Não reconheci o que essa etapa pede. Guardei os detalhes no relatório: " .. obj.text)
         return
     end
-    Track.forget(obj)
-    Track.fail(obj, "Essa etapa talvez precise ser feita na mão: " .. obj.text)
+    if ok then Track.fails[obj.key], State.hint = nil, nil end
+end
+
+-- O que existe para interagir perto do ponto da missao, para o relatorio.
+function Track.around(at)
+    local out, _, _, root = {}, World.character()
+    at = at or root and root.Position
+    if not at then return out end
+    for _, list in ipairs({ World.prompts, World.clicks }) do
+        for inst in pairs(list) do
+            local p = World.promptPos(inst)
+            if p and (p - at).Magnitude < 60 and #out < 20 then
+                table.insert(out, ("  %s | %d st%s"):format(inst:GetFullName(), (p - at).Magnitude, list == World.prompts
+                    and (" | '%s' '%s' segurar %.1fs ligado %s"):format(inst.ObjectText, inst.ActionText, inst.HoldDuration, tostring(inst.Enabled)) or " | clicavel"))
+            end
+        end
+    end
+    for _, k in ipairs({ "QuestStepText", "QuestGuide", "QuestGuidePos", "QuestAlvo", "ActiveQuests" }) do
+        table.insert(out, "  " .. k .. " = " .. string.sub(tostring(LocalPlayer:GetAttribute(k)), 1, 300))
+    end
+    return out
 end
 
 -- Quem ameaca o protegido: mobs em volta dele e quem estiver em cima do jogador, o mais perto primeiro.
@@ -2863,6 +3725,8 @@ function Farm.step()
         Farm.wait(1)
         return
     end
+    if Act.busy then task.wait(0.1); return end
+    if not Combat.lowHealth(hum) and Farm.bossChest(root) then return end
     local targets, level = Quest.targets(), (Quest.level())
     local entry, best = Quest.best(level)
     local action, why = Logic.decide({
@@ -3037,6 +3901,32 @@ end
 
 -- Modulos do jogo com nome de missao, NPC, mob ou combate; dos que ja estao carregados, tambem o conteudo.
 -- E o que falta para o hub usar os dados do proprio jogo em vez de ler a tela.
+-- A missao atual dentro das tabelas do jogo (MainQuests, Missions...), para o relatorio dizer como cada etapa e descrita la.
+function Farm.questData()
+    local id = LocalPlayer:GetAttribute("CurrentQuest")
+    if type(id) ~= "string" or id == "" or type(getloadedmodules) ~= "function" then return nil end
+    local ok, list = pcall(getloadedmodules)
+    for _, m in ipairs(ok and list or {}) do
+        local n = string.lower(m.Name)
+        if string.find(n, "quest", 1, true) or string.find(n, "mission", 1, true) then
+            local loaded, value = pcall(require, m)
+            local function search(t, level)
+                if type(t) ~= "table" or level > 4 then return nil end
+                if rawget(t, id) ~= nil then return rawget(t, id) end
+                if rawget(t, "Id") == id or rawget(t, "ID") == id then return t end
+                for _, v in pairs(t) do
+                    local found = search(v, level + 1)
+                    if found then return found end
+                end
+                return nil
+            end
+            local found = loaded and search(value, 1)
+            if found then return m.Name .. " " .. id .. " = " .. Logic.dump(found, 6, 2500) end
+        end
+    end
+    return nil
+end
+
 function Farm.gameData()
     local names, data, loaded = {}, {}, {}
     if type(getloadedmodules) == "function" then
@@ -3171,6 +4061,14 @@ function Farm.report()
         tostring(LocalPlayer:GetAttribute(NAMES.QuestText)), tostring(LocalPlayer:GetAttribute("QuestGuide")),
         escort and ("%s, raio %s, posicao %s"):format(tostring(escort.name), tostring(escort.radius), tostring(escort.pos)) or "nenhuma")
     add("Escolhas apertadas: %s", #Input.log > 0 and table.concat(Input.log, " | ") or "nenhuma")
+    section("Etapas que nao sao de matar", Act.log, 10)
+    for _, n in ipairs(Act.notes) do
+        table.insert(out, n.title)
+        for i = 1, math.min(#n.lines, 30) do table.insert(out, n.lines[i]) end
+    end
+    local quest = Farm.questData()
+    if quest then add("Missao atual nos dados do jogo: %s", quest) end
+    section("Baus de boss", State.chestLog, 6)
     section("Teste das posicoes", Combat.log, 16)
     if #Spy.lines > 0 then section("Pedidos gravados no ataque manual", Spy.lines, 60) end
 
@@ -3777,6 +4675,7 @@ function UI.build()
         task.delay(4, function() b.Text = "Copiar relatório" end)
     end)
     local other = card(extras, "Outros")
+    toggle(other, "Abrir baú de boss", "Depois de matar o boss, abre o baú e volta à missão", CONFIG.Farm, "BossChests")
     toggle(other, "Abrir baús perto do abate", "Não faz parte das missões", CONFIG.Farm, "LootChests")
     toggle(other, "Anti-AFK", "Evita cair por inatividade", CONFIG.Safety, "AntiAfk")
 
@@ -3878,6 +4777,8 @@ every(0.4, "missao", function()
     Quest.tryRepeat()
     Quest.skipScene()
 end)
+every(0.4, "tela", Act.learn)
+every(0.15, "minijogo", Act.tick)
 every(2, "mapa", World.learn)
 every(0.5, "esp", Esp.tick)
 every(5, "config", Store.save)
@@ -3914,7 +4815,7 @@ end)
 
 env.__GrimoiresHub = {
     Version = VERSION, Unload = State.unload, Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, ROUTE = ROUTE },
+    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end
