@@ -1,8 +1,8 @@
-# Grimoires Hub v5 (Grimoires Era, Roblox)
+# Grimoires Hub v6 (Grimoires Era, Roblox)
 
 Autofarm em **um único arquivo Luau** para o [Grimoires Era](https://www.roblox.com/games/120299741604934) novo, lançado em outubro de 2026 (Place ID `120299741604934`). No jogo antigo de mesmo nome (Place ID `14115013144`) o farm não liga.
 
-> **Status:** a v4 rodou no jogo e mandou dois relatórios (22/12/2026, PlaceVersion 2762): 150 cliques, 0 acertos. A tecla do slot saca e também guarda, e a v4 apertava duas vezes, então a arma voltava para as costas. O segundo relatório trouxe a gravação do ataque manual, com o pedido de ataque do jogo e o jeito de saber se a arma está na mão. A v5 usa os dois e **ainda não foi testada dentro do jogo**, só numa simulação feita por este projeto.
+> **Status:** a v5 rodou no jogo e os golpes tiraram vida dos mobs, segundo o Pedro (22/12/2026). A v6 mantém o mesmo golpe e muda o jeito de lutar: cola no mob, só usa M1, não foge por vida baixa e volta quando morre. **Essas mudanças ainda não foram testadas dentro do jogo**, só numa simulação feita por este projeto.
 
 ![HUD](docs/hud.png)
 
@@ -18,7 +18,7 @@ Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua)
 
 1. Em **Início > Como se mover**, escolha **Voar** ou **Andar**.
 2. Em **Início > O que fazer**, escolha **Por nível** (missões repetíveis, melhor para XP) ou **Missão atual** (a história rastreada no jogo).
-3. Aperte **INICIAR FARM** ou F6. Na primeira luta voando, se a posição em cima do mob não acertar bem, o hub testa outras por uns 30 segundos; é normal ele mudar de lugar.
+3. Aperte **INICIAR FARM** ou F6.
 4. O botão **–** minimiza para uma bolinha arrastável. Toque nela para reabrir.
 
 | Tecla | O que faz |
@@ -37,9 +37,9 @@ Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua)
 - **Só mobs:** mata os mobs marcados, sem missão.
 - **Ataque:** usa o slot 2 (grimório) e manda o mesmo pedido de ataque que o jogo manda no seu clique. Se ele não acertar em posição nenhuma, passa a clicar com o mouse. Conta um acerto quando a sua maestria sobe, porque ela sobe o mesmo número do seu dano. Assim o dano de outros jogadores não engana o hub.
 - **Arma na mão:** só aperta a tecla do slot quando o personagem está sem o grimório na mão, então ela nunca guarda a arma.
-- **Melhor posição:** voando, começa em cima do mob, olhando para baixo. Se acertar pelo menos uma vez por segundo, fica nela; senão testa do lado, colado em cima e em pé, e escolhe a que mais acerta. O resultado fica salvo e aparece na aba **Combate**.
-- **Skills:** aperta Z, X, C e V logo que recarregam, olhando a barra de skills do jogo, e pula as trancadas pela maestria. E, B e G ficam desligadas no começo.
-- **Segurança:** olha a vida do personagem e a barra **VIDA** da tela e usa a menor. Abaixo de 30% foge dos mobs e espera a vida voltar; se apanhar no descanso, foge de novo. Para depois de 4 mortes em 5 minutos e nunca ataca jogadores nem moradores.
+- **Colado no mob:** voando, fica a uns 3 studs dele, por cima e olhando para baixo, e acompanha se ele andar. Só muda de posição se os golpes não acertarem: primeiro cola do lado, depois tenta de mais alto. Em **Combate > Voo** dá para escolher **Em cima** ou **Do lado**.
+- **Só M1:** bate sem parar, a cada 0,15 s. As skills começam desligadas; para usar, ligue **Combate > Usar skills**.
+- **Sem recuo:** luta até o mob ou você morrer. Se morrer, renasce, volta para a mesma missão e continua, sem limite de mortes. Quem quiser fugir com vida baixa ou parar depois de algumas mortes acha as duas opções em **Combate > Segurança**; 0 quer dizer nunca. O hub nunca ataca jogadores nem moradores.
 - **Extras:** marcadores (ESP), códigos, baús perto do abate, anti-AFK e limite de tempo.
 
 ## Movimento e risco de ban
@@ -82,7 +82,7 @@ Lida das placas em cima dos NPCs (`Quest 60~69 / Bandit Elite x10`), PlaceVersio
 
 - Se o servidor aceita o pedido de ataque vindo do hub em cada posição em volta do mob. O relatório mostra os acertos de cada uma.
 - O pedido das skills: na gravação só apareceu o golpe comum. Por enquanto elas saem pelas teclas. Para medir, use **Extras > Gravar meu ataque** e aperte Z e X durante os 12 segundos.
-- Como a missão da carroça avança (`Steps`, `Goal 4`) e se ela falha quando você se afasta para recuperar vida.
+- Como a missão da carroça avança (`Steps`, `Goal 4`) e se ela recomeça quando você morre.
 - As telas de **atributos** e de **giro de grimório**. Distribuir pontos e girar sozinho ficaram de fora até elas serem conhecidas.
 
 O texto copiado leva até 12 mil letras. O relatório inteiro fica em `GrimoiresHub/relatorio.txt`, na pasta do executor.

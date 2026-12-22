@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v5 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v6 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -20,7 +20,7 @@
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 5
+local VERSION = 6
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -64,16 +64,17 @@ local DEFAULT_CONFIG = {
         LootRadius = 30,
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
-    Move = { Mode = "Walk", FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Above", FlyHeight = 5, SprintKey = "None" },
+    Move = { Mode = "Walk", FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, SprintKey = "None" },
     Combat = {
-        Range = 7, Interval = 0.35,
+        Range = 7, Interval = 0.15,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
         Slot = "2",         -- "None" | "1" (arma) | "2" (grimorio: M1 e skills acertaram com ele no video)
         Best = "",          -- "slot/posicao" que mais acertou (salvo sozinho pela calibragem)
         Way = "Remote",     -- "Remote" (pedido de ataque do jogo) | "Click"; troca sozinho se um nao acertar em posicao nenhuma
-        Skills = true, SkillKeys = { Z = true, X = true, C = true, V = true }, SkillInterval = 1.5, SkillRange = 25,
+        Skills = false, SkillKeys = { Z = true, X = true, C = true, V = true }, SkillInterval = 1.5, SkillRange = 25,
     },
-    Safety = { RestBelow = 30, ResumeAt = 80, MaxDeaths = 4, StopAfterMin = 0, AntiAfk = true },
+    Safety = { RestBelow = 0, ResumeAt = 80, MaxDeaths = 0, -- RestBelow e MaxDeaths 0 = nunca
+        StopAfterMin = 0, AntiAfk = true },
     Esp = { Targets = false, Bosses = false, Givers = false, Distance = 600 },
     UI = { Scale = 1, StatusBar = true, Minimized = false },
     Codes = { Tried = {} },
@@ -474,6 +475,10 @@ function Store.load()
     if c.Rev < 5 then -- a v4 guardava a arma sozinha, entao a posicao que ela escolheu nao vale
         c.Combat.Best, c.Combat.Interval = "", DEFAULT_CONFIG.Combat.Interval
         if c.Combat.Slot == "Auto" then c.Combat.Slot = "2" end
+    end
+    if c.Rev < 6 then -- pedido do Pedro: colado no mob, so M1 sem parar, sem fugir por vida e sem parar por mortes
+        c.Move.FlyPosition, c.Combat.Best, c.Combat.Interval = "Glue", "", DEFAULT_CONFIG.Combat.Interval
+        c.Combat.Skills, c.Safety.RestBelow, c.Safety.MaxDeaths = false, 0, 0
     end
     c.Rev = VERSION
     return c
@@ -1734,17 +1739,25 @@ local SKILLS = { Z = true, X = true, C = true, V = true, E = true, B = true, G =
 Combat.STANCES = {
     Above = { name = "em cima do mob", offset = function() return Vector3.new(0, CONFIG.Move.FlyHeight, 0) end },
     Low = { name = "colado em cima do mob", offset = function() return Vector3.new(0, 3, 0) end },
+    Stick = { name = "colado do lado do mob", offset = function() return Move.side * 2.5 end },
     Side = { name = "do lado do mob", offset = function() return Move.side * 3.5 end },
     Upright = { name = "em cima do mob, em pé", upright = true, offset = function() return Vector3.new(0, 6, 0) end }, -- a da v2, que acertou no video
     Ground = { name = "no chão" },
+}
+
+local FLY_STANCES = {
+    Glue = { "Low", "Stick", "Above", "Upright" }, -- as duas ultimas so entram se colado nao acertar
+    Above = { "Above", "Side", "Low", "Upright" },
+    Side = { "Side", "Above", "Low", "Upright" },
 }
 
 -- Combinacoes de slot e posicao, da preferida para a ultima: "2/Above", "2/Side", ...
 function Combat.setups()
     local stances = { "Ground" }
     if CONFIG.Move.Mode == "Fly" then
-        stances = CONFIG.Move.FlyPosition == "Above" and { "Above", "Side", "Low", "Upright" } or { "Side", "Above", "Low", "Upright" }
-        if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, "Low")) end
+        stances = FLY_STANCES[CONFIG.Move.FlyPosition] or FLY_STANCES.Glue
+        stances = table.clone(stances)
+        if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, stances[1] == "Low" and "Above" or "Low")) end
         if not CONFIG.Combat.AutoStance then stances = { stances[1] } end
     end
     local out = {}
@@ -1962,6 +1975,7 @@ function Combat.hold(target, hum, root)
     return CONFIG.Combat.Range + 1
 end
 
+-- maxTime: segundos sem acertar para desistir do mob; acertando, luta ate um dos dois morrer.
 -- probe: mob que talvez nem possa apanhar. Se o ataque ja funcionou antes, desiste dele em vez de trocar o ataque.
 function Combat.fight(target, maxTime, alive, probe)
     local started, lastHp, last = os.clock(), target.hum.Health, os.clock()
@@ -2016,6 +2030,7 @@ function Combat.fight(target, maxTime, alive, probe)
         if gain and gain > 0 or dropped and (gain == nil or Combat.foreign > 30) then
             if not casting then sc.hits, sc.dry, lastHit = sc.hits + 1, nil, os.clock() end
             Combat.hits += 1
+            started = os.clock()
             if not Combat.armed(Combat.parts(id)) then Combat.hitAt = os.clock() end
         elseif dist <= reach and os.clock() - lastHit > (probe and Combat.hits > 0 and 4 or Combat.DRY) then
             if probe and Combat.hits > 0 then result = "imune"; break end
@@ -2077,7 +2092,7 @@ function Farm.onDeath()
     table.insert(State.deaths, now)
     while now - State.deaths[1] > 300 do table.remove(State.deaths, 1) end
     local e = State.quest and State.quest.entry
-    if e and e.boss then -- boss forte demais: volta para a missao comum por 15 min
+    if e and e.boss and CONFIG.Safety.MaxDeaths > 0 then -- boss forte demais: volta para a missao comum por 15 min
         State.entryDeaths[e.id] = (State.entryDeaths[e.id] or 0) + 1
         if State.entryDeaths[e.id] >= 2 then
             State.blocked[e.id], State.entryDeaths[e.id], State.quest = now + 900, 0, nil
@@ -3540,13 +3555,13 @@ function UI.build()
     slider(sk, "Pausa mínima entre usos da skill", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
-    choice(fly, "Posição", { { "Above", "Em cima do mob" }, { "Side", "Do lado do mob" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
+    choice(fly, "Posição", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
     slider(fly, "Velocidade do voo", CONFIG.Move, "FlySpeed", 20, 120, 5, " st/s")
     slider(fly, "Altura em cima do mob", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
     local safe = card(combat, "Segurança")
-    slider(safe, "Fugir com vida abaixo de", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
+    slider(safe, "Fugir com vida abaixo de (0 = nunca)", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
     slider(safe, "Voltar com vida em", CONFIG.Safety, "ResumeAt", 30, 100, 5, "%")
-    slider(safe, "Parar após mortes em 5 min", CONFIG.Safety, "MaxDeaths", 0, 10, 1, "")
+    slider(safe, "Parar após mortes em 5 min (0 = nunca)", CONFIG.Safety, "MaxDeaths", 0, 10, 1, "")
 
     ---------------- Visual ----------------
     local visual = tab("Visual")

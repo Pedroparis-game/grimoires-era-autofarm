@@ -10,16 +10,17 @@ print = realPrint
 local HUB = "GrimoiresHub/config.json"
 
 -- config salva quebrada ou com tipos errados nao pode derrubar o hub
-SIM.files[HUB] = '{"Combat":{"Range":"dez","Interval":0.3},"Farm":{"Mode":"Auto"},"Safety":{"RestBelow":45},"Move":{"FlyPosition":"Side"},"Lixo":1}'
+SIM.files[HUB] = '{"Combat":{"Range":"dez","Interval":0.3},"Farm":{"Mode":"Auto"},"Safety":{"RestBelow":45,"ResumeAt":65},"Move":{"FlyPosition":"Side"},"Lixo":1}'
 SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
 local L = T.Logic
 check("config: tipo errado volta ao padrao", C.Combat.Range == 7, C.Combat.Range)
-check("config: valor valido e mantido", C.Safety.RestBelow == 45, C.Safety.RestBelow)
-check("config da v3: ritmo e posicao antigos sao corrigidos", C.Combat.Interval == 0.35 and C.Combat.Slot == "2" and C.Move.FlyPosition == "Above" and C.Rev == 5)
-C.Safety.RestBelow = 30
+check("config: valor valido e mantido", C.Farm.Mode == "Auto" and C.Safety.ResumeAt == 65, C.Safety.ResumeAt)
+check("config antiga: passa a colar no mob, so com M1, sem recuar e sem parar", C.Combat.Interval == 0.15 and C.Combat.Slot == "2" and C.Move.FlyPosition == "Glue"
+    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 6)
+C.Safety.RestBelow, C.Safety.ResumeAt, C.Safety.MaxDeaths = 30, 80, 4 -- opcoes que continuam na tela
 check("config: chave desconhecida some", C.Lixo == nil)
 
 -- logica pura
@@ -84,10 +85,11 @@ U.bubble.InputBegan:Fire(pos("MouseButton1", 40, 240))
 UIS.InputEnded:Fire(pos("MouseButton1", 41, 240))
 check("hud: tocar na bolinha reabre", U.window.Visible and not U.bubble.Visible)
 press(U.controls["Usar skills"])
-check("hud: interruptor muda a config", C.Combat.Skills == false)
+check("hud: interruptor muda a config", C.Combat.Skills == true)
 local offColor = U.controls["Usar skills"].BackgroundColor3
 press(U.controls["Usar skills"])
 check("hud: interruptor muda de cor", U.controls["Usar skills"].BackgroundColor3 ~= offColor)
+C.Combat.Skills = true
 check("hud: so a opcao escolhida fica marcada", U.controls["Modo/Auto"].BackgroundTransparency == 0 and U.controls["Modo/Mobs"].BackgroundTransparency == 1)
 U.controls["Alcance do golpe"].AbsolutePosition, U.controls["Alcance do golpe"].AbsoluteSize = Vector2.new(0, 0), Vector2.new(160, 6)
 U.controls["Alcance do golpe"].InputBegan:Fire(pos("MouseButton1", 160, 2))

@@ -136,6 +136,7 @@ do
     attack.Name, attack.Parent = "Attack", combat
     INST[attack].extra.FireServer = function(_, ...)
         F.fired = (F.fired or 0) + 1
+        if F.onSwing then F.onSwing() end
         F.args = math.max(F.args or 0, select("#", ...))
         if not F.deaf then swing() end
     end
@@ -159,6 +160,10 @@ service("RunService").Heartbeat:Connect(function(dt)
         if d.at and SIM.time - d.at > 8 then d.hum.Health = math.min(d.hp, d.hum.Health + d.hp * 0.01 * dt) end
     end
     F.hp = math.clamp(F.hp + (near and -F.dps or 60) * dt, 0, 1700)
+    if F.hp <= 0 and F.mortal and human().Health > 0 then -- morreu: renasce longe, com a arma guardada
+        F.hp, F.slot, F.deaths = 1700, nil, (F.deaths or 0) + 1
+        human().Health = 0
+    end
     lowest = math.min(lowest, F.hp)
     health.Text = F.hp >= 1000 and ("%.1fk / 1.7k"):format(F.hp / 1000) or ("%d / 1.7k"):format(F.hp)
 end)
@@ -198,7 +203,47 @@ health.Text = "20 / 1.7k"
 check("vida: vale a barra da tela quando ela e menor", T.World.health(human()) < 0.02, T.World.health(human()))
 check("barra Mastery certa, nao o cadeado da skill", T.Screen.value("Mastery", "Bar") == "1,000/1,279", T.Screen.value("Mastery", "Bar"))
 
--- 1) a cena do relatorio: boss a uns 900 studs, vida so na barra, dano que obriga a fugir
+-- 0) o pedido da v6, com a config de fabrica: colado, so M1 sem parar, sem fugir; morreu, volta
+local glued, slow, lastFire, fires, swings = 0, 0, nil, 0, 0
+F.dps, F.mortal = 140, true
+target = bossPos
+F.onKill = function(name, mine)
+    F.killed = name
+    if mine then goal(nil) end
+end
+F.onSwing = function()
+    swings += 1
+    if (bossPos() - root().Position).Magnitude <= 3.5 then glued += 1 end
+    if lastFire and SIM.time - lastFire < 5 then slow, fires = slow + SIM.time - lastFire, fires + 1 end
+    lastFire = SIM.time
+end
+local fled, t0 = false, SIM.time
+T.Farm.set(true)
+while not F.killed and SIM.time - t0 < 400 do
+    runSim(0.5)
+    local st = S.status
+    fled = fled or string.find(st, "ecupera", 1, true) ~= nil or string.find(st, "Fugindo", 1, true) ~= nil
+end
+check("morre, volta e termina de matar o boss", F.killed == "Rogue Mage" and F.deaths >= 2 and S.farming, ("%s mortes | %s | %.0f s | %s"):format(tostring(F.deaths), S.status, SIM.time - t0, tostring(S.hint)))
+check("nunca recua por vida baixa", not fled)
+check("colado: golpeia a ate 3,5 studs do mob", glued / swings > 0.95, glued .. "/" .. swings)
+check("spam de M1: varios golpes por segundo", fires > 50 and slow / fires < 0.25, slow / math.max(fires, 1))
+check("so M1: nenhuma skill", not W.keys.Z and not W.keys.X)
+check("saca a arma uma vez por vida", F.slots == F.deaths + 1, F.slots .. " | " .. F.deaths)
+T.Farm.set(false)
+F.onSwing, F.mortal, F.killed, F.slots, F.hits, F.down, F.hp, lowest = nil, false, nil, 0, 0, 0, 1700, 1700
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+boss = W.spawnMob("Rogue Mage", Vector3.new(700, 3, 560), 2924)
+wield(nil)
+runSim(4)
+root().CFrame, W.moveTarget = CFrame.new(Vector3.new(0, 3, 0)), nil
+goal("Defeat the Rogue Mage", bossPos)
+runSim(1)
+
+-- 1) as opcoes antigas continuam valendo: em cima, com skills e fugindo com 30% de vida
+C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = "Above", true, 30, 0.35
+T.Combat.recalibrate()
+-- a cena do relatorio: boss a uns 900 studs, vida so na barra, dano que obriga a fugir
 F.dps = 75
 target = bossPos
 F.onKill = function(name, mine)
@@ -210,7 +255,7 @@ runSim(4)
 check("vai direto ate o boss da missao", S.status == "Indo até Rogue Mage", S.status .. " | " .. tostring(S.hint))
 runSim(26)
 check("chega e tira vida", F.hits > 0, S.status .. " | " .. table.concat(T.Combat.log, " ; "))
-local fled, t0 = false, SIM.time
+fled, t0 = false, SIM.time
 while not F.killed and SIM.time - t0 < 400 do
     runSim(1)
     fled = fled or string.find(S.status, "ecupera", 1, true) ~= nil
