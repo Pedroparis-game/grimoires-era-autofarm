@@ -1,46 +1,46 @@
 --[[
-    Grimoires Hub v3 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v4 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
-    PUBLICADO nas wikis de fas (nao medido por este projeto): NPCs, niveis, mobs, quantidades, teclas
-    (M1, 2 = magia, Z X C V = skills, E = interagir, L = mapa, M = menu) e o botao "Repeat Quest".
-    VISTO num print do jogo (21/12/2026, "Release V0.4"): interface em portugues ("Fale com o Guardiao da
-    Estrada"), marcador "Mission 1452m" na bussola, barra "Nivel 60 . 3.7M / 4.1M", espada no slot 1, grimorio no 2.
-    VISTO em print e video da v2: dialogo com "2 CANCELAR" e "1 ACEITAR"; o mob "Bandit Scout" aparece como "Batedor Bandido
-    [Nv. 10]"; M1 e skills Z e X tiram vida com o slot 2; 1 m da tela = 1 stud; voando 6 studs acima do mob, de corpo
-    reto, boa parte dos golpes passa por cima dele.
-    DESCONHECIDO: remotes, pastas do Workspace, layout da GUI e posicoes. O hub nao chuta nada disso:
-    acha NPCs e mobs pelo nome, le a missao pelo texto da tela e aprende posicoes quando voce passa por perto.
+    MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
+      - Workspace.Npcs guarda os mobs; Workspace.NPCS.QuestGivers guarda quem da missao, com o Model "<mob> Quest Giver".
+      - A placa de cada um diz a missao: "Quest 60~69\nBandit Elite x10" ou "Boss Lv 26\nRogue Mage".
+      - Nivel: atributo PlayerLevel e leaderstats.Level (o atributo Level = 623 e outra coisa).
+      - NPCs, mobs e prompts chegam ao cliente mesmo a milhares de studs. Prompt de NPC: HumanoidRootPart.Interact.
+      - Bussola: "Mission 8m" com o mob a 8 studs. Dialogo: a funcao do botao funcionou (CUT, NEXT 1, ACCEPT 1).
+    MEDIDO no video da v2: a barra Mastery sobe o mesmo numero que o dano causado (28 por M1, uns 150 por skill), entao ela
+      diz se o golpe foi seu. Slot 2 e o grimorio. Cena de historia tem o botao "CUT (SPACE)".
+    DESCONHECIDO: remotes, modulos, atributos (pontos) e giro de grimorio.
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 3
--- GameId e PlaceId batem entre si num rastreador publico (dez/2026); o PlaceId tambem aparece nas wikis.
+local VERSION = 4
+-- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
+-- Nomes medidos no jogo, PlaceVersion 2762.
+local NAMES = { Mobs = "Npcs", Givers = "QuestGivers", GiverSuffix = " Quest Giver", Level = "PlayerLevel", Vitals = "Vitais", Mastery = "Mastery" }
 
 ------------------------------------------------------------------------------------------------
--- Rota de missoes. Fonte: grimoires-era.wiki e grimoireseras.wiki, consultadas em 21/12/2026.
--- count = nil quando a wiki nao informa. manual = passo que o hub nao faz (fica fora do automatico).
+-- Rota de missoes, medida nas placas dos NPCs (PlaceVersion 2762). World.readRoute le as placas de novo ao abrir, entao
+-- quantidade ou NPC que mudar numa atualizacao entra sozinho.
 ------------------------------------------------------------------------------------------------
 local ROUTE = {
-    { level = 1, giver = "Bandit Hunter", mobs = { "Bandit" }, count = 5 },
-    { level = 10, giver = "Road Warden", mobs = { "Bandit Scout" }, count = 6 },
-    { level = 16, giver = "Bandit Chief Hunter", mobs = { "Bandit Chief" }, count = 1, boss = true },
-    { level = 20, giver = "Caravan Guard", mobs = { "Bandit Brute", "Brutal Bandit" }, count = 6 },
-    { level = 26, giver = "Village Elder", mobs = { "Rogue Mage" }, count = 1, boss = true },
-    { level = 30, giver = "Grimoire Guardian", mobs = { "Grimoire Thief" }, count = 1, boss = true },
-    { level = 40, giver = "Kikawa Guard", mobs = { "Bandit Veteran" }, count = 7 },
-    { level = 46, giver = "Knight Recruiter", mobs = { "Bandit Warlord" }, count = 1, boss = true },
-    { level = 50, giver = "Capital Patrol", mobs = { "Bandit Raider" }, count = 8 },
-    { level = 60, giver = "Capital Gatekeeper", mobs = { "Bandit Elite" }, count = 8 },
-    { level = 70, giver = "Farmer", mobs = { "Boar" }, count = 5 },
-    { level = 80, giver = "Old Farmer", mobs = { "Boar Boss" }, count = 1, boss = true },
-    { level = 110, giver = "Ward Keeper", mobs = { "Corrupted Wizard" }, count = 6, manual = "pede 4 Iron Ore" },
-    { level = 150, giver = "Outpost Captain", mobs = { "Orc" } },
-    { level = 200, giver = "Veteran Captain", mobs = { "Orc King" }, count = 1, boss = true },
-    { level = 480, giver = "Frontier Guard", mobs = { "Corrupt Nobleman" }, count = 7 },
-    { level = 620, giver = "Mine Foreman", mobs = { "Earth Knight Captain" }, count = 1, boss = true },
+    { level = 1, top = 9, giver = "Bandit Hunter", model = "Bandit Quest Giver", mobs = { "Bandit" }, count = 7 },
+    { level = 10, top = 19, giver = "Road Warden", model = "Bandit Scout Quest Giver", mobs = { "Bandit Scout" }, count = 8 },
+    { level = 16, giver = "Bandit Chief Hunter", model = "Bandit Boss Quest Giver", mobs = { "Bandit Chief" }, count = 1, boss = true },
+    { level = 20, top = 29, giver = "Caravan Guard", model = "Bandit Brute Quest Giver", mobs = { "Bandit Brute" }, count = 8 },
+    { level = 26, giver = "Village Elder", model = "Rogue Mage Quest Giver", mobs = { "Rogue Mage" }, count = 1, boss = true },
+    { level = 30, top = 39, giver = "Apprentice Knight", model = "Bandit Mage Quest Giver", mobs = { "Bandit Mage" }, count = 9 },
+    { level = 40, top = 49, giver = "Kikawa Guard", model = "Bandit Veteran Quest Giver", mobs = { "Bandit Veteran" }, count = 9 },
+    { level = 46, giver = "Knight Recruiter", model = "Bandit Warlord Quest Giver", mobs = { "Bandit Warlord" }, count = 1, boss = true },
+    { level = 50, top = 59, giver = "Capital Patrol", model = "Bandit Raider Quest Giver", mobs = { "Bandit Raider" }, count = 10 },
+    { level = 60, top = 69, giver = "Capital Gatekeeper", model = "Bandit Elite Quest Giver", mobs = { "Bandit Elite" }, count = 10 },
+    { level = 70, top = 89, giver = "Farmer", model = "Boar Quest Giver", mobs = { "Boar" }, count = 7 },
+    { level = 80, giver = "Old Farmer", model = "Boar Boss Quest Giver", mobs = { "Boar Boss" }, count = 1, boss = true },
+    { level = 90, top = 149, giver = "Mage Warden", model = "Corrupted Wizard Quest Giver", mobs = { "Corrupted Wizard" }, count = 7 },
+    { level = 150, top = 269, giver = "Outpost Captain", model = "Orc Quest Giver", mobs = { "Orc" }, count = 7 },
+    { level = 200, giver = "Veteran Captain", model = "Orc King Quest Giver", mobs = { "Orc King" }, count = 1, boss = true },
 }
 for _, e in ipairs(ROUTE) do e.id = e.mobs[1] end
 
@@ -52,22 +52,23 @@ local DEFAULT_CONFIG = {
         Mode = "Auto",      -- "Auto" (missao pelo nivel) | "Current" (a missao que esta na tela) | "Mobs" (so mata)
         Mobs = {},          -- modo "Mobs": { ["Bandit"] = true }
         ExtraMobs = "",     -- nomes extras separados por virgula
-        SearchRadius = 300, -- ate onde procura o mob em volta do NPC ou do acampamento
         LootChests = true,
         LootRadius = 30,
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
-    Move = { Mode = "Walk", FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Side", FlyHeight = 6, SprintKey = "None" },
+    Move = { Mode = "Walk", FlyWhenStuck = true, FlySpeed = 60, FlyAltitude = 40, FlyPosition = "Above", FlyHeight = 5, SprintKey = "None" },
     Combat = {
-        Range = 7, Interval = 0.25, NoDamage = 5,
-        Slot = "Auto",      -- "Auto" (descobre) | "None" | "1" | "2" (2 = magia, segundo a wiki)
-        Plan = "",          -- metodo de ataque que ja tirou vida (salvo sozinho)
-        Skills = true, SkillKeys = { Z = true, X = true, C = true, V = true }, SkillInterval = 6, SkillRange = 25,
+        Range = 7, Interval = 0.2,
+        AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
+        Slot = "Auto",      -- "Auto" (2 e depois 1) | "None" | "1" (arma) | "2" (grimorio)
+        Best = "",          -- "slot/posicao" que mais acertou (salvo sozinho pela calibragem)
+        Skills = true, SkillKeys = { Z = true, X = true, C = true, V = true }, SkillInterval = 1.5, SkillRange = 25,
     },
     Safety = { RestBelow = 30, ResumeAt = 80, MaxDeaths = 4, StopAfterMin = 0, AntiAfk = true },
     Esp = { Targets = false, Bosses = false, Givers = false, Distance = 600 },
     UI = { Scale = 1, StatusBar = true, Minimized = false },
     Codes = { Tried = {} },
+    Rev = 0,                -- versao que gravou a config (Store.load ajusta valores antigos)
     Places = {},            -- [PlaceId] = { givers = { nome = {x,y,z} }, mobs = { nome = {x,y,z} } }
 }
 
@@ -279,7 +280,7 @@ end
 function Logic.pickQuest(route, level, o)
     local best
     for _, e in ipairs(route) do
-        if e.level <= level and not e.manual and (o.bosses or not e.boss) and (o.blocked[e.id] or 0) <= o.now
+        if e.level <= level and (o.bosses or not e.boss) and (o.blocked[e.id] or 0) <= o.now
             and (not o.known or o.known(e)) and (not best or e.level > best.level) then
             best = e
         end
@@ -302,7 +303,9 @@ function Logic.choice(text)
     local f = Logic.fold(text)
     local digit, rest = string.match(f, "^[%[%(]?(%d)[%]%)%.:]*%s+(.+)$")
     if not digit then rest, digit = string.match(f, "^(.+)%s+[%[%(]?(%d)[%]%)]?$") end
-    return (string.gsub(rest or f, "[%.!>]+%s*$", "")), digit
+    rest = string.gsub(rest or f, "%s*%(espaco%)$", "")
+    rest = string.gsub(rest, "%s*%(space%)$", "")
+    return (string.gsub(rest, "[%.!>]+%s*$", "")), digit
 end
 
 -- Indice do primeiro texto que casa, na ordem de prioridade das palavras.
@@ -317,12 +320,43 @@ end
 
 -- Opcao de dialogo desconhecida: a primeira segura que tenha texto e nao feche a conversa.
 function Logic.pickAnyChoice(texts)
-    local closing = { fechar = true, close = true, sair = true, leave = true, exit = true, nao = true, no = true, bye = true, tchau = true, x = true }
+    local closing = { button = true, fechar = true, close = true, sair = true, leave = true, exit = true, nao = true, no = true, bye = true, tchau = true, x = true }
     for i, t in ipairs(texts) do
         local f = Logic.fold(t)
         if #f >= 2 and string.find(f, "%a%a") and Logic.isSafeButton(t) and not closing[string.match(f, "%a+")] then return i end
     end
     return nil
+end
+
+-- Placa de quem da missao: "Quest 60~69\nBandit Elite x10" ou "Boss Lv 26\nRogue Mage".
+function Logic.questSign(text)
+    local head, body = string.match(string.gsub(tostring(text), "<[^>]->", ""), "^%s*([^\n]+)\n%s*([^\n]+)")
+    if not head then return nil end
+    local lo, hi = string.match(head, "(%d+)%s*[~%-]%s*(%d+)")
+    local boss = lo == nil
+    lo = lo or string.match(head, "(%d+)%s*$")
+    if not lo then return nil end
+    local mob, count = string.match(string.gsub(body, "×", "x"), "^(.-)%s*x(%d+)%s*$")
+    return { level = tonumber(lo), top = tonumber(hi), mob = Logic.trim(mob or body), count = tonumber(count) or 1, boss = boss }
+end
+
+-- "20 / 1.7k" -> 20, 1700.
+function Logic.vital(text)
+    local units = { k = 1e3, m = 1e6, b = 1e9 }
+    local a, ua, b, ub = string.match(string.gsub(string.lower(tostring(text)), ",", ""), "^%s*([%d%.]+)%s*([kmb]?)%s*/%s*([%d%.]+)%s*([kmb]?)%s*$")
+    a, b = tonumber(a), tonumber(b)
+    if not a or not b or b <= 0 then return nil end
+    return a * (units[ua] or 1), b * (units[ub] or 1)
+end
+
+-- Todas as palavras de `name` aparecem em `text`: "Torn Grimoire Page" em "Collect the torn grimoire pages".
+function Logic.hasWords(text, name)
+    local hay, n = " " .. Logic.key(text) .. " ", 0
+    for w in string.gmatch(Logic.key(name), "%S+") do
+        n += 1
+        if not string.find(hay, " " .. w .. " ", 1, true) then return false end
+    end
+    return n > 0
 end
 
 -- Pontos de busca em volta de um centro: aneis de `step` em `step` studs ate `radius`.
@@ -422,7 +456,13 @@ function Store.load()
         local ok, data = pcall(function() return HttpService:JSONDecode(readfile(Store.path)) end)
         if ok then saved = data else notify("Config salva estava ilegível; usando o padrão.") end
     end
-    return Logic.merge(DEFAULT_CONFIG, saved)
+    local c = Logic.merge(DEFAULT_CONFIG, saved)
+    if saved and c.Rev < 4 then -- ate a v3 a falta de dano mudava a posicao e a altura sozinha, e as skills esperavam 6 s
+        c.Move.FlyPosition, c.Move.FlyHeight = "Above", math.min(c.Move.FlyHeight, 5)
+        c.Combat.SkillInterval, c.Combat.Interval = DEFAULT_CONFIG.Combat.SkillInterval, math.min(c.Combat.Interval, DEFAULT_CONFIG.Combat.Interval)
+    end
+    c.Rev = VERSION
+    return c
 end
 
 local CONFIG = Store.load()
@@ -520,12 +560,38 @@ function World.isPlayer(model)
     return model == LocalPlayer.Character or Players:GetPlayerFromCharacter(model) ~= nil
 end
 
+-- Mob de verdade: dentro da pasta de mobs do jogo. Moradores, multidao e personagens da historia ficam em outras pastas.
+function World.hostile(model)
+    local f = World.mobFolder
+    if not f or f.Parent ~= workspace then
+        f = workspace:FindFirstChild(NAMES.Mobs)
+        World.mobFolder = f
+    end
+    return f == nil or model:IsDescendantOf(f)
+end
+
+-- Mobs vivos em volta, de qualquer nome.
+function World.hostiles(from, maxDist)
+    local out = {}
+    for hum in pairs(World.humanoids) do
+        local model = hum.Parent
+        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and World.hostile(model)
+            and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
+            local root = World.rootOf(model)
+            local dist = root and (root.Position - from).Magnitude
+            if dist and dist <= maxDist then table.insert(out, { model = model, hum = hum, root = root, dist = dist }) end
+        end
+    end
+    table.sort(out, function(a, b) return a.dist < b.dist end)
+    return out
+end
+
 -- Mobs vivos com um dos nomes, do mais perto ao mais longe. Jogadores nunca entram.
 function World.mobs(targets, from, maxDist)
     local out = {}
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and World.isNamed(model, targets) then
+        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and World.hostile(model) and World.isNamed(model, targets) then
             local root = World.rootOf(model)
             local dist = root and (root.Position - from).Magnitude
             if dist and dist <= maxDist and (State.skipMob[model] or 0) <= os.clock() then
@@ -554,7 +620,7 @@ function World.anchor(name)
     if World.anchorNames[key] and World.anchorAt and os.clock() - World.anchorAt < 120 then return World.anchors[key] end
     World.anchorNames[key] = true
     for _, e in ipairs(ROUTE) do
-        World.anchorNames[string.lower(e.giver)] = true
+        World.anchorNames[string.lower(e.giver)], World.anchorNames[string.lower(e.model)] = true, true
         for _, m in ipairs(e.mobs) do World.anchorNames[string.lower(m)] = true end
     end
     World.anchorAt, World.anchors = os.clock(), {}
@@ -575,35 +641,45 @@ function World.anchor(name)
     return World.anchors[key]
 end
 
--- NPC pelo nome: primeiro o prompt dele, depois o Model. Fora do alcance do streaming devolve so um ponto (`saved`):
--- a posicao gravada ou a que o jogo guarda.
-function World.findGiver(name)
+-- NPC pelo nome: primeiro quem tem prompt, depois o Model. Havendo dois com o mesmo nome (o jogo tem "Farmer" e
+-- "Farmer [Lv. 70]"), vale o que esta na distancia da bussola ou, sem ela, o mais perto. Sem nenhum carregado devolve so
+-- um ponto (`saved`): a posicao gravada ou a que o jogo guarda.
+function World.findGiver(name, compass)
+    local _, _, me = World.character()
+    local best, bestScore
+    local function offer(pos, prompt)
+        local dist = me and (pos - me.Position).Magnitude or 0
+        local score = (prompt and 0 or 1e6) + (compass and math.abs(dist - compass) or dist)
+        if not best or score < bestScore then best, bestScore = { pos = pos, prompt = prompt }, score end
+    end
     for prompt in pairs(World.prompts) do
         local pos = World.promptPos(prompt)
         if pos then
             local model = prompt:FindFirstAncestorOfClass("Model")
             if Logic.matchesAny(prompt.ObjectText, { name }) or Logic.matchesAny(prompt.ActionText, { name })
                 or (model and model ~= workspace and World.isNamed(model, { name })) then
-                return { pos = pos, prompt = prompt }
+                offer(pos, prompt)
             end
         end
     end
+    if best then return best end
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
         if model and model:IsA("Model") and not World.isPlayer(model) and World.isNamed(model, { name }) then
             local root = World.rootOf(model)
-            if root then return { pos = root.Position } end
+            if root then offer(root.Position) end
         end
     end
+    if best then return best end
     local saved = Store.position("givers", name) or World.anchor(name)
     return saved and { pos = saved, saved = true } or nil
 end
 
 World.giverCache = {}
-function World.giver(name, fresh)
+function World.giver(name, fresh, compass)
     local c = World.giverCache[name]
     if fresh or not c or os.clock() - c.at > 1 then
-        c = { at = os.clock(), found = World.findGiver(name) }
+        c = { at = os.clock(), found = World.findGiver(name, compass) }
         World.giverCache[name] = c
     end
     return c.found
@@ -618,15 +694,45 @@ function World.nearestPrompt(pos, radius, skip)
     return best
 end
 
--- Grava sozinho onde estao os NPCs e os acampamentos que aparecerem por perto.
+-- Le as placas dos NPCs ("Quest 60~69\nBandit Elite x10") e corrige a rota; NPC que ainda nao estava nela entra no fim.
+function World.readRoute()
+    local folder = workspace:FindFirstChild(NAMES.Givers, true)
+    local read = 0
+    for _, model in ipairs(folder and folder:GetChildren() or {}) do
+        local suffix = NAMES.GiverSuffix
+        if model:IsA("Model") and string.sub(model.Name, -#suffix) == suffix then
+            local sign, title
+            for _, text in ipairs(World.namesOf(model)) do
+                sign = sign or Logic.questSign(text)
+                if text ~= model.Name and not string.find(text, "\n", 1, true) then title = title or Logic.trim((string.gsub(text, "%s*%[.-%]", ""))) end
+            end
+            if sign then
+                read += 1
+                local entry
+                for _, e in ipairs(ROUTE) do if e.model == model.Name then entry = e end end
+                if not entry then
+                    -- o Model do mob tem sempre o nome em ingles; a placa pode estar traduzida
+                    local base = string.sub(model.Name, 1, -#suffix - 1)
+                    entry = { model = model.Name, giver = title or model.Name, mobs = { sign.mob, base }, id = sign.mob }
+                    table.insert(ROUTE, entry)
+                end
+                entry.level, entry.top, entry.count, entry.boss = sign.level, sign.top, sign.count, sign.boss
+            end
+        end
+    end
+    World.routeRead = read
+end
+
+-- Grava sozinho onde estao os NPCs e os acampamentos.
 function World.learn()
     local _, _, root = World.character()
     if not root then return end
+    if (World.routeRead or 0) == 0 then World.readRoute() end -- o hub pode abrir antes de o mapa carregar
     for _, e in ipairs(ROUTE) do
-        local g = World.giver(e.giver)
-        if g and not g.saved then Store.remember("givers", e.giver, g.pos) end
+        local g = World.giver(e.model)
+        if g and not g.saved then Store.remember("givers", e.model, g.pos) end
         if not Store.position("mobs", e.id) then
-            local m = World.mobs(e.mobs, root.Position, 2000)[1]
+            local m = World.mobs(e.mobs, root.Position, math.huge)[1]
             if m then Store.remember("mobs", e.id, m.root.Position) end
         end
     end
@@ -669,6 +775,33 @@ function Screen.scan(fresh)
         end
     end
     return Screen
+end
+
+-- Texto do "Value" de uma barra do jogo: Screen.value("Vitais", "Health") -> "20 / 1.7k".
+Screen.values = {}
+function Screen.value(group, child)
+    local id, pg = group .. "/" .. child, LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    local c = Screen.values[id]
+    if c and c.label and c.label:IsDescendantOf(pg) then return c.label.Text end
+    if c and not c.label and os.clock() - c.at < 3 then return nil end
+    local label
+    for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+        if d.Name == group then
+            local inner = d:FindFirstChild(child, true)
+            local v = inner and inner:FindFirstChild("Value", true)
+            if v and v:IsA("TextLabel") then label = v; break end
+        end
+    end
+    Screen.values[id] = { at = os.clock(), label = label }
+    return label and label.Text
+end
+
+-- Vida do personagem de 0 a 1: a menor entre o Humanoid e a barra VIDA da tela. No relatorio da v3 a barra dizia
+-- "20 / 1.7k" e o hub, que so olhava o Humanoid, continuava lutando.
+function World.health(hum)
+    local ratio = hum.MaxHealth > 0 and hum.Health / hum.MaxHealth or 1
+    local cur, max = Logic.vital(Screen.value(NAMES.Vitals, "Health") or "")
+    return cur and math.min(ratio, cur / max) or ratio
 end
 
 -- Botao do jogo cujo texto e uma das palavras (na ordem de prioridade); `skip` = botoes ja apertados.
@@ -727,6 +860,7 @@ function Screen.choices()
     end
     for _, c in ipairs(out) do
         c.word, c.digit = Logic.choice(c.text)
+        c.scene = string.find(Logic.fold(c.text), "%(e?spac[eo]%)$") ~= nil -- "CUT (SPACE)": pular a cena da historia
         if not c.digit then
             local p, best = c.gui.AbsolutePosition + c.gui.AbsoluteSize / 2, 160
             for _, d in ipairs(digits) do
@@ -756,14 +890,15 @@ function Input.hubCovers(x, y)
     return false
 end
 
-function Input.isFree(x, y)
+-- loose: aceita paineis por cima (so foge do hub e de botoes).
+function Input.isFree(x, y, loose)
     if Input.hubCovers(x, y) then return false end
     local inset = GuiService:GetGuiInset()
     x, y = x - inset.X, y - inset.Y
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     local ok, objs = pcall(function() return pg:GetGuiObjectsAtPosition(x, y) end)
     if ok and type(objs) == "table" then
-        for _, o in ipairs(objs) do if o.Visible and (o:IsA("GuiButton") or o.Active) then return false end end
+        for _, o in ipairs(objs) do if o.Visible and (o:IsA("GuiButton") or o.Active and not loose) then return false end end
     end
     return true
 end
@@ -775,9 +910,11 @@ function Input.clickPoint(targetPos)
         local p, onScreen = cam:WorldToViewportPoint(targetPos)
         if onScreen and p.Z > 0 and Input.isFree(p.X, p.Y) then return p.X, p.Y end
     end
-    for _, s in ipairs(SPOTS) do
-        local x, y = cam.ViewportSize.X * s[1], cam.ViewportSize.Y * s[2]
-        if Input.isFree(x, y) then return x, y end
+    for _, loose in ipairs({ false, true }) do -- um painel do jogo cobrindo a tela toda nao pode calar o ataque
+        for _, s in ipairs(SPOTS) do
+            local x, y = cam.ViewportSize.X * s[1], cam.ViewportSize.Y * s[2]
+            if Input.isFree(x, y, loose) then return x, y end
+        end
     end
     return nil
 end
@@ -849,13 +986,15 @@ function Input.press(btn)
     if not Input.signal(btn) then Input.clickGui(btn) end
 end
 
--- Escolhe uma opcao do jogo. Nao da para saber de fora qual forma o jogo aceita, entao cada nova tentativa no mesmo botao
--- usa outra: clique, tecla do atalho, funcao do botao. A que funcionar (Input.worked) passa a ser a primeira.
+-- Escolhe uma opcao do jogo. Cada nova tentativa no mesmo botao usa outra forma: funcao do botao, clique, tecla do atalho.
+-- A que funcionar (Input.worked) passa a ser a primeira. Medido no relatorio da v3: a funcao do botao funcionou.
+Input.best = "funcao"
 local DIGIT_KEYS = { ["1"] = "One", ["2"] = "Two", ["3"] = "Three", ["4"] = "Four", ["5"] = "Five" }
 Input.tries, Input.log = setmetatable({}, { __mode = "k" }), {}
 function Input.choose(c)
     local order = { "clique" }
     if DIGIT_KEYS[c.digit or ""] then table.insert(order, "tecla " .. c.digit) end
+    if c.scene then table.insert(order, "tecla espaco") end
     if c.gui:IsA("GuiButton") then table.insert(order, "funcao") end
     for i, how in ipairs(order) do
         if Input.best and string.sub(how, 1, #Input.best) == Input.best then table.insert(order, 1, table.remove(order, i)); break end
@@ -868,7 +1007,7 @@ function Input.choose(c)
     elseif how == "funcao" then
         Input.signal(c.gui)
     else
-        Input.key(DIGIT_KEYS[c.digit])
+        Input.key(c.scene and "Space" or DIGIT_KEYS[c.digit])
     end
     c.how = how
     table.insert(Input.log, ("%s em '%s'"):format(how, c.text))
@@ -894,7 +1033,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Movimento: andar (Pathfinding) ou voar (velocidade limitada, sem colisao)
 ------------------------------------------------------------------------------------------------
-local Move = { goal = nil, follow = nil, side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1 }
+local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1 }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
@@ -951,7 +1090,7 @@ connect(RunService.Heartbeat, function(dt)
     if Move.follow then
         if not Move.follow.Parent then Move.follow = nil; return end
         look = Move.follow.Position
-        goal = look + (CONFIG.Move.FlyPosition == "Above" and Vector3.new(0, CONFIG.Move.FlyHeight, 0) or Move.side * 4)
+        goal = look + Move.offset
     end
     if not goal then return end
     local _, _, root = World.character()
@@ -1113,6 +1252,11 @@ end
 local Quest = {}
 
 function Quest.readLevel()
+    local own = LocalPlayer:GetAttribute(NAMES.Level)
+    if type(own) == "number" then return own, "atributo " .. NAMES.Level end
+    local stats = LocalPlayer:FindFirstChild("leaderstats")
+    local value = stats and stats:FindFirstChild("Level")
+    if value and value:IsA("ValueBase") and tonumber(value.Value) then return tonumber(value.Value), "leaderstats" end
     for _, t in ipairs(Screen.scan().texts) do
         local n, fromBar = Logic.levelFromText(t.Text)
         if fromBar then
@@ -1121,21 +1265,6 @@ function Quest.readLevel()
         end
     end
     if Quest.barLevel then return Quest.barLevel, "barra de XP" end -- vale mesmo com a barra escondida por um dialogo
-    local holders = { LocalPlayer }
-    if LocalPlayer.Character then table.insert(holders, LocalPlayer.Character) end
-    for _, holder in ipairs(holders) do
-        for k, v in pairs(holder:GetAttributes()) do
-            local n = string.lower(k)
-            if (n == "level" or n == "lvl") and type(v) == "number" then return v, "atributo " .. k end
-        end
-    end
-    for _, d in ipairs(LocalPlayer:GetDescendants()) do
-        if d:IsA("ValueBase") then
-            local n = string.lower(d.Name)
-            local v = (n == "level" or n == "lvl") and tonumber(d.Value)
-            if v then return v, d:GetFullName() end
-        end
-    end
     local found -- na tela so vale se todos os textos "Lv. N" concordarem (marcadores de missao tambem usam isso)
     for _, t in ipairs(Screen.scan().texts) do
         local n = Logic.levelFromText(t.Text)
@@ -1174,7 +1303,7 @@ function Quest.knownNames()
     for _, e in ipairs(ROUTE) do for _, m in ipairs(e.mobs) do table.insert(names, m) end end
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        if model and model:IsA("Model") and not World.isPlayer(model) and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
+        if model and model:IsA("Model") and not World.isPlayer(model) and World.hostile(model) and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
             table.insert(names, model.Name)
         end
     end
@@ -1184,10 +1313,20 @@ end
 local function labelsUnder(parent)
     local parts = {}
     for _, d in ipairs(parent:GetDescendants()) do
-        if d:IsA("TextLabel") and d.Text ~= "" and d.Visible then table.insert(parts, d.Text) end
+        if d:IsA("TextLabel") and d.Text ~= "" and Screen.isVisible(d) then table.insert(parts, d.Text) end
         if #parts > 12 then return nil end
     end
     return table.concat(parts, " ")
+end
+
+-- Contador num texto so dele ("3/6"). O "(3/4)" do titulo do capitulo conta etapas, nao abates.
+local function countUnder(parent)
+    for _, d in ipairs(parent:GetDescendants()) do
+        if d:IsA("TextLabel") and not string.find(Logic.fold(d.Text), "%a") and Logic.parseCount(d.Text) and Screen.isVisible(d) then
+            return Logic.parseCount(d.Text)
+        end
+    end
+    return nil
 end
 
 -- Objetivos de matar que estao na tela: { mob, cur, max }. O nome pode estar no mesmo texto ou ao lado dele.
@@ -1198,7 +1337,7 @@ function Quest.objectives()
         if cur then
             names = names or Quest.knownNames()
             local text, mob = t.Text, Logic.findName(t.Text, names)
-            local parent = t.Parent
+            local parent = not string.find(Logic.fold(t.Text), "%a") and t.Parent or nil
             for _ = 1, 2 do
                 if mob or not parent or parent:IsA("LayerCollector") then break end
                 text = labelsUnder(parent) or ""
@@ -1217,6 +1356,19 @@ end
 -- Missao rastreada: o texto que comeca por verbo de missao, de preferencia no painel que mostra a recompensa em XP.
 function Quest.readTracked()
     local best, bestScore
+    for _, t in ipairs(Screen.scan().texts) do -- lugar medido: QuestDisplay.Conteudo.Tasks.Ongoing.Label
+        if t.Name == "Label" and t.Parent and t.Parent.Name == "Ongoing" and not string.find(t.Text, "<s>", 1, true) then
+            local text = Logic.trim((string.gsub(t.Text, "<[^>]->", "")))
+            local kind, subject = Logic.objective(text)
+            local cur, max = Logic.parseCount(text)
+            if not cur then cur, max = countUnder(t.Parent) end
+            local left = not cur or cur < max
+            if #text > 2 and (not best or left and not bestScore) then
+                best, bestScore = { kind = kind or "other", subject = subject or Logic.fold(text), text = text, key = Logic.key(text), cur = cur, max = max, label = t }, left
+            end
+        end
+    end
+    if best then return best end
     for _, t in ipairs(Screen.scan().texts) do
         local kind, subject = Logic.objective(t.Text)
         if kind and t:IsA("TextLabel") and not string.find(t.Text, "<s>", 1, true) then
@@ -1227,7 +1379,7 @@ function Quest.readTracked()
                 if not box or box:IsA("LayerCollector") then break end
                 local around = labelsUnder(box)
                 if not around then break end
-                if not cur then cur, max = Logic.parseCount(around) end
+                if not cur then cur, max = countUnder(box) end
                 if string.find(" " .. Logic.fold(around) .. " ", "%Wxp%W") then score += 2; break end
                 box = box.Parent
             end
@@ -1318,7 +1470,7 @@ function Quest.refresh()
     end
 end
 
-function Quest.known(entry) return World.giver(entry.giver) ~= nil end
+function Quest.known(entry) return World.giver(entry.model) ~= nil end
 
 -- Melhor missao que da para pegar agora (NPC ja visto) e a melhor do nivel (mesmo sem o NPC visto).
 function Quest.best(level)
@@ -1334,7 +1486,7 @@ end
 local REPEAT_WORDS = { "repeat quest", "repeat", "repetir missao", "repetir" }
 local ACCEPT_WORDS = { "accept quest", "accept", "accept job", "take quest", "start quest", "yes", "intervene",
     "aceitar missao", "aceitar", "iniciar missao", "sim", "intervir" }
-local NEXT_WORDS = { "next", "continue", "proximo", "proxima", "continuar", "avancar", "seguinte" }
+local NEXT_WORDS = { "next", "continue", "cut", "skip", "pular", "cortar", "proximo", "proxima", "continuar", "avancar", "seguinte" }
 
 -- O aviso de missao completa fica poucos segundos na tela.
 function Quest.tryRepeat()
@@ -1401,9 +1553,33 @@ function Quest.pickChoice(choices, before, idle)
     return i and list[i] or nil, false
 end
 
+-- Cena da historia tocando fora de uma conversa (entrada de boss, por exemplo): aperta o "CUT (SPACE)".
+function Quest.skipScene()
+    if not State.farming or Quest.talking then return end
+    for _, c in ipairs(Screen.choices()) do
+        if c.scene and Logic.isSafeButton(c.text) then
+            local old = Quest.scene
+            Quest.sceneAt = os.clock()
+            if old and old.gui == c.gui and os.clock() - old.at < 1 then return end
+            c.at, Quest.scene = os.clock(), c
+            Input.choose(c)
+            return
+        end
+    end
+    if Quest.scene then Input.worked(Quest.scene); Quest.scene = nil end
+end
+
 -- Conversa com um NPC ate done() dar verdadeiro. Depois de cada toque confere se o botao saiu da tela; se ficou, tenta de
 -- outra forma. Devolve "done", "accepted" ou "timeout" (`quiet` = segundos sem abrir nada para desistir).
-function Quest.dialog(prompt, alive, done, quiet)
+function Quest.dialog(...)
+    Quest.talking = true
+    local ok, result = pcall(Quest.converse, ...)
+    Quest.talking = false
+    if not ok then error(result, 0) end
+    return result
+end
+
+function Quest.converse(prompt, alive, done, quiet)
     Screen.scan(true)
     local before, open = {}, false
     for _, c in ipairs(Screen.choices()) do
@@ -1458,13 +1634,14 @@ function Quest.dialog(prompt, alive, done, quiet)
     return accepted and "accepted" or "timeout"
 end
 
+Quest.assumed = {}
 function Quest.accept(entry, alive)
-    local g = World.giver(entry.giver)
+    local g = World.giver(entry.model)
     if not g then return false end
     State.status = "Indo até " .. entry.giver
     if (World.character()) == nil or not Move.to(g.pos, 7, alive) then return false, "não consegui chegar em " .. entry.giver end
     task.wait(0.4)
-    g = World.giver(entry.giver, true)
+    g = World.giver(entry.model, true)
     if not g or not g.prompt then return false, entry.giver .. " não apareceu com botão de interagir" end
     State.status = "Falando com " .. entry.giver
     local got
@@ -1482,91 +1659,159 @@ function Quest.accept(entry, alive)
         Quest.start(entry, entry.id, 0, entry.count, "contado")
         return true
     end
+    if alive() and entry.count and not Quest.assumed[entry.id] then -- sem botao de aceitar: a missao ja pode estar ativa de antes
+        Quest.assumed[entry.id] = true
+        Quest.start(entry, entry.id, 0, entry.count, "contado")
+        return true
+    end
     return false, "não achei o botão de aceitar de " .. entry.giver
 end
 
 ------------------------------------------------------------------------------------------------
--- Combate: M1 com troca automatica de metodo quando nao sai dano, e skills
+-- Combate: M1 e skills. O hub mede quantas vezes acerta em cada posicao e fica com a melhor.
+-- Acerto = a barra Mastery subiu (medido no video: sobe igual ao dano do proprio jogador). Sem a barra, vale a vida do mob.
 ------------------------------------------------------------------------------------------------
-local Combat = { nextSkill = {}, slotFor = {} }
-Combat.PLANS = {
-    { name = "Clique", method = "Click" },
-    { name = "Clique + slot 1", method = "Click", slot = "1" },
-    { name = "Clique + slot 2", method = "Click", slot = "2" },
-    { name = "Arma da mochila", method = "Tool" },
-    { name = "Botão Attack", method = "Button" },
-}
+local Combat = { nextSkill = {}, held = {}, score = {}, log = {}, hits = 0, clicks = 0, foreign = 0 }
+Combat.TRY, Combat.DRY = 8, 2.5 -- segundos no alcance para medir uma posicao; segundos sem acertar para mudar algo
 local SLOT_KEYS = { ["1"] = "One", ["2"] = "Two" }
+Combat.STANCES = {
+    Above = { name = "em cima do mob", offset = function() return Vector3.new(0, CONFIG.Move.FlyHeight, 0) end },
+    Low = { name = "colado em cima do mob", offset = function() return Vector3.new(0, 3, 0) end },
+    Side = { name = "do lado do mob", offset = function() return Move.side * 3.5 end },
+    Ground = { name = "no chão" },
+}
 
-function Combat.reset()
-    Combat.index, Combat.tried, Combat.verified = 1, 0, false
-    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then Combat.index = 5 end
-    for i, p in ipairs(Combat.PLANS) do if p.name == CONFIG.Combat.Plan then Combat.index = i end end
+-- Combinacoes de slot e posicao, da preferida para a ultima: "2/Above", "2/Side", ...
+function Combat.setups()
+    local slots = CONFIG.Combat.Slot == "Auto" and { "2", "1" } or { CONFIG.Combat.Slot }
+    local stances = { "Ground" }
+    if CONFIG.Move.Mode == "Fly" then
+        stances = CONFIG.Move.FlyPosition == "Above" and { "Above", "Side", "Low" } or { "Side", "Above", "Low" }
+        if CONFIG.Move.FlyHeight <= 3 then table.remove(stances, table.find(stances, "Low")) end
+        if not CONFIG.Combat.AutoStance then stances = { stances[1] } end
+    end
+    local out = {}
+    for _, slot in ipairs(slots) do
+        for _, st in ipairs(stances) do table.insert(out, slot .. "/" .. st) end
+    end
+    return out
 end
-Combat.reset()
 
-function Combat.plan() return Combat.PLANS[Combat.index] end
+function Combat.parts(id) return string.match(id, "^([^/]+)/(.+)$") end
 
-function Combat.nextPlan()
-    Combat.verified = false
-    Combat.tried += 1
-    Combat.index = Combat.index % #Combat.PLANS + 1
-    if Combat.tried % #Combat.PLANS == 0 then
-        if CONFIG.Move.Mode == "Fly" and CONFIG.Move.FlyPosition == "Above" then
-            CONFIG.Move.FlyPosition = "Side"
+-- Combinacao em uso. A salva vale enquanto existir na lista (trocar de Voar para Andar muda a lista).
+function Combat.setup()
+    local list = Combat.setups()
+    if not Combat.id or not table.find(list, Combat.id) then
+        local saved = table.find(list, CONFIG.Combat.Best) ~= nil
+        Combat.id, Combat.calibrated, Combat.score = saved and CONFIG.Combat.Best or list[1], saved, {}
+    end
+    return Combat.id
+end
+
+function Combat.recalibrate()
+    Combat.id, Combat.calibrated, Combat.score, Combat.held, CONFIG.Combat.Best = nil, false, {}, {}, ""
+    markDirty()
+end
+
+function Combat.describe(id)
+    local slot, st = Combat.parts(id)
+    return (slot == "2" and "grimório, " or slot == "1" and "arma, " or "") .. Combat.STANCES[st].name
+end
+
+-- Proxima combinacao a testar, ou a que mais acertou por segundo e true. A primeira da lista so perde para uma que acerte 1,5 vez mais. O outro
+-- slot so entra no teste se nenhuma posicao funcionou com o anterior. nil: nada acertou.
+function Combat.choose(list, score)
+    local best, bestRate, slot
+    for i, id in ipairs(list) do
+        local own = Combat.parts(id)
+        if slot and own ~= slot and best then break end
+        slot = own
+        local sc = score[id]
+        if not sc or sc.t < Combat.TRY and not sc.dry then return id, false end
+        local rate = sc.hits / math.max(sc.t, 0.1) * (i == 1 and 1.5 or 1)
+        if sc.hits > 0 and (not bestRate or rate > bestRate) then best, bestRate = id, rate end
+    end
+    return best, best ~= nil
+end
+
+function Combat.note(id, sc)
+    table.insert(Combat.log, ("%s: %.1f s no alcance, %d acertos%s"):format(id, sc.t, sc.hits, sc.dry and " (parou de acertar)" or ""))
+    if #Combat.log > 16 then table.remove(Combat.log, 1) end
+end
+
+-- Fim de um teste: anota e passa para a proxima combinacao ou fica com a melhor.
+function Combat.advance(char)
+    local id = Combat.id
+    local wasDry = Combat.score[id].dry
+    Combat.note(id, Combat.score[id])
+    local nextId, final = Combat.choose(Combat.setups(), Combat.score)
+    if not nextId then
+        Combat.score, Combat.calibrated = {}, false
+        Combat.id = Combat.setups()[1]
+        State.hint = "Nenhum ataque acertou ainda. Use Extras > Gravar meu ataque e me mande o relatório."
+    else
+        Combat.id, Combat.calibrated = nextId, final
+        if final and CONFIG.Combat.Best ~= nextId then
+            CONFIG.Combat.Best = nextId
             markDirty()
-        else
-            State.hint = "Nenhum ataque tirou vida. Mande o relatório (aba Extras) para eu ajustar."
         end
     end
+    Combat.equip(char, wasDry) -- a segunda tentativa pode ter guardado a arma: aperta de novo
 end
 
-function Combat.confirm()
-    Combat.tried, State.hint = 0, nil
-    if Combat.verified then return end
-    Combat.verified = true
-    if CONFIG.Combat.Plan ~= Combat.plan().name then
-        CONFIG.Combat.Plan = Combat.plan().name
-        markDirty()
+-- Pecas visiveis presas ao personagem (a arma na mao entra na conta).
+function Combat.shown(char)
+    local set = {}
+    for _, d in ipairs(char:GetDescendants()) do
+        if d:IsA("BasePart") and (d.Transparency or 0) < 0.95 then set[d] = true end
     end
+    return set
 end
 
--- Aperta a tecla do slot uma vez por vida (apertar de novo poderia guardar a arma).
-function Combat.ensureSlot(char)
-    local slot = CONFIG.Combat.Slot
-    if slot == "Auto" then slot = Combat.plan().slot end
-    if not slot or slot == "None" or Combat.slotFor.char == char and Combat.slotFor.slot == slot then return end
-    Combat.slotFor = { char = char, slot = slot }
+-- Aperta a tecla do slot uma vez por vida, ou de novo com `force`. Se alguma peca que estava firme no personagem sumir, a
+-- tecla guardou a arma em vez de sacar: aperta outra vez.
+function Combat.equip(char, force)
+    local slot = Combat.parts(Combat.setup())
+    if not SLOT_KEYS[slot] or not force and Combat.held.char == char and Combat.held.slot == slot then return end
+    local before = Combat.shown(char)
+    task.wait(0.3)
+    local now = Combat.shown(char)
+    for p in pairs(before) do if not now[p] then before[p] = nil end end -- efeito passageiro do golpe
     Input.key(SLOT_KEYS[slot])
     task.wait(0.4)
-end
-
-function Combat.tool(char, hum)
-    local held = char:FindFirstChildOfClass("Tool")
-    if held then return held end
-    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
-    for _, t in ipairs(bp and bp:GetChildren() or {}) do
-        local k = Logic.key(t.Name)
-        if t:IsA("Tool") and not (string.find(k, "potion") or string.find(k, "juice") or string.find(k, "chest")) then
-            hum:EquipTool(t)
-            return t
+    now = Combat.shown(char)
+    for p in pairs(before) do
+        if not now[p] then
+            Input.key(SLOT_KEYS[slot])
+            task.wait(0.4)
+            break
         end
     end
-    return nil
+    Combat.held = { char = char, slot = slot }
+    Combat.mastery = nil -- a barra e de cada arma
 end
 
-function Combat.hit(target, char, hum)
-    Combat.ensureSlot(char)
-    local method = Combat.plan().method
-    if method == "Click" then
-        Input.click(target.root.Position)
-    elseif method == "Tool" then
-        local t = Combat.tool(char, hum)
-        if t then t:Activate() end
-    else
-        local b = Screen.findButton({ "attack", "atacar", "m1" })
+-- Quanto a barra Mastery subiu desde a ultima leitura; nil se ela nao existe.
+function Combat.gain()
+    local cur = Logic.vital(Screen.value(NAMES.Mastery, "Bar") or "")
+    local last = Combat.mastery
+    Combat.mastery = cur
+    if not cur then return nil end
+    if not last or cur == last then return 0 end
+    return cur > last and cur - last or 1 -- subiu de nivel: a barra recomeca
+end
+
+function Combat.hit(target, char)
+    Combat.clicks += 1
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool then tool:Activate() end
+    if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+        local b = Screen.findButton({ "attack", "atacar", "ataque", "m1" })
         if b then Input.press(b) end
+        return
     end
+    if not Input.click(target.root.Position) then Combat.noSpot = (Combat.noSpot or 0) + 1 end
 end
 
 function Combat.skills(dist, target)
@@ -1581,71 +1826,64 @@ function Combat.skills(dist, target)
     end
 end
 
-function Combat.lowHealth(hum)
-    return hum.MaxHealth > 0 and hum.Health / hum.MaxHealth * 100 < CONFIG.Safety.RestBelow
-end
+function Combat.lowHealth(hum) return World.health(hum) * 100 < CONFIG.Safety.RestBelow end
 
-function Combat.above() return CONFIG.Move.Mode == "Fly" and CONFIG.Move.FlyPosition == "Above" end
-
--- Mantem distancia e direcao do alvo. Voando, o motor de voo segue o mob sozinho.
+-- Mantem distancia e direcao do alvo. Voando, o motor de voo segue o mob sozinho. Devolve o alcance que vale nessa posicao.
 function Combat.hold(target, hum, root)
-    if CONFIG.Move.Mode == "Fly" then
+    local _, st = Combat.parts(Combat.setup())
+    if st ~= "Ground" then
         if Move.follow ~= target.root then
             local d = Vector3.new(root.Position.X - target.root.Position.X, 0, root.Position.Z - target.root.Position.Z)
             Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
             Move.goal, Move.follow = nil, target.root
         end
-        return
+        Move.offset = Combat.STANCES[st].offset()
+        return math.max(Move.offset.Magnitude + 3, CONFIG.Combat.Range)
     end
     local pos = target.root.Position
-    if flatDist(root.Position, pos) > CONFIG.Combat.Range * 0.7 then
+    if flatDist(root.Position, pos) > CONFIG.Combat.Range * 0.6 then
         hum:MoveTo(pos)
     else
         hum:MoveTo(root.Position)
         local look = Vector3.new(pos.X, root.Position.Y, pos.Z)
         if (look - root.Position).Magnitude > 0.5 then root.CFrame = CFrame.lookAt(root.Position, look) end
     end
+    return CONFIG.Combat.Range + 1
 end
 
--- probe: mob que talvez nem possa apanhar (NPC amigo). Se o ataque ja funcionou antes, desiste dele em vez de trocar o ataque.
+-- probe: mob que talvez nem possa apanhar. Se o ataque ja funcionou antes, desiste dele em vez de trocar o ataque.
 function Combat.fight(target, maxTime, alive, probe)
-    local started, lastHp = os.clock(), target.hum.Health
-    local lastDamage, nextHit, dealt, farSince = os.clock(), 0, false, os.clock()
-    local reach = CONFIG.Combat.Range + (Combat.above() and CONFIG.Move.FlyHeight or 1)
+    local started, lastHp, last = os.clock(), target.hum.Health, os.clock()
+    local lastHit, nextHit, farSince, retried, attacked = os.clock(), 0, os.clock(), false, false
     local result = "parado"
+    Combat.mastery = nil
+    State.hint = nil
     while alive() do
         local char, hum, root = World.character()
         if not char then result = "morto"; break end
-        local hp = target.hum.Health
-        if hp <= 0 or not target.model.Parent then
-            result = (dealt or hp <= 0) and "abate" or "sumiu"
+        if target.hum.Health <= 0 or not target.model.Parent then
+            result = attacked and "abate" or "sumiu"
             break
         end
         if Combat.lowHealth(hum) then result = "vida"; break end
         if os.clock() - started > maxTime then result = "tempo"; break end
-        Combat.hold(target, hum, root)
+        if Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then lastHit = os.clock() end -- cena da historia: ninguem apanha
+        Combat.equip(char)
+        local reach = Combat.hold(target, hum, root)
         local dist = (target.root.Position - root.Position).Magnitude
+        local id = Combat.setup()
+        local sc = Combat.score[id] or { t = 0, hits = 0 }
+        Combat.score[id] = sc
+        local step = math.min(os.clock() - last, 0.5)
+        last = os.clock()
         if dist <= reach then
-            if farSince then lastDamage, farSince = os.clock(), nil end
+            if farSince then lastHit, farSince = os.clock(), nil end
+            sc.t += step
             if os.clock() >= nextHit then
-                nextHit = os.clock() + CONFIG.Combat.Interval
-                Combat.hit(target, char, hum)
+                nextHit, attacked = os.clock() + CONFIG.Combat.Interval, true
+                Combat.hit(target, char)
             end
             Combat.skills(dist, target)
-            if target.hum.Health < lastHp then
-                dealt, lastDamage = true, os.clock()
-                Combat.confirm()
-            elseif probe and Combat.verified and os.clock() - lastDamage > 4 then
-                result = "imune"
-                break
-            elseif not probe and CONFIG.Combat.Plan ~= "" and Combat.above() and CONFIG.Move.FlyHeight > 3 and os.clock() - lastDamage > 2.5 then
-                CONFIG.Move.FlyHeight = math.max(3, CONFIG.Move.FlyHeight - 1) -- golpe nao alcanca: desce 1 stud
-                markDirty()
-                lastDamage = os.clock()
-            elseif os.clock() - lastDamage > CONFIG.Combat.NoDamage then
-                Combat.nextPlan()
-                lastDamage = os.clock()
-            end
         else
             farSince = farSince or os.clock()
             Combat.skills(dist, target)
@@ -1655,7 +1893,32 @@ function Combat.fight(target, maxTime, alive, probe)
                 farSince = os.clock()
             end
         end
+        local gain, dropped = Combat.gain(), target.hum.Health < lastHp
         lastHp = target.hum.Health
+        if gain and gain > 0 then
+            Combat.foreign = 0
+        elseif dropped and attacked then
+            Combat.foreign += 1 -- o mob perdeu vida e a barra nao subiu: foi outro jogador, ou a maestria esta no maximo
+        end
+        if gain and gain > 0 or dropped and (gain == nil or Combat.foreign > 30) then
+            sc.hits, sc.dry, lastHit, retried = sc.hits + 1, nil, os.clock(), false
+            Combat.hits += 1
+        elseif dist <= reach and os.clock() - lastHit > (probe and Combat.hits > 0 and 4 or Combat.DRY) then
+            if probe and Combat.hits > 0 then result = "imune"; break end
+            if not retried then
+                retried = true
+                Combat.equip(char, true)
+            else
+                if Combat.calibrated then Combat.score = { [id] = sc } end -- a posicao salva parou de servir: mede tudo de novo
+                sc.dry, retried = true, false
+                Combat.advance(char)
+            end
+            lastHit = os.clock()
+        end
+        if not Combat.calibrated and Combat.id == id and sc.t >= Combat.TRY and not sc.dry then
+            Combat.advance(char)
+            lastHit = os.clock()
+        end
         task.wait(0.05)
     end
     Move.stop()
@@ -1718,21 +1981,27 @@ function Farm.onDeath()
     end
 end
 
+-- Foge dos mobs e espera a vida voltar. Se apanhar no descanso, foge de novo.
 function Farm.rest(hum, root)
-    State.status = "Descansando para recuperar vida"
-    for _ = 1, 5 do
-        local near = {}
-        for _, m in ipairs(World.mobs(Quest.targets(), root.Position, 80)) do table.insert(near, m.root.Position) end
-        if #near == 0 then break end
-        local started, hp = os.clock(), hum.Health
-        local arrived = Move.to(Logic.escape(root.Position, near, 60), 6, function()
-            if os.clock() - started < 1 then hp = hum.Health end
-            return Farm.alive() and hum.Health > 0 and hum.Health > hp - hum.MaxHealth * 0.05 -- apanhou na fuga: escolhe outro lado
-        end)
-        if arrived or not Farm.alive() or hum.Health <= 0 then break end
-    end
-    local limit = os.clock() + 60
-    while Farm.alive() and hum.Health > 0 and os.clock() < limit and hum.Health / hum.MaxHealth * 100 < CONFIG.Safety.ResumeAt do
+    State.status = "Fugindo para recuperar vida"
+    local limit, last = os.clock() + 90, World.health(hum)
+    while Farm.alive() and hum.Health > 0 and root.Parent and os.clock() < limit and World.health(hum) * 100 < CONFIG.Safety.ResumeAt do
+        local near, health = {}, World.health(hum)
+        for _, m in ipairs(World.hostiles(root.Position, 100)) do table.insert(near, m.root.Position) end
+        local hurt = health < last - 0.02
+        last = health
+        if #near > 0 or hurt then
+            if #near == 0 then near[1] = root.Position + root.CFrame.LookVector end -- golpe de longe: sai dali
+            local started, hp = os.clock(), health
+            Move.to(Logic.escape(root.Position, near, 130), 8, function()
+                local now = World.health(hum)
+                if os.clock() - started < 1 then hp = now end
+                return Farm.alive() and hum.Health > 0 and now > hp - 0.05 -- apanhou na fuga: escolhe outro lado
+            end)
+            last = World.health(hum)
+        else
+            State.status = ("Recuperando vida (%d%%)"):format(health * 100)
+        end
         task.wait(0.3)
     end
 end
@@ -1752,14 +2021,15 @@ function Farm.loot(pos)
 end
 
 function Farm.fight(targets, root)
-    local mob = World.mobs(targets, root.Position, CONFIG.Farm.SearchRadius)[1]
+    local mob = World.mobs(targets, root.Position, math.huge)[1]
     if not mob then return end
     local entry = Quest.entryOf(targets[1])
-    State.status = "Lutando com " .. targets[1]
+    State.status = (mob.dist > 60 and "Indo até " or "Lutando com ") .. targets[1]
     if mob.dist > 25 and not Move.to(mob.root.Position, 12, Farm.alive) then
         State.skipMob[mob.model] = os.clock() + 60 -- inalcancavel agora: tenta outro
         return
     end
+    State.status = "Lutando com " .. targets[1]
     local pos = mob.root.Position
     local result = Combat.fight(mob, entry and entry.boss and 300 or 60, Farm.alive)
     if result == "abate" then
@@ -1864,6 +2134,57 @@ function Nav.go(stopAt, alive)
     return ok, why
 end
 
+-- O jogo carrega os prompts do mapa inteiro e 1 m da bussola e 1 stud (medido), entao o alvo e o prompt que esta na
+-- distancia do marcador. Devolve o prompt e o erro. story: so objetos da historia.
+function Nav.match(from, skip, story)
+    local d = Nav.distance()
+    if not d then return nil end
+    local best, bestErr = nil, math.max(3, d * 0.01)
+    local openWorld = workspace:FindFirstChild("OpenWorld") -- lenha, fogueira e outros oficios
+    local stories = story and workspace:FindFirstChild("StoryObjects") or nil
+    for prompt in pairs(World.prompts) do
+        local p = prompt.Enabled and not skip[prompt] and World.promptPos(prompt)
+        if p and not (openWorld and prompt:IsDescendantOf(openWorld)) and not (stories and not prompt:IsDescendantOf(stories)) then
+            local err = math.min(math.abs((p - from).Magnitude - d), math.abs(flatDist(p, from) - d))
+            if err < bestErr then best, bestErr = prompt, err end
+        end
+    end
+    return best
+end
+
+-- Vai ate o prompt que casa com a bussola, conferindo no caminho se a distancia continua batendo. nil se nenhum servir.
+function Nav.toMatch(alive, tried, story)
+    local skip = table.clone(tried)
+    for _ = 1, 4 do
+        local _, _, root = World.character()
+        if not root or not alive() then return nil end
+        settle(root)
+        local prompt = Nav.match(root.Position, skip, story)
+        local pos = prompt and World.promptPos(prompt)
+        if not pos then return nil end
+        local checkAt, wrong = os.clock() + 1.5, false
+        local arrived = Move.to(pos, 7, function()
+            if os.clock() > checkAt then
+                checkAt = os.clock() + 0.5
+                local d = Nav.distance()
+                -- o numero da tela atrasa um pouco em relacao ao movimento
+                wrong = d ~= nil and math.min(math.abs((pos - root.Position).Magnitude - d), math.abs(flatDist(pos, root.Position) - d)) > 45
+            end
+            return alive() and not wrong
+        end)
+        if arrived then
+            settle(root)
+            local d = Nav.distance()
+            Move.stop()
+            if not d or d <= 15 then return prompt end
+        elseif not wrong then
+            return nil
+        end
+        skip[prompt] = true
+    end
+    return nil
+end
+
 local Track = { fails = {}, misses = {}, prompts = {}, useMarker = {} }
 
 function Track.same(obj)
@@ -1888,10 +2209,15 @@ end
 
 function Track.talk(obj)
     local alive = Track.alive(obj)
-    local g = World.giver(obj.subject, true)
-    if g and g.saved and Track.useMarker[obj.key] then g = nil end
+    local g = World.giver(obj.subject, true, Nav.distance())
+    if g and Track.useMarker[obj.key] then g = nil end
     State.status = "Indo até a missão"
-    if g then
+    local tried = Track.prompts[obj.key] or {}
+    Track.prompts[obj.key] = tried
+    local found = not g and Nav.toMatch(alive, tried)
+    if found then
+        g = { pos = World.promptPos(found), prompt = found }
+    elseif g then
         if not Move.to(g.pos, 7, alive) then
             if alive() then Track.fail(obj, "Não consegui chegar em " .. obj.subject) end
             return
@@ -1901,7 +2227,7 @@ function Track.talk(obj)
             local seen = World.giver(obj.subject)
             return alive() and not (seen and seen.prompt)
         end)
-        g = World.giver(obj.subject, true)
+        g = World.giver(obj.subject, true, Nav.distance())
         if not ok and not (g and g.prompt) then
             if alive() and why then Track.fail(obj, why) end
             return
@@ -1911,9 +2237,7 @@ function Track.talk(obj)
     local _, _, root = World.character()
     if not root then return end
     task.wait(0.5)
-    g = World.giver(obj.subject, true)
-    local tried = Track.prompts[obj.key] or {}
-    Track.prompts[obj.key] = tried
+    if not found then g = World.giver(obj.subject, true, Nav.distance()) end
     local prompt = g and g.prompt or World.nearestPrompt(root.Position, 45, tried)
     local pos = prompt and World.promptPos(prompt)
     if not pos then
@@ -1933,40 +2257,61 @@ function Track.talk(obj)
     end
 end
 
--- Alguem para bater perto do personagem: humanoide vivo, sem prompt, que nao seja jogador. Se o texto cita um mob
--- conhecido, so ele serve; senao qualquer um que ainda nao tenha sido descartado por nao contar para a missao.
-function Track.nearestMob(obj, maxDist)
-    local _, _, root = World.character()
-    if not root then return nil end
+-- Nome do mob que o texto da missao cita, se o hub conhecer.
+function Track.mobName(obj)
     local named = Store.place().alias[obj.key] or Logic.findName(obj.text, Quest.knownNames())
     if not named and obj.kind == "kill" then -- a plaquinha em cima do mob usa o mesmo idioma da missao
         for hum in pairs(World.humanoids) do
             local model = hum.Parent
-            if model and model:IsA("Model") and not World.isPlayer(model) and World.isNamed(model, { obj.subject }) then named = obj.subject; break end
+            if model and model:IsA("Model") and not World.isPlayer(model) and World.hostile(model) and World.isNamed(model, { obj.subject }) then return obj.subject end
         end
+    end
+    return named
+end
+
+-- Alguem para bater. Se o texto cita um mob conhecido, so ele serve, a qualquer distancia; senao, qualquer mob de perto
+-- que ainda nao tenha sido descartado por nao contar para a missao.
+function Track.nearestMob(obj, maxDist)
+    local _, _, root = World.character()
+    if not root then return nil end
+    local named = Track.mobName(obj)
+    if named then
+        local mob = World.mobs({ named }, root.Position, maxDist or math.huge)[1]
+        if mob then mob.named = true end
+        return mob
     end
     local maxMisses = obj.cur and 1 or 4 -- sem contador na tela, um abate so nao prova que o mob e o errado
-    local near
-    for hum in pairs(World.humanoids) do
-        local model = hum.Parent
-        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model)
-            and not (obj.kind == "other" and World.isNamed(model, { obj.subject })) -- quem precisa ser libertado nao e alvo
-            and (named and World.isNamed(model, { named }) or not named and (Track.misses[obj.key .. "/" .. Logic.key(model.Name)] or 0) < maxMisses)
-            and (State.skipMob[model] or 0) <= os.clock() and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
-            local r = World.rootOf(model)
-            local dist = r and (r.Position - root.Position).Magnitude
-            if dist and dist < (maxDist or 150) and (not near or dist < near.dist) then
-                near = { model = model, hum = hum, root = r, dist = dist, named = named ~= nil }
-            end
+    for _, m in ipairs(World.hostiles(root.Position, maxDist or 150)) do
+        if (Track.misses[obj.key .. "/" .. Logic.key(m.model.Name)] or 0) < maxMisses and (State.skipMob[m.model] or 0) <= os.clock()
+            and not (obj.kind == "other" and World.isNamed(m.model, { obj.subject })) then -- quem precisa ser libertado nao e alvo
+            return m
         end
     end
-    return near
+    return nil
 end
 
 -- Missao de matar com nome que o hub nao conhece (ex.: traduzido): testa os mobs do local e, quando o contador sobe,
 -- grava qual mob corresponde ao texto.
 function Track.kill(obj)
     local alive = Track.alive(obj)
+    local named = Track.mobName(obj)
+    if named then
+        local mob = Track.nearestMob(obj)
+        if mob then
+            Track.hit(obj, mob)
+            return
+        end
+        local camp = Store.position("mobs", named)
+        if camp then -- morto agora: espera nascer no lugar dele
+            local _, _, root = World.character()
+            State.status = "Esperando " .. named .. " nascer"
+            if root and flatDist(root.Position, camp) > 60 then
+                Move.to(camp, 30, function() return alive() and Track.nearestMob(obj) == nil end, true)
+            end
+            Farm.wait(1)
+            return
+        end
+    end
     local far = Nav.distance()
     if far and far > 60 then
         State.status = "Indo até a missão"
@@ -1997,17 +2342,20 @@ end
 
 function Track.hit(obj, near)
     local alive = Track.alive(obj)
-    State.status = "Lutando com " .. near.model.Name
+    State.hint = nil
+    State.status = (near.dist > 60 and "Indo até " or "Lutando com ") .. near.model.Name
     if near.dist > 25 and not Move.to(near.root.Position, 12, alive) then
         State.skipMob[near.model] = os.clock() + 60
         return
     end
     local name = near.model.Name
     local id = obj.key .. "/" .. Logic.key(name)
-    local result = Combat.fight(near, near.named and 60 or 30, alive, not near.named)
+    State.status = "Lutando com " .. name
+    if near.named then Store.remember("mobs", name, near.root.Position) end
+    local result = Combat.fight(near, near.named and 300 or 30, alive, not near.named)
     if result == "imune" then Track.misses[id] = 4 end
     if result ~= "abate" then
-        if result ~= "vida" and result ~= "parado" then State.skipMob[near.model] = os.clock() + 60 end
+        if result ~= "vida" and result ~= "parado" and result ~= "morto" then State.skipMob[near.model] = os.clock() + 60 end
         return
     end
     State.kills += 1
@@ -2027,11 +2375,33 @@ function Track.hit(obj, near)
     Track.misses[id] = (Track.misses[id] or 0) + 1
 end
 
+-- Prompt cujo objeto aparece no texto da etapa ("Torn Grimoire Page" em "Collect the torn grimoire pages"): o que
+-- estiver na distancia da bussola ou, sem ela, o mais perto.
+function Track.object(obj, skip)
+    local _, _, root = World.character()
+    local compass, best, bestScore = Nav.distance(), nil, nil
+    for prompt in pairs(World.prompts) do
+        local p = root and prompt.Enabled and not skip[prompt] and Logic.hasWords(obj.text, prompt.ObjectText) and World.promptPos(prompt)
+        if p then
+            local dist = (p - root.Position).Magnitude
+            local score = compass and math.abs(dist - compass) or dist
+            if not bestScore or score < bestScore then best, bestScore = prompt, score end
+        end
+    end
+    return best
+end
+
 -- Encontrar, libertar, coletar etc.: vai ate o marcador, luta com quem estiver em cima e usa o botao de interagir.
 function Track.other(obj)
     local alive = Track.alive(obj)
     State.status = "Indo até a missão"
-    if Nav.distance() and not Track.nearestMob(obj, 40) then
+    local tried = Track.prompts[obj.key] or {}
+    Track.prompts[obj.key] = tried
+    local target = Track.object(obj, tried)
+    if target and not Move.to(World.promptPos(target), 6, alive) then target = nil end
+    if not alive() then return end
+    target = target or Nav.toMatch(alive, tried, true)
+    if not target and Nav.distance() and not Track.nearestMob(obj, 40) then
         local ok, why = Nav.go(10, function() return alive() and Track.nearestMob(obj, 40) == nil end)
         if not ok and not Track.nearestMob(obj, 40) then
             if alive() and why then Track.fail(obj, why) end
@@ -2040,14 +2410,12 @@ function Track.other(obj)
     end
     local _, _, root = World.character()
     if not root or not alive() then return end
-    local near = Track.nearestMob(obj, 60)
+    local near = Track.nearestMob(obj, target and 25 or 60)
     if near then
         Track.hit(obj, near)
         return
     end
-    local tried = Track.prompts[obj.key] or {}
-    Track.prompts[obj.key] = tried
-    local prompt = World.nearestPrompt(root.Position, 45, tried)
+    local prompt = target or World.nearestPrompt(root.Position, 45, tried)
     if prompt then
         tried[prompt] = true
         State.status = "Interagindo"
@@ -2073,7 +2441,7 @@ function Farm.search(targets, root)
     local entry = Quest.entryOf(id)
     local s = State.spiral
     if s.id ~= id then
-        local g = entry and World.giver(entry.giver)
+        local g = entry and World.giver(entry.model)
         s = { id = id, n = 0, center = Store.position("mobs", id) or World.anchor(id) or (g and g.pos) or root.Position }
         State.spiral = s
     end
@@ -2089,7 +2457,7 @@ function Farm.search(targets, root)
         s.n = 1
         return
     end
-    local dx, dz = Logic.ringPoint(s.n, boss and 30 or 60, boss and 30 or CONFIG.Farm.SearchRadius)
+    local dx, dz = Logic.ringPoint(s.n, boss and 30 or 60, boss and 30 or 300)
     if not dx then
         s.n = 0
         if boss and Store.position("mobs", id) then -- a wiki fala em 30 s para o boss renascer: espera na arena
@@ -2124,7 +2492,7 @@ function Farm.step()
     local entry, best = Quest.best(level)
     local action, why = Logic.decide({
         mode = CONFIG.Farm.Mode, lowHealth = Combat.lowHealth(hum), hasMobs = #targets > 0, quest = State.quest,
-        targetVisible = #targets > 0 and #World.mobs(targets, root.Position, CONFIG.Farm.SearchRadius) > 0,
+        targetVisible = #targets > 0 and #World.mobs(targets, root.Position, math.huge) > 0,
         autoRepeat = CONFIG.Quest.AutoRepeat, now = os.clock(), level = level, entry = entry, best = best, tracked = State.tracked,
     })
     if action == "REST" then
@@ -2248,7 +2616,7 @@ function Esp.tick()
     if root and c.Bosses then show(bosses, Color3.fromRGB(255, 110, 110)) end
     if root and c.Givers then
         for _, e in ipairs(ROUTE) do
-            local g = World.giver(e.giver)
+            local g = World.giver(e.model)
             local model = g and g.prompt and g.prompt:FindFirstAncestorOfClass("Model")
             local dist = g and (g.pos - root.Position).Magnitude
             if model and model ~= workspace and dist <= c.Distance then
@@ -2301,9 +2669,11 @@ function Farm.gameData()
     for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
         if d:IsA("ModuleScript") then
             local n = string.lower(d.Name)
+            local fight = string.find(n, "combat", 1, true) or string.find(n, "attack", 1, true) or string.find(n, "hitbox", 1, true)
+                or string.find(n, "damage", 1, true) or string.find(n, "skill", 1, true) or string.find(n, "remote", 1, true)
             local quest = string.find(n, "quest", 1, true) or string.find(n, "mission", 1, true) or string.find(n, "objective", 1, true)
             local other = string.find(n, "npc", 1, true) or string.find(n, "mob", 1, true) or string.find(n, "enem", 1, true)
-                or string.find(n, "boss", 1, true) or string.find(n, "combat", 1, true) or string.find(n, "marker", 1, true)
+                or string.find(n, "boss", 1, true) or fight or string.find(n, "marker", 1, true)
                 or string.find(n, "waypoint", 1, true) or string.find(n, "network", 1, true)
             if quest or other then table.insert(names, d:GetFullName() .. (loaded[d] and " (carregado)" or "")) end
             if (quest or other) and loaded[d] and #data < 12 then
@@ -2317,7 +2687,57 @@ function Farm.gameData()
     return names, data
 end
 
--- Tudo que falta medir no jogo, em texto, para ajustar a proxima versao.
+-- Grava os pedidos que o proprio jogo manda ao servidor enquanto o jogador ataca com a mao. So escuta quando o botao e
+-- apertado, e nao muda nem bloqueia nada.
+local Spy = { on = false, raw = {}, lines = {} }
+function Spy.install()
+    if Spy.ready ~= nil then return Spy.ready end
+    Spy.ready = type(hookmetamethod) == "function" and type(getnamecallmethod) == "function"
+    if not Spy.ready then return false end
+    local wrap = type(newcclosure) == "function" and newcclosure or function(f) return f end
+    local old
+    old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+        if Spy.on and #Spy.raw < 500 then
+            local method = getnamecallmethod() -- nenhum metodo pode ser chamado aqui dentro: trocaria o nome para o original
+            if method == "FireServer" or method == "InvokeServer" then
+                table.insert(Spy.raw, { remote = self, method = method, args = table.pack(...) })
+            end
+        end
+        return old(self, ...)
+    end))
+    return true
+end
+
+function Spy.text(v)
+    local t = typeof(v)
+    if t == "Instance" then return v:GetFullName() end
+    if t == "Vector3" then return ("Vector3(%.1f, %.1f, %.1f)"):format(v.X, v.Y, v.Z) end
+    if t == "CFrame" then return ("CFrame(%.1f, %.1f, %.1f)"):format(v.Position.X, v.Position.Y, v.Position.Z) end
+    return Logic.dump(v, 3, 300)
+end
+
+function Spy.finish()
+    Spy.on, Spy.lines = false, {}
+    local count, order = {}, {}
+    for _, r in ipairs(Spy.raw) do
+        local name = r.remote:GetFullName() .. ":" .. r.method
+        if not count[name] then count[name] = { n = 0, samples = {} }; table.insert(order, name) end
+        local c, args = count[name], {}
+        c.n += 1
+        for i = 1, r.args.n do table.insert(args, Spy.text(r.args[i])) end
+        local text = table.concat(args, ", ")
+        if #c.samples < 4 and not table.find(c.samples, text) then table.insert(c.samples, text) end
+    end
+    for _, name in ipairs(order) do
+        table.insert(Spy.lines, ("%dx %s"):format(count[name].n, name))
+        for _, sample in ipairs(count[name].samples) do table.insert(Spy.lines, "    (" .. sample .. ")") end
+    end
+    Spy.raw = {}
+    if #Spy.lines == 0 then Spy.lines = { "nenhum pedido com FireServer/InvokeServer apareceu" } end
+end
+
+-- Tudo que falta medir no jogo, em texto. O mais importante vem primeiro, porque o chat corta mensagens longas: a area de
+-- transferencia leva ate 12 mil letras e o arquivo leva tudo.
 function Farm.report()
     local out = {}
     local function add(...) table.insert(out, string.format(...)) end
@@ -2325,33 +2745,73 @@ function Farm.report()
         add("\n== %s (%d)", title, #items)
         for i = 1, math.min(#items, max) do table.insert(out, items[i]) end
     end
+    local function attributes(inst)
+        local list = {}
+        for k, v in pairs(inst:GetAttributes()) do table.insert(list, k .. "=" .. string.sub(tostring(v), 1, 60)) end
+        table.sort(list)
+        return table.concat(list, " | ")
+    end
+    local function children(inst)
+        local list = {}
+        for _, c in ipairs(inst:GetChildren()) do
+            if not c:IsA("BasePart") and #list < 40 then table.insert(list, c.ClassName .. " " .. c.Name) end
+        end
+        return table.concat(list, " | ")
+    end
+    local char, hum, root = World.character()
+    local from = root and root.Position or Vector3.zero
     local lvl, src = Quest.level()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
-    add("Nivel: %s (%s) | modo %s | movimento %s | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
-        CONFIG.Move.Mode, State.status, tostring(State.hint))
-    add("Ataque: %s | tirou vida: %s | abates %d | missoes %d", Combat.plan().name, tostring(Combat.verified), State.kills, State.missions)
+    add("Nivel: %s (%s) | modo %s | movimento %s %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
+        CONFIG.Move.Mode, CONFIG.Move.FlySpeed, State.status, tostring(State.hint))
+    add("Ataque: %s | calibrado: %s | cliques %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
+        Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
+    add("Vida: Humanoid %s | barra %s | Mastery %s", hum and ("%d/%d"):format(hum.Health, hum.MaxHealth) or "morto",
+        tostring(Screen.value(NAMES.Vitals, "Health")), tostring(Screen.value(NAMES.Mastery, "Bar")))
     local q = State.quest
-    add("Missao: %s", q and ("%s %s/%s (%s)"):format(q.mob, tostring(q.cur), tostring(q.max), q.source) or "nenhuma")
-
+    add("Missao: %s | placas lidas: %d", q and ("%s %s/%s (%s)"):format(q.mob, tostring(q.cur), tostring(q.max), q.source) or "nenhuma", World.routeRead or 0)
     local tr = Quest.readTracked()
-    add("Rastreada: %s | bussola: %s m (%s) | ultima opcao de dialogo: %s", tr and ("%s [%s] %s/%s em %s"):format(tr.text, tr.kind,
-        tostring(tr.cur), tostring(tr.max), tr.label:GetFullName()) or "nenhuma", tostring(Nav.distance()), tostring(Nav.info), tostring(State.lastChoice))
-
+    add("Rastreada: %s | bussola: %s m | ultima opcao de dialogo: %s", tr and ("%s [%s] %s/%s"):format(tr.text, tr.kind,
+        tostring(tr.cur), tostring(tr.max)) or "nenhuma", tostring(Nav.distance()), tostring(State.lastChoice))
     add("Escolhas apertadas: %s", #Input.log > 0 and table.concat(Input.log, " | ") or "nenhuma")
+    section("Teste das posicoes", Combat.log, 16)
+    if #Spy.lines > 0 then section("Pedidos gravados no ataque manual", Spy.lines, 60) end
 
-    local _, _, root = World.character()
-    local from = root and root.Position or Vector3.zero
+    add("\n== Personagem")
+    if char then
+        add("atributos: %s", attributes(char))
+        add("filhos: %s", children(char))
+    end
+    add("atributos do jogador: %s", attributes(LocalPlayer))
+    local mob = World.hostiles(from, 2000)[1]
+    if mob then
+        add("\n== Mob mais perto: %s | vida %d/%d | %d st", mob.model.Name, mob.hum.Health, mob.hum.MaxHealth, mob.dist)
+        add("atributos: %s", attributes(mob.model))
+        add("filhos: %s", children(mob.model))
+    end
+
+    local remotes = {}
+    for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+        if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d.ClassName == "UnreliableRemoteEvent" then
+            table.insert(remotes, (d.ClassName == "RemoteFunction" and "RF " or "RE ") .. string.gsub(d:GetFullName(), "^ReplicatedStorage%.", ""))
+        end
+    end
+    section("Remotes (so nomes)", remotes, 100)
+    local names, data = Farm.gameData()
+    section("Modulos do jogo", names, 60)
+    section("Dados dos modulos", data, 12)
+
     local npcs, prompts, seen = {}, {}, {}
-    for hum in pairs(World.humanoids) do
-        local model = hum.Parent
+    for h in pairs(World.humanoids) do
+        local model = h.Parent
         if model and model:IsA("Model") and not World.isPlayer(model) then
             local r = World.rootOf(model)
             local parent = model.Parent and model.Parent:GetFullName() or "?"
             local id = parent .. "/" .. Logic.key(model.Name)
             if r and not seen[id] then
                 seen[id] = true
-                table.insert(npcs, ("%s | em %s | vida %d/%d | %d st | nomes: %s"):format(model.Name, parent, hum.Health, hum.MaxHealth,
-                    (r.Position - from).Magnitude, table.concat(World.namesOf(model), " ; ")))
+                table.insert(npcs, ("%s | em %s | vida %d/%d | %d st | nomes: %s"):format(model.Name, parent, h.Health, h.MaxHealth,
+                    (r.Position - from).Magnitude, (string.gsub(table.concat(World.namesOf(model), " ; "), "\n", " / "))))
             end
         end
     end
@@ -2361,31 +2821,11 @@ function Farm.report()
             table.insert(prompts, ("%s | objeto '%s' | acao '%s' | segurar %.1fs"):format(p:GetFullName(), p.ObjectText, p.ActionText, p.HoldDuration))
         end
     end
-    local texts, buttons, boxes, remotes, tools, levels, beams = {}, {}, {}, {}, {}, {}, {}
+    local texts, buttons, boxes, tools, levels = {}, {}, {}, {}, {}
     local s = Screen.scan(true)
     for _, t in ipairs(s.texts) do
         if Logic.parseCount(t.Text) or Logic.levelFromText(t.Text) or Logic.objective(t.Text) or Logic.markerDistance(t.Text) then
             table.insert(texts, ("'%s' em %s"):format(t.Text, t:GetFullName()))
-        end
-    end
-    for _, holder in ipairs({ LocalPlayer, LocalPlayer.Character or LocalPlayer }) do
-        for k, v in pairs(holder:GetAttributes()) do
-            if string.find(string.lower(k), "level", 1, true) or string.find(string.lower(k), "lvl", 1, true) then
-                table.insert(levels, ("atributo %s = %s em %s"):format(k, tostring(v), holder.Name))
-            end
-        end
-    end
-    for _, d in ipairs(workspace:GetDescendants()) do
-        if d:IsA("Beam") and d.Enabled and d.Attachment1 and #beams < 30 then
-            table.insert(beams, ("%s | fim a %d st"):format(d:GetFullName(), (d.Attachment1.WorldPosition - from).Magnitude))
-        end
-    end
-    local markers = {}
-    for _, d in ipairs(LocalPlayer:GetDescendants()) do
-        if d:IsA("BillboardGui") and d.Adornee then
-            local words = {}
-            for _, t in ipairs(d:GetDescendants()) do if t:IsA("TextLabel") and t.Text ~= "" then table.insert(words, t.Text) end end
-            table.insert(markers, ("%s | em %s | '%s'"):format(d:GetFullName(), d.Adornee:GetFullName(), table.concat(words, " ")))
         end
     end
     local choices = {}
@@ -2398,27 +2838,18 @@ function Farm.report()
     for _, d in ipairs(LocalPlayer:GetDescendants()) do
         if d:IsA("TextBox") then table.insert(boxes, ("'%s' em %s"):format(d.PlaceholderText, d:GetFullName())) end
         if d:IsA("Tool") then table.insert(tools, d.Name) end
-        if d:IsA("ValueBase") and (string.find(string.lower(d.Name), "level", 1, true) or string.find(string.lower(d.Name), "lvl", 1, true)) then
+        if d:IsA("ValueBase") and string.find(string.lower(d.Name), "level", 1, true) then
             table.insert(levels, ("%s = %s"):format(d:GetFullName(), tostring(d.Value)))
         end
     end
-    for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
-        if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then table.insert(remotes, d.ClassName .. " " .. d:GetFullName()) end
-    end
-    section("NPCs e mobs", npcs, 80)
-    section("Prompts a menos de 300 st", prompts, 60)
-    section("Missoes, contadores e niveis na tela", texts, 60)
-    section("Valores com nome de nivel", levels, 30)
-    section("Linhas (Beam) no mapa", beams, 30)
-    section("Marcadores presos a algo", markers, 40)
+    section("Itens na mochila", tools, 40)
     section("Escolhas do dialogo", choices, 20)
+    section("Missoes, contadores e niveis na tela", texts, 40)
+    section("Prompts a menos de 300 st", prompts, 40)
+    section("NPCs e mobs", npcs, 120)
+    section("Valores com nome de nivel", levels, 30)
     section("Botoes na tela", buttons, 80)
     section("Campos de texto", boxes, 20)
-    section("Itens na mochila", tools, 40)
-    section("Remotes (so nomes)", remotes, 150)
-    local names, data = Farm.gameData()
-    section("Modulos do jogo", names, 120)
-    section("Dados dos modulos", data, 12)
     World.anchorAt = nil
     World.anchor("")
     local anchors = {}
@@ -2426,7 +2857,8 @@ function Farm.report()
     section("Pontos com nome de NPC ou mob", anchors, 60)
     local text = table.concat(out, "\n")
     if Store.available then pcall(writefile, Store.dir .. "/relatorio.txt", text) end
-    local copied = type(setclipboard) == "function" and pcall(setclipboard, text)
+    local short = #text > 12000 and string.sub(text, 1, 12000) .. "\n(cortado aqui; completo em GrimoiresHub/relatorio.txt)" or text
+    local copied = type(setclipboard) == "function" and pcall(setclipboard, short)
     return text, copied
 end
 
@@ -2817,7 +3249,7 @@ function UI.build()
     tile(3, "Missões", function() return tostring(State.missions) end)
     tile(4, "Vida", function()
         local _, hum = World.character()
-        return hum and hum.MaxHealth > 0 and ("%d%%"):format(hum.Health / hum.MaxHealth * 100) or "-"
+        return hum and ("%d%%"):format(World.health(hum) * 100) or "-"
     end)
 
     -- UIGradient tambem pinta o texto do proprio objeto: por isso o texto fica num TextLabel filho
@@ -2854,7 +3286,6 @@ function UI.build()
     end)
     toggle(prefs, "Repetir missão", "Aperta Repeat Quest quando a missão termina", CONFIG.Quest, "AutoRepeat")
     toggle(prefs, "Missões de boss", "Duas mortes num boss: volta às comuns por 15 min", CONFIG.Quest, "Bosses")
-    slider(prefs, "Distância de busca", CONFIG.Farm, "SearchRadius", 100, 800, 50, " st")
 
     local pickMobs = card(missions, "Mobs do modo Só mobs")
     local mobNames = {}
@@ -2863,39 +3294,44 @@ function UI.build()
     input(pickMobs, "Outros mobs", "Separe por vírgula", "nome do mob", function() return CONFIG.Farm.ExtraMobs end, function(t) CONFIG.Farm.ExtraMobs = string.sub(t, 1, 200) end)
 
     local routeCard = card(missions, "Rota por nível")
-    note(routeCard, function() return "Ponto verde: NPC já gravado. Cinza: passe perto dele uma vez." end)
+    note(routeCard, function() return "Lida das placas dos NPCs do jogo. Ponto verde: o hub sabe onde o NPC está." end)
     for _, e in ipairs(ROUTE) do
         local r = row(routeCard, 30)
         local dot = frame(r, { Size = UDim2.fromOffset(8, 8), Position = UDim2.fromOffset(2, 11), BackgroundColor3 = C.item })
         round(dot, 4)
-        label(r, tostring(e.level), 12, C.gold, BOLD, { Size = UDim2.new(0, 30, 1, 0), Position = UDim2.fromOffset(18, 0) })
-        local name = label(r, e.id .. (e.count and (" ×%d"):format(e.count) or "") .. (e.boss and "  (boss)" or ""), 12, C.text, MEDIUM, { Size = UDim2.new(0.55, -50, 1, 0), Position = UDim2.fromOffset(50, 0) })
-        label(r, e.manual and "manual: " .. e.manual or e.giver, 11, C.dim, REGULAR, { Size = UDim2.new(0.45, 0, 1, 0), Position = UDim2.fromScale(0.55, 0), TextXAlignment = Enum.TextXAlignment.Right })
-        watch(function() return World.giver(e.giver) ~= nil end, function(on) dot.BackgroundColor3 = on and C.good or C.item end)
+        label(r, e.top and ("%d-%d"):format(e.level, e.top) or tostring(e.level), 12, C.gold, BOLD, { Size = UDim2.new(0, 54, 1, 0), Position = UDim2.fromOffset(18, 0) })
+        local name = label(r, e.id .. (e.count and (" ×%d"):format(e.count) or "") .. (e.boss and "  (boss)" or ""), 12, C.text, MEDIUM, { Size = UDim2.new(0.62, -74, 1, 0), Position = UDim2.fromOffset(74, 0) })
+        label(r, e.giver, 11, C.dim, REGULAR, { Size = UDim2.new(0.38, 0, 1, 0), Position = UDim2.fromScale(0.62, 0), TextXAlignment = Enum.TextXAlignment.Right })
+        watch(function() return World.giver(e.model) ~= nil end, function(on) dot.BackgroundColor3 = on and C.good or C.item end)
         watch(function() return State.quest ~= nil and State.quest.entry == e end, function(on) name.TextColor3 = on and C.gold or C.text end)
     end
 
     ---------------- Combate ----------------
     local combat = tab("Combate")
     local atk = card(combat, "Ataque")
+    note(atk, function()
+        if not Combat.id then return "Na primeira luta o hub testa as posições e fica com a que mais acerta." end
+        local sc = Combat.score[Combat.id]
+        local rate = sc and sc.t > 1 and (" · %.1f acertos por segundo"):format(sc.hits / sc.t) or ""
+        return (Combat.calibrated and "Melhor até agora: " or "Testando: ") .. Combat.describe(Combat.id) .. rate
+    end, C.gold)
+    toggle(atk, "Achar a melhor posição sozinho", "Mede os acertos em cima e do lado do mob", CONFIG.Combat, "AutoStance", Combat.recalibrate)
+    action(atk, "Testar as posições de novo", Combat.recalibrate)
     slider(atk, "Tempo entre golpes", CONFIG.Combat, "Interval", 0.1, 1, 0.05, " s")
     slider(atk, "Alcance do golpe", CONFIG.Combat, "Range", 4, 20, 1, " st")
-    label(atk, "Slot da arma ou magia", 13, C.text, MEDIUM, { Size = UDim2.new(1, 0, 0, 16), LayoutOrder = nextOrder() })
-    choice(atk, "Slot", { { "Auto", "Auto" }, { "None", "Nenhum" }, { "1", "Tecla 1" }, { "2", "Tecla 2" } }, CONFIG.Combat, "Slot", function() Combat.slotFor = {} end)
-    note(atk, function()
-        return ("Método: %s%s"):format(Combat.plan().name, Combat.verified and " (tirou vida)" or " (ainda testando)")
-    end)
+    label(atk, "Slot de ataque", 13, C.text, MEDIUM, { Size = UDim2.new(1, 0, 0, 16), LayoutOrder = nextOrder() })
+    choice(atk, "Slot", { { "Auto", "Auto" }, { "None", "Nenhum" }, { "1", "1 (arma)" }, { "2", "2 (grimório)" } }, CONFIG.Combat, "Slot", Combat.recalibrate)
     local sk = card(combat, "Skills")
     toggle(sk, "Usar skills", "Aperta as teclas marcadas durante a luta", CONFIG.Combat, "Skills")
     chips(sk, { "Z", "X", "C", "V", "E", "B", "G" }, CONFIG.Combat.SkillKeys, 7, 13)
-    slider(sk, "Repetir cada skill a cada", CONFIG.Combat, "SkillInterval", 1, 30, 1, " s")
+    slider(sk, "Repetir cada skill a cada", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
-    choice(fly, "Posição", { { "Side", "Do lado do mob" }, { "Above", "Em cima do mob" } }, CONFIG.Move, "FlyPosition")
+    choice(fly, "Posição", { { "Above", "Em cima do mob" }, { "Side", "Do lado do mob" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
     slider(fly, "Velocidade do voo", CONFIG.Move, "FlySpeed", 20, 120, 5, " st/s")
     slider(fly, "Altura em cima do mob", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
     local safe = card(combat, "Segurança")
-    slider(safe, "Descansar com vida abaixo de", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
+    slider(safe, "Fugir com vida abaixo de", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
     slider(safe, "Voltar com vida em", CONFIG.Safety, "ResumeAt", 30, 100, 5, "%")
     slider(safe, "Parar após mortes em 5 min", CONFIG.Safety, "MaxDeaths", 0, 10, 1, "")
 
@@ -2918,7 +3354,25 @@ function UI.build()
     end)
     note(codes, function() return Codes.status end, C.gold)
     local rep = card(extras, "Relatório para ajustes")
-    note(rep, function() return "Lista os nomes que o jogo usa (mobs, NPCs, botões). Rode perto de um NPC de missão, com o diálogo aberto." end)
+    note(rep, function() return "Se o ataque não acertar: aperte Gravar, bata num mob com a mão por 12 segundos e cole o resultado no chat." end)
+    action(rep, "Gravar meu ataque", function(b)
+        if Spy.on then return end
+        Farm.set(false)
+        if not Spy.install() then
+            b.Text = "Seu executor não grava. Use Copiar relatório"
+            task.delay(4, function() b.Text = "Gravar meu ataque" end)
+            return
+        end
+        Spy.raw, Spy.on = {}, true
+        for left = 12, 1, -1 do
+            b.Text = ("Bata num mob agora! %d s"):format(left)
+            task.wait(1)
+        end
+        Spy.finish()
+        local _, copied = Farm.report()
+        b.Text = copied and "Copiado! Cole no chat" or "Salvo em GrimoiresHub/relatorio.txt"
+        task.delay(5, function() b.Text = "Gravar meu ataque" end)
+    end)
     action(rep, "Copiar relatório", function(b)
         local _, copied = Farm.report()
         b.Text = copied and "Copiado! Cole no chat" or (Store.available and "Salvo em GrimoiresHub/relatorio.txt" or "Seu executor não copia nem salva")
@@ -3000,10 +3454,12 @@ function State.unload()
     Store.save()
     State.running = false
     for _, c in ipairs(State.connections) do c:Disconnect() end
+    Spy.on = false
     if State.gui then State.gui:Destroy() end
     env.__GrimoiresHub = nil
 end
 
+World.readRoute()
 UI.build()
 
 local function every(seconds, name, fn)
@@ -3021,6 +3477,7 @@ every(0.4, "missao", function()
     State.tracked = Quest.readTracked()
     Quest.refresh()
     Quest.tryRepeat()
+    Quest.skipScene()
 end)
 every(2, "mapa", World.learn)
 every(0.5, "esp", Esp.tick)
@@ -3058,7 +3515,7 @@ end)
 
 env.__GrimoiresHub = {
     Version = VERSION, Unload = State.unload, Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, ROUTE = ROUTE },
+    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end

@@ -196,16 +196,16 @@ runSim(4)
 check("depois da luta fica em pe", math.abs(root().CFrame.LookVector.Y) < 0.1, root().CFrame.LookVector.Y)
 T.Farm.set(false)
 
--- 4) altura demais para o golpe: desce sozinho em vez de trocar o ataque que ja funciona
-C.Combat.Plan, C.Move.FlyHeight = "Clique", 12
-T.Combat.reset()
+-- 4) altura demais para o golpe: troca de posicao sozinho e guarda a que acerta
+C.Move.FlyHeight = 12
+T.Combat.recalibrate()
 line.Text, count.Text, target, got = "Derrote Batedores Bandidos", "0/3", camp, 0
 root().CFrame = CFrame.new(camp)
 runSim(1)
 T.Farm.set(true)
 t0 = SIM.time
 while got < 3 and SIM.time - t0 < 90 do runSim(1) end
-check("golpe nao alcanca: desce ate acertar", got == 3 and C.Move.FlyHeight < 12 and T.Combat.plan().name == "Clique", got .. " | " .. C.Move.FlyHeight .. " | " .. T.Combat.plan().name)
+check("golpe nao alcanca: acha outra posicao", got == 3 and T.Combat.setup() ~= "2/Above", got .. " | " .. table.concat(T.Combat.log, " ; "))
 T.Farm.set(false)
 
 -- 5) objetivo com verbo que o hub nao conhece: le pelo painel

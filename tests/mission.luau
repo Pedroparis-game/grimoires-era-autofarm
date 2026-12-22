@@ -11,6 +11,7 @@ end
 print = realPrint
 
 LocalPlayer:SetAttribute("Level", 599) -- valor solto que enganou a v1
+LocalPlayer:SetAttribute("PlayerLevel", nil) -- sem os valores do jogo, o nivel sai da barra de XP
 W.setQuest("Bandit", "Bandits", 5)
 W.quest = nil
 tracker.Visible = false
@@ -270,7 +271,7 @@ moduleData[data].Chapter1.Next.Loop = moduleData[data].Chapter1
 
 local text = H.Report()
 check("relatorio traz os dados de missao do jogo", string.find(text, 'Giver="Road Warden"', 1, true) ~= nil and string.find(text, "farmer rowan em -420", 1, true) ~= nil)
-check("relatorio mostra a missao, a bussola e os niveis", string.find(text, "Ferreiro", 1, true) and string.find(text, "= 599", 1, true) and string.find(text, "Nível 60", 1, true))
+check("relatorio mostra a missao, a bussola e os niveis", string.find(text, "Ferreiro", 1, true) and string.find(text, "Level=599", 1, true) and string.find(text, "Nível 60", 1, true))
 S.unload()
 runSim(1)
 check("nenhum erro de script", #SIM.errors == 0 and #SIM.warns == 0, (SIM.errors[1] or SIM.warns[1]))

@@ -8,7 +8,7 @@ local playerGui = Instance.new("PlayerGui")
 playerGui.Parent = LocalPlayer
 local backpack = Instance.new("Backpack")
 backpack.Parent = LocalPlayer
-LocalPlayer:SetAttribute("Level", 1)
+LocalPlayer:SetAttribute("PlayerLevel", 1)
 service("CoreGui")
 UIS.MouseEnabled, UIS.TouchEnabled = true, false
 
@@ -72,7 +72,7 @@ local otherBody = newBody("Bandit", Vector3.new(84, 3, 60), workspace, 100)
 owners[otherBody] = other
 
 local enemies = Instance.new("Folder")
-enemies.Name = "Enemies"
+enemies.Name = "Npcs" -- pastas com os nomes medidos no jogo
 enemies.Parent = workspace
 function W.spawnMob(kind, pos, hp)
     local m, h = newBody(kind, pos, enemies, hp or 30)
@@ -142,16 +142,29 @@ function W.setQuest(kind, plural, max)
     show()
 end
 
-function W.addNpc(name, pos, kind, plural, max)
-    local m = newBody(name, pos, workspace, 100)
+local npcFolder, givers = Instance.new("Folder"), Instance.new("Folder")
+npcFolder.Name, givers.Name = "NPCS", "QuestGivers"
+npcFolder.Parent, givers.Parent = workspace, npcFolder
+-- Quem da missao como no jogo: Model "<mob> Quest Giver", prompt "Interact" e a placa "Quest 1~9\nBandit x5".
+function W.addNpc(name, pos, kind, plural, max, model, sign)
+    local m = newBody(model or name, pos, model and givers or workspace, 100)
+    if sign then
+        local bb = Instance.new("BillboardGui")
+        bb.Parent = m
+        for _, text in ipairs({ name .. " [Lv. 1]", sign }) do
+            local t = Instance.new("TextLabel")
+            t.Text = text
+            t.Parent = bb
+        end
+    end
     local p = Instance.new("ProximityPrompt")
-    p.ActionText, p.ObjectText = "Talk", name
+    p.Name, p.ActionText, p.ObjectText = "Interact", "Quest", name
     p.Parent = m.PrimaryPart
     W.npcs[p] = { kind = kind, plural = plural, max = max, part = m.PrimaryPart }
     return m
 end
-W.addNpc("Bandit Hunter", Vector3.new(20, 3, 0), "Bandit", "Bandits", 5)
-W.addNpc("Road Warden", Vector3.new(-250, 3, 50), "BanditScout", "Bandit Scouts", 6)
+W.addNpc("Bandit Hunter", Vector3.new(20, 3, 0), "Bandit", "Bandits", 5, "Bandit Quest Giver", "Quest 1~9\nBandit x5")
+W.addNpc("Road Warden", Vector3.new(-250, 3, 50), "BanditScout", "Bandit Scouts", 6, "Bandit Scout Quest Giver", "Quest 10~19\nBandit Scout x6")
 
 SIM.onPrompt = function(p)
     local n = W.npcs[p]

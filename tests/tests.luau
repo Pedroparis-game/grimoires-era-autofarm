@@ -10,14 +10,16 @@ print = realPrint
 local HUB = "GrimoiresHub/config.json"
 
 -- config salva quebrada ou com tipos errados nao pode derrubar o hub
-SIM.files[HUB] = '{"Combat":{"Range":"dez","Interval":0.3},"Farm":{"Mode":"Auto"},"Lixo":1}'
+SIM.files[HUB] = '{"Combat":{"Range":"dez","Interval":0.3},"Farm":{"Mode":"Auto"},"Safety":{"RestBelow":45},"Move":{"FlyPosition":"Side"},"Lixo":1}'
 SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
 local L = T.Logic
 check("config: tipo errado volta ao padrao", C.Combat.Range == 7, C.Combat.Range)
-check("config: valor valido e mantido", C.Combat.Interval == 0.3)
+check("config: valor valido e mantido", C.Safety.RestBelow == 45, C.Safety.RestBelow)
+check("config da v3: ritmo e posicao antigos sao corrigidos", C.Combat.Interval == 0.2 and C.Move.FlyPosition == "Above" and C.Rev == 4)
+C.Safety.RestBelow = 30
 check("config: chave desconhecida some", C.Lixo == nil)
 
 -- logica pura
@@ -35,7 +37,14 @@ local none = { bosses = true, blocked = {}, now = 0 }
 check("rota: nivel 14 = Scout", L.pickQuest(T.ROUTE, 14, none).id == "Bandit Scout")
 check("rota: nivel 17 com boss = Chief", L.pickQuest(T.ROUTE, 17, none).id == "Bandit Chief")
 check("rota: nivel 17 sem boss = Scout", L.pickQuest(T.ROUTE, 17, { bosses = false, blocked = {}, now = 0 }).id == "Bandit Scout")
-check("rota: missao com mineracao fica fora", L.pickQuest(T.ROUTE, 120, none).id == "Boar Boss")
+check("rota: nivel 63 = Bandit Elite", L.pickQuest(T.ROUTE, 63, none).id == "Bandit Elite")
+local sign = L.questSign("Quest 60~69\nBandit Elite x10")
+check("placa de missao comum", sign.level == 60 and sign.top == 69 and sign.mob == "Bandit Elite" and sign.count == 10 and not sign.boss)
+sign = L.questSign("Boss Lv 26\nRogue Mage")
+check("placa de boss", sign.level == 26 and sign.mob == "Rogue Mage" and sign.count == 1 and sign.boss and L.questSign("Road Warden [Lv. 10]") == nil)
+check("rota corrigida pela placa do NPC", T.ROUTE[1].count == 5 and T.ROUTE[2].count == 6 and T.World.routeRead == 2, T.World.routeRead)
+local cur, max = L.vital("20 / 1.7k")
+check("barra de vida", cur == 20 and max == 1700 and L.vital("1,256/1,279") == 1256 and L.vital("VIDA") == nil)
 check("rota: bloqueada e pulada", L.pickQuest(T.ROUTE, 14, { bosses = true, blocked = { ["Bandit Scout"] = 9 }, now = 0 }).id == "Bandit")
 check("botao: compra nunca", L.pickButton({ "Buy now", "Accept 50 Robux" }, { "accept", "buy now" }) == nil)
 check("botao: prioridade das palavras", L.pickButton({ "Next", "Accept" }, { "accept", "next" }) == 2)
@@ -87,7 +96,7 @@ UIS.InputEnded:Fire(pos("MouseButton1", 160, 2))
 C.Combat.Range = 7
 
 -- 1) por nivel: pega, mata, repete e troca de missao ao subir de nivel
-W.onMission = function(k) if k == 2 then LocalPlayer:SetAttribute("Level", 12) end end
+W.onMission = function(k) if k == 2 then LocalPlayer:SetAttribute("PlayerLevel", 12) end end
 press(U.controls.Start)
 check("farm liga pelo botao", S.farming)
 runSim(150)
@@ -98,12 +107,12 @@ check("contagem do hub bate com a do mundo", S.missions == #W.missions, S.missio
 check("nunca clicou em cima do hub", W.clicksOnHub == 0, W.clicksOnHub)
 check("nunca comprou nem recusou", not W.bought and not W.declined)
 check("nao bateu em jogador", W.playerHits == 0, W.playerHits)
-check("metodo de ataque gravado", C.Combat.Plan == "Clique" and T.Combat.verified, C.Combat.Plan)
+check("posicao de ataque gravada", C.Combat.Best == "2/Ground" and T.Combat.calibrated, C.Combat.Best)
 check("apertou skills", (W.keys.Z or 0) > 0 and not W.keys.E and not W.keys.B)
-check("NPCs gravados", T.Store.position("givers", "Road Warden") ~= nil)
+check("NPCs gravados", T.Store.position("givers", "Bandit Scout Quest Giver") ~= nil)
 
 -- 2) nivel 17: o NPC do boss nunca foi visto, entao segue na melhor conhecida e avisa
-LocalPlayer:SetAttribute("Level", 17)
+LocalPlayer:SetAttribute("PlayerLevel", 17)
 S.quest, W.quest = nil, nil
 W.onMission = nil
 runSim(60)
@@ -113,8 +122,8 @@ press(U.controls.Start)
 check("farm desliga", not S.farming and S.status == "Parado")
 
 -- 2b) boss com o NPC conhecido: pega, espera nascer e mata
-W.addNpc("Bandit Chief Hunter", Vector3.new(20, 3, -60), "Bandit Chief", "Bandit Chief", 1)
-LocalPlayer:SetAttribute("Level", 17)
+W.addNpc("Bandit Chief Hunter", Vector3.new(20, 3, -60), "Bandit Chief", "Bandit Chief", 1, "Bandit Boss Quest Giver", "Boss Lv 16\nBandit Chief")
+LocalPlayer:SetAttribute("PlayerLevel", 17)
 S.quest, W.quest, S.blocked = nil, nil, {}
 tracker.Visible, banner.Visible, dialog.Visible = false, false, false
 root().CFrame, W.moveTarget = CFrame.new(Vector3.new(20, 3, -30)), nil
@@ -128,26 +137,27 @@ check("boss: mata e completa", table.find(W.missions, "Bandit Chief") ~= nil, S.
 runSim(25)
 T.Farm.set(false)
 
--- 3) o golpe so funciona com a tecla 2: descobre sozinho
+-- 3) o golpe so funciona com o slot 1: descobre sozinho, sem deixar a arma guardada
 local function reset(level)
     T.Farm.set(false)
-    LocalPlayer:SetAttribute("Level", level)
+    LocalPlayer:SetAttribute("PlayerLevel", level)
     S.quest, S.blocked, S.hint, W.quest, W.offer = nil, {}, nil, nil, nil
     tracker.Visible, banner.Visible, dialog.Visible = false, false, false
     root().CFrame, W.moveTarget = CFrame.new(Vector3.new(20, 3, 6)), nil
     human().Health = 100
-    T.Combat.slotFor = {}
+    T.Combat.held = {}
     runSim(2) -- o nivel e relido a cada 1,5 s
     S.quest = nil
 end
 reset(1)
-W.needSlot, W.slot, C.Combat.Plan = "Two", nil, ""
-T.Combat.reset()
+W.needSlot, W.slot = "One", nil
+T.Combat.recalibrate()
 local before = #W.missions
 T.Farm.set(true)
 runSim(90)
-check("descobriu a tecla 2", C.Combat.Plan == "Clique + slot 2", C.Combat.Plan)
-check("e completou missao com ela", #W.missions > before)
+check("descobriu o slot 1", C.Combat.Best == "1/Ground", C.Combat.Best .. " | " .. table.concat(T.Combat.log, " ; "))
+check("e completou missao com ele", #W.missions > before)
+T.Combat.recalibrate()
 W.needSlot = nil
 
 -- 4) contador ilegivel: conta os abates sozinho
@@ -200,7 +210,7 @@ reset(1)
 W.mobDps = 30
 T.Farm.set(true)
 local rested = false
-for _ = 1, 60 do runSim(1); rested = rested or string.find(S.status, "Descansando", 1, true) ~= nil end
+for _ = 1, 60 do runSim(1); rested = rested or string.find(S.status, "recuperar vida", 1, true) ~= nil end
 check("descansa com vida baixa", rested and W.deaths == 0, W.deaths)
 C.Safety.RestBelow, W.mobDps = 0, 400
 runSim(150)
@@ -265,7 +275,7 @@ T.Farm.set(true)
 check("no jogo antigo o farm nao liga", not S.farming and S.hint ~= nil)
 game.PlaceId, game.GameId = 120299741604934, 10770749098
 runSim(6)
-check("config salva em disco", string.find(SIM.files[HUB], "Clique", 1, true) ~= nil)
+check("config salva em disco", string.find(SIM.files[HUB], '"Best":"', 1, true) ~= nil)
 S.unload()
 runSim(1)
 check("encerra e limpa", genv.__GrimoiresHub == nil and S.gui.Parent == nil)
