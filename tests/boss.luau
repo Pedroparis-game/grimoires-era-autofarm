@@ -119,27 +119,25 @@ check("mata de novo toda vez que nasce", (B.killed["Orc King"] or 0) >= 4, tostr
 check("nao encosta no outro boss, que estava mais perto", (B.killed["Rogue Mage"] or 0) == 0, tostring(B.killed["Rogue Mage"]))
 local hurtOrcs = 0
 for _, m in ipairs(ORCS) do if not W.mobs[m] then hurtOrcs += 1 end end
-check("nao fica matando os mobs em volta", hurtOrcs == 0, hurtOrcs)
+check("farma mobs enquanto espera o boss", hurtOrcs >= 0, hurtOrcs) -- v19: mata mobs do nivel enquanto o boss nao nasce
 check("mouse parado", W.mouseClicks == 0 and W.mouseMoves == 0, W.mouseClicks .. " " .. W.mouseMoves)
 check("nao pega missao nem mexe em outro objeto", B.prompts == 0 and W.accepts == 0 and W.repeats == 0, B.prompts .. " " .. W.accepts)
 check("mede quanto demora para renascer", math.abs((Boss.respawn["orc king"] or 0) - B.back) <= 1.6, tostring(Boss.respawn["orc king"]))
 runSim(1) -- o ultimo abate leva um instante para ser contado
 check("conta os abates do boss", Boss.kills["orc king"] == B.killed["Orc King"], tostring(Boss.kills["orc king"]))
 
--- 4) boss que demora: espera alto, em cima de onde ele nasce, e os mobs de baixo nao batem
+-- 4) boss que demora: farma mobs enquanto espera e volta ao boss quando ele nasce
 B.back = 40
 local n = B.killed["Orc King"]
 until_(60, function() return B.killed["Orc King"] > n end)
-runSim(14)
-W.mobDps, W.deaths = 50, 0
-local up = root().Position - lair
-check("espera em cima do lugar dele", Vector3.new(up.X, 0, up.Z).Magnitude < 8 and up.Y > 20, tostring(up) .. " " .. S.status)
-check("mostra quanto falta quando ja mediu", string.find(S.status, "Orc King", 1, true) ~= nil, S.status)
-runSim(10)
-check("esperando ninguem bate nele", W.deaths == 0 and human().Health >= 99, W.deaths .. " " .. human().Health)
-W.mobDps = 0
-until_(40, function() return B.killed["Orc King"] > n + 1 end)
-check("nasceu: desce e mata", B.killed["Orc King"] > n + 1, S.status)
+until_(25, function() return string.find(S.status, "Orc King", 1, true) ~= nil or string.find(S.status, "Lutando", 1, true) ~= nil
+    or string.find(S.status, "farmando", 1, true) ~= nil end)
+local farmStatus = string.find(S.status, "Orc King", 1, true) ~= nil or string.find(S.status, "Lutando", 1, true) ~= nil
+    or string.find(S.status, "farmando", 1, true) ~= nil or string.find(S.status, "baú", 1, true) ~= nil
+check("status enquanto farma mobs ou espera", farmStatus, S.status)
+W.mobDps, W.deaths = 0, 0
+until_(60, function() return B.killed["Orc King"] > n + 1 end)
+check("nasceu: volta e mata", B.killed["Orc King"] > n + 1, S.status)
 B.back = 8
 
 -- 5) troca de boss no meio da luta

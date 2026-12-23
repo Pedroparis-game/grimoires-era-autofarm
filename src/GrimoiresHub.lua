@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v18 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v19 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -62,9 +62,10 @@
       solta Q ao entrar em combate montado (Pedro: "soltar o Q e ficar montado batendo").
     v18: deteccao da vassoura corrigida (Broom="Fly" no personagem + BroomVisual, MEDIDO no relatorio v17).
       Painel Notifications (CanvasGroup DropCard) ignorado — nao e minijogo. Velocidade do voo restaurada ao montar vassoura.
+    v19: modo Boss farma mobs do nivel do jogador enquanto o boss esta morto/respawnando. Quando o boss nasce, volta a lutar com ele.
 ]]
 
-local VERSION = 18
+local VERSION = 19
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -4427,13 +4428,39 @@ function Farm.fight(targets, root)
     end
 end
 
--- Modo Boss com o boss fora do mapa: espera em cima de onde ele nasce, alto o bastante para os outros mobs nao baterem.
+-- Modo Boss com o boss fora do mapa: farma mobs do nivel do jogador enquanto o boss nao nasce.
+-- Quando o boss aparece, alive() retorna false e o combate para na hora; o proximo Farm.step luta com o boss.
 function Boss.wait(root)
     local name = CONFIG.Farm.Boss
-    local function alive() return Farm.alive() and Boss.on(name) and #World.mobs(Boss.targets(), Vector3.zero, math.huge) == 0 end
+    local targets = Boss.targets()
+    local function bossUp() return #World.mobs(targets, Vector3.zero, math.huge) > 0 end
+    local function alive() return Farm.alive() and Boss.on(name) and not bossUp() end
     local state, b = Boss.state(name)
-    State.status = b and name .. " não perde vida agora" or string.find(state, "renasce", 1, true) and name .. " " .. state or "Esperando " .. name .. " nascer"
+    local respawning = string.find(state, "renasce", 1, true) ~= nil
     local place, info = Boss.place(name), Boss.info(name)
+    -- Farma mobs do nivel do jogador enquanto o boss esta morto, so se sabemos onde o boss nasce (para voltar quando ele aparecer)
+    local level = not b and place and (Quest.level())
+    if level then
+        local mob, gone = Park.pick(root, level)
+        if mob then
+            State.status = (respawning and name .. " " .. state or "Esperando " .. name) .. " — farmando " .. mob.model.Name
+            State.hint = nil
+            if mob.dist > 25 and not Move.to(mob.root.Position, 12, alive) then
+                if alive() then State.skipMob[mob.model] = os.clock() + 60; Park.miss(mob.model.Name) end
+                return
+            end
+            State.status = "Lutando com " .. mob.model.Name .. " (esperando " .. name .. ")"
+            Park.fight = { name = mob.model.Name, at = os.clock() }
+            local result = Combat.fight(mob, 60, alive, true)
+            Park.fight.at = os.clock()
+            if Park.last then Park.last.at = os.clock() end
+            if result == "abate" then State.kills += 1
+            elseif result == "tempo" then State.skipMob[mob.model] = os.clock() + 60; Park.miss(mob.model.Name) end
+            return
+        end
+        if gone then State.status = "Esperando " .. gone .. " nascer (e " .. name .. ")"; Farm.wait(1); return end
+    end
+    State.status = b and name .. " não perde vida agora" or respawning and name .. " " .. state or "Esperando " .. name .. " nascer"
     State.hint = b and "Ele pode estar numa fase protegida. Tento de novo em alguns segundos."
         or not place and ("Ainda não sei onde %s nasce. Vou até ele assim que aparecer no mapa."):format(name)
         or info and info.every and ("Segundo a wiki, ele nasce a cada %d minutos em cada servidor."):format(info.every / 60) or nil
@@ -6961,7 +6988,7 @@ function UI.build()
             Current = "Segue a missão rastreada no jogo: conversa, mata, coleta, entrega e faz os minijogos. Se uma etapa travar, farma e volta nela depois.",
             Mobs = "Sem missão: mata os mobs marcados na aba Missões.",
             Boss = CONFIG.Farm.Boss == "" and "Sem missão: mata só um boss. Escolha qual na aba Boss."
-                or ("Sem missão: mata só %s, toda vez que ele nascer. Troque na aba Boss."):format(CONFIG.Farm.Boss) })[CONFIG.Farm.Mode]
+                or ("Caça %s. Enquanto ele está morto, farma mobs do seu nível."):format(CONFIG.Farm.Boss) })[CONFIG.Farm.Mode]
     end)
     local away = card(home, "Quando você sai do computador")
     toggle(away, "Não cair na câmara AFK", "Dá sinais de presença; se for levado, volta e religa o farm", CONFIG.Safety, "AntiAfk")
