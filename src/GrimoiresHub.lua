@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v23 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v24 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -67,9 +67,10 @@
     v21: MEDIDO (v20 pelo Pedro) vassoura precisa de W+Q para se mover. broomTo segura W+Q durante viagem enquanto CFrame posiciona. Combat.hold solta W+Q ao grudar no mob.
     v22: teleporte direto (CFrame instantaneo) se a missao estiver a mais de TpAbove studs (padrao 2000). Depois vai de vassoura para o trecho final.
     v23: MEDIDO (v22) CFrame + vassoura = puxoes (AntiTeleportFlags, FlightSlow). broomTo agora usa APENAS W+Q sem CFrame. Combat.hold desmonta vassoura antes do CFrame follow.
+    v24: teleporte removido (Pedro: risco de ban). Camera Scriptable aponta pro alvo e W+Q move a vassoura nessa direcao. Timeout escala com distancia (10-120 s). Camera restaurada ao chegar, ao entrar em combate ou ao parar.
 ]]
 
-local VERSION = 23
+local VERSION = 24
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -141,7 +142,7 @@ local DEFAULT_CONFIG = {
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5,
-        UseBroom = true, TpAbove = 2000 }, -- TpAbove: teleporta direto se a missao estiver a mais de N studs; depois vai de vassoura
+        UseBroom = true }, -- vassoura para viagem (W+Q + camera); CFrame so como fallback e combate (desmontado)
     Combat = {
         Range = 7, Interval = 0.15,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
@@ -1678,28 +1679,48 @@ function Move.dismountBroom()
     Move.broomOn = false
 end
 
+-- Restaura a camera para controle do jogador depois de broomTo.
+function Move.broomCamRestore()
+    if Move.broomCamSaved then
+        local cam = workspace.CurrentCamera
+        if cam then cam.CameraType = Move.broomCamSaved end
+        Move.broomCamSaved = nil
+    end
+end
+
 -- MEDIDO (v22): CFrame enquanto montado na vassoura causa puxoes (22 puxoes, AntiTeleportFlags=1, FlightSlow).
--- O jogo detecta CFrame + vassoura montada como movimento anormal.
--- broomTo agora usa APENAS W+Q para viagem (sem CFrame). A vassoura voa na direcao da camera.
--- Se nao chegar (stuck), desmonta e devolve false para o CFrame puro cuidar (sem vassoura).
+-- v24: camera Scriptable aponta pro alvo, W+Q faz a vassoura voar nessa direcao. Sem CFrame no personagem.
 function Move.broomTo(goal, within, alive)
     local _, hum, root = World.character()
     if not root or not hum then return false end
     if not Move.mountBroom() then return false end
     task.wait(0.15)
+    -- camera Scriptable: aponta pro alvo, W+Q move a vassoura nessa direcao
+    local cam = workspace.CurrentCamera
+    if cam then
+        Move.broomCamSaved = Move.broomCamSaved or cam.CameraType
+        cam.CameraType = Enum.CameraType.Scriptable
+    end
     -- segura W + Q (MEDIDO pelo Pedro: a vassoura precisa dos dois)
     VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
     VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
     Move.broomKeys = true
     -- NAO seta Move.goal: o CFrame Heartbeat NAO roda enquanto na vassoura.
-    -- A vassoura voa sozinha com W+Q na direcao da camera do jogador.
+    local dist0 = (root.Position - goal).Magnitude
+    local maxTime = math.clamp(dist0 / 80, 10, 120) -- ~80 st/s estimado; min 10 s, max 2 min
     local stuckAt, stuckPos, lastQ = os.clock(), root.Position, os.clock()
-    local limit = os.clock() + 20 -- maximo 20 s de viagem de vassoura
+    local limit = os.clock() + maxTime
     while alive() do
         _, hum, root = World.character()
-        if not root or not hum then Move.broomRelease(); return false end
+        if not root or not hum then Move.broomRelease(); Move.broomCamRestore(); return false end
+        -- aponta camera do personagem pro alvo a cada frame
+        if cam then
+            local eye = root.Position + Vector3.new(0, 5, 0)
+            cam.CFrame = CFrame.lookAt(eye, goal)
+        end
         if (root.Position - goal).Magnitude <= within then
             Move.broomRelease()
+            Move.broomCamRestore()
             return true
         end
         if os.clock() > limit then break end
@@ -1713,16 +1734,17 @@ function Move.broomTo(goal, within, alive)
             VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
             lastQ = os.clock()
         end
-        -- stuck detection: se nao se mexeu em 6 s, desiste da vassoura
+        -- stuck detection: se nao se mexeu em 8 s, desiste da vassoura
         if (root.Position - stuckPos).Magnitude > 5 then
             stuckAt, stuckPos = os.clock(), root.Position
-        elseif os.clock() - stuckAt > 6 then
+        elseif os.clock() - stuckAt > 8 then
             break
         end
         task.wait(0.1)
     end
     -- vassoura nao chegou: desmonta e deixa o CFrame puro cuidar
     Move.broomRelease()
+    Move.broomCamRestore()
     Move.dismountBroom()
     return false
 end
@@ -1749,6 +1771,7 @@ end
 function Move.stop()
     Move.goal, Move.follow, Move.broomChase = nil, nil, nil
     Move.broomRelease()
+    Move.broomCamRestore()
     Move.release()
 end
 
@@ -1857,27 +1880,13 @@ function Move.preload(pos)
     task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
 end
 
--- Vai ate `within` studs do destino.
--- Se dist > TpAbove: teleporta direto (CFrame instantaneo) ate perto, depois vassoura.
--- Se dist <= TpAbove: vassoura o caminho todo.
+-- Vai ate `within` studs do destino. Vassoura primeiro (W+Q + camera); CFrame como fallback.
 function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
     local dist = flatDist(root.Position, goal)
     if dist > 150 then Move.preload(goal) end
-    -- teleporte direto se muito longe (PEDIDO pelo Pedro: > TpAbove studs)
-    local tpAbove = CONFIG.Move.TpAbove or 2000
-    if tpAbove > 0 and dist > tpAbove then
-        local near = Vector3.new(goal.X, goal.Y + CONFIG.Move.FlyAltitude, goal.Z)
-        root.CFrame = CFrame.new(near)
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-        Move.last = near
-        task.wait(0.2)
-        _, _, root = World.character()
-        if not root then return false end
-    end
-    -- tenta a vassoura para o caminho (ou trecho final depois do tp)
+    -- tenta a vassoura para o caminho todo (camera aponta pro alvo, W+Q voa)
     if CONFIG.Move.UseBroom and Move.broomOk ~= false then
         if Move.broomTo(goal, within, alive) then return true end
         -- vassoura nao funcionou: cai pro CFrame
@@ -4179,9 +4188,10 @@ function Combat.lowHealth(hum) return World.health(hum) * 100 < CONFIG.Safety.Re
 function Combat.hold(target, root)
     Move.combat = true
     local _, st = Combat.parts(Combat.setup())
-    -- MEDIDO (v22): CFrame + vassoura montada = puxoes. Desmonta antes de usar CFrame follow.
+    -- MEDIDO (v22): CFrame + vassoura montada = puxoes. Desmonta e restaura camera antes de usar CFrame follow.
     if Move.broomOn then
         Move.broomRelease()
+        Move.broomCamRestore()
         Move.dismountBroom()
     end
     Move.broomChase = nil
