@@ -268,6 +268,7 @@ type_("boar")
 press(U.controls["Caçar boss"])
 ok = until_(90, function() return (B.killed["Boar Boss"] or 0) >= 2 end)
 check("mata e espera em cima de onde ele nasce", ok and until_(20, function() return root().Position.Y > 25 end), tostring(B.killed["Boar Boss"]) .. " " .. S.status)
+check("combat flag limpo depois da luta", T.Move.combat == false, tostring(T.Move.combat))
 T.Farm.set(false)
 
 check("nenhum erro interno no relatorio", #S.faults == 0, S.faults[1] and S.faults[1].err)
