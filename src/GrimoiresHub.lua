@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v24 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v25 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -46,7 +46,9 @@
       O painel Notifications (CanvasGroup DropCard) e um toast de XP/nivel/missao, nao um minijogo. O hub deve ignorar.
     MEDIDO (relatorio v17, PlaceVersion 2763): atributo Broom="Fly" no PERSONAGEM quando montado (nao no jogador);
       Model "BroomVisual" nos filhos do personagem quando montado. Ambos confirmados pelo relatorio v17.
-      NAO MEDIDO: se Humanoid:MoveTo funciona na vassoura para combate. O hub testa e se adapta.
+    MEDIDO nos relatorios da v19, v20 e v22: Humanoid:MoveTo nao move a vassoura; montado e com o voo do script em 20, 0 puxoes (v20); com 22
+      puxoes na v22 o personagem estava FORA da vassoura (sem Broom e sem BroomVisual), e a v10 e a v16 tiveram puxoes sem ela. Entao "CFrame na
+      vassoura causa puxao", escrito na v23, nao tem prova. Os 133 acertos da v22 tambem foram contados com ele desmontado no relatorio.
     DESCONHECIDO: as telas das outras etapas que nao sao de matar (o modulo Act decide pelo que ve: texto, tecla, barra, faixa verde), o
       formato das tabelas Datas.MainQuests, Datas.Missions e Datas.BoardQuests (Farm.questMap le qualquer uma que tenha etapas), a
       que faz o jogo mandar para a camara AFK, o PlaceId dela, se o menu inicial aparece na volta e se o Arceus X tem queue_on_teleport, a
@@ -66,11 +68,15 @@
     v20: MEDIDO (v19) MoveTo nao funciona na vassoura. Todo movimento agora usa CFrame, montado ou nao. broomTo so monta a vassoura e devolve false. Combat.hold segue mob via CFrame em vez de MoveTo.
     v21: MEDIDO (v20 pelo Pedro) vassoura precisa de W+Q para se mover. broomTo segura W+Q durante viagem enquanto CFrame posiciona. Combat.hold solta W+Q ao grudar no mob.
     v22: teleporte direto (CFrame instantaneo) se a missao estiver a mais de TpAbove studs (padrao 2000). Depois vai de vassoura para o trecho final.
-    v23: MEDIDO (v22) CFrame + vassoura = puxoes (AntiTeleportFlags, FlightSlow). broomTo agora usa APENAS W+Q sem CFrame. Combat.hold desmonta vassoura antes do CFrame follow.
-    v24: teleporte removido (Pedro: risco de ban). Camera Scriptable aponta pro alvo e W+Q move a vassoura nessa direcao. Timeout escala com distancia (10-120 s). Camera restaurada ao chegar, ao entrar em combate ou ao parar.
+    v23: broomTo usa APENAS W+Q, sem CFrame, e a luta comeca desmontada.
+    v24: teleporte removido. A camera aponta para o alvo e o W+Q move a vassoura nessa direcao.
+    v25: revisao sem teste no jogo. Vassoura so em viagem longa (Broom.MIN), com noclip, altura de cruzeiro e camera a cada quadro; desmonta perto do
+      destino e o voo do script termina. Toda saida solta W e Q (minijogo, morte, erro, PARAR, End, chat). Travou ou foi para o lado errado:
+      larga em segundos e tenta de novo depois. O relatorio le "montada" do personagem e mede velocidade, direcao, subida e mana. Leitura da
+      tela so no que esta aberto, busca de NPCs em rodizio e varredura do mapa em fatias, para nao engasgar.
 ]]
 
-local VERSION = 24
+local VERSION = 25
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -585,6 +591,17 @@ function Logic.flyLegs(from, goal, altitude)
     return { Vector3.new(from.X, y, from.Z), Vector3.new(goal.X, y, goal.Z), goal }
 end
 
+-- Para onde a vassoura aponta: sobe em diagonal ate a altura de cruzeiro e desce em diagonal no fim. O angulo nunca passa de 45 graus,
+-- para o W sempre levar para a frente. nil: ja esta em cima do destino.
+function Logic.broomAim(pos, goal, cruise)
+    local flat = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
+    local dist = flat.Magnitude
+    if dist < 1 then return nil end
+    local y = math.min(cruise, goal.Y + 8 + math.max(0, dist - 60) * 0.7)
+    local slope = math.clamp((y - pos.Y) / math.clamp(dist * 0.25, 40, 80), -1, 1)
+    return (flat.Unit + Vector3.new(0, slope, 0)).Unit
+end
+
 -- Proxima acao do ciclo.
 function Logic.decide(o)
     if o.lowHealth then return "REST" end
@@ -819,7 +836,7 @@ end
 -- Nomes possiveis de um Model: nome, DisplayName, atributos de nome e texto da plaquinha em cima dele.
 function World.namesOf(model)
     local c = World.names[model]
-    if c and os.clock() - c.at < 5 then return c.list end
+    if c and os.clock() < c.till then return c.list end
     local list = { model.Name }
     local hum = model:FindFirstChildOfClass("Humanoid")
     if hum and type(hum.DisplayName) == "string" and hum.DisplayName ~= "" then table.insert(list, hum.DisplayName) end
@@ -829,7 +846,8 @@ function World.namesOf(model)
     for _, d in ipairs(model:GetDescendants()) do
         if d:IsA("TextLabel") and d:FindFirstAncestorOfClass("BillboardGui") then table.insert(list, d.Text) end
     end
-    World.names[model] = { at = os.clock(), list = list }
+    -- a primeira releitura vem logo (a placa pode chegar depois do Model); as outras se espalham para nao cairem todas no mesmo quadro
+    World.names[model] = { till = os.clock() + (c and 10 + math.random() * 10 or 5), list = list }
     return list
 end
 
@@ -857,11 +875,12 @@ function World.hostiles(from, maxDist)
     local out = {}
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and World.hostile(model)
-            and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
+        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and World.hostile(model) then
             local root = World.rootOf(model)
             local dist = root and (root.Position - from).Magnitude
-            if dist and dist <= maxDist then table.insert(out, { model = model, hum = hum, root = root, dist = dist }) end
+            if dist and dist <= maxDist and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
+                table.insert(out, { model = model, hum = hum, root = root, dist = dist })
+            end
         end
     end
     table.sort(out, function(a, b) return a.dist < b.dist end)
@@ -896,29 +915,50 @@ end
 
 -- Ponto fixo que o proprio jogo guarda com o nome do NPC ou do mob (CFrameValue, marcador, spawn). Existe mesmo quando o
 -- NPC ainda nao carregou. Uma varredura do jogo serve para todos os nomes e vale por 2 minutos.
-World.anchorAt, World.anchorNames, World.anchors = nil, {}, {}
-function World.anchor(name)
-    local key = string.lower(name)
-    if World.anchorNames[key] and World.anchorAt and os.clock() - World.anchorAt < 120 then return World.anchors[key] end
-    World.anchorNames[key] = true
-    for _, e in ipairs(ROUTE) do
-        World.anchorNames[string.lower(e.giver)], World.anchorNames[string.lower(e.model)] = true, true
-        for _, m in ipairs(e.mobs) do World.anchorNames[string.lower(m)] = true end
-    end
-    World.anchorAt, World.anchors = os.clock(), {}
+-- Ler o jogo inteiro de uma vez congelava a tela, entao a leitura anda em fatias; quem perguntou espera, ou usa a leitura anterior.
+World.anchorAt, World.anchorNames, World.anchors, World.anchorDone = nil, {}, {}, {}
+function World.anchorScan()
+    local names, found, n = table.clone(World.anchorNames), {}, 0
     for _, holder in ipairs({ game:GetService("ReplicatedStorage"), workspace }) do
         for _, d in ipairs(holder:GetDescendants()) do
             local k = string.lower(d.Name)
-            if World.anchorNames[k] and not World.anchors[k] then
+            if names[k] and not found[k] then
                 local pos
                 if d:IsA("CFrameValue") then pos = d.Value.Position
                 elseif d:IsA("Vector3Value") then pos = d.Value
                 elseif holder == workspace and d:IsA("BasePart") then pos = d.Position
                 elseif holder == workspace and d:IsA("Attachment") then pos = d.WorldPosition
                 elseif holder == workspace and d:IsA("Model") and not World.isPlayer(d) then pos = d:GetPivot().Position end
-                if pos and pos.Magnitude > 1 then World.anchors[k] = pos end
+                if pos and pos.Magnitude > 1 then found[k] = pos end
             end
+            n += 1
+            if n % 4000 == 0 then task.wait() end
         end
+    end
+    World.anchors, World.anchorDone, World.anchorAt = found, names, os.clock()
+end
+function World.anchor(name)
+    local key = string.lower(name)
+    World.anchorNames[key] = true
+    local function known() return World.anchorAt ~= nil and World.anchorDone[key] end
+    while not known() or os.clock() - World.anchorAt >= 120 do
+        if not World.anchorBusy then
+            World.anchorBusy = true
+            for _, e in ipairs(ROUTE) do
+                World.anchorNames[string.lower(e.giver)], World.anchorNames[string.lower(e.model)] = true, true
+                for _, m in ipairs(e.mobs) do World.anchorNames[string.lower(m)] = true end
+            end
+            task.spawn(function()
+                local ok, err = pcall(World.anchorScan)
+                World.anchorBusy = false
+                if not ok then
+                    State.fault("pontos do mapa", err)
+                    World.anchorDone, World.anchorAt = table.clone(World.anchorNames), os.clock()
+                end
+            end)
+        end
+        if known() then break end -- a leitura velha serve enquanto a nova anda
+        if World.anchorBusy then task.wait() end
     end
     return World.anchors[key]
 end
@@ -1062,7 +1102,9 @@ function World.learn()
         World.routeAt = os.clock()
         World.readRoute()
     end
-    for _, e in ipairs(ROUTE) do
+    for _ = 1, 2 do -- a rota tem dezenas de NPCs e cada busca passa por todos os prompts do mapa: dois por vez, em rodizio
+        World.learnAt = (World.learnAt or 0) % #ROUTE + 1
+        local e = ROUTE[World.learnAt]
         local g = World.giver(e.model)
         if g and not g.saved then Store.remember("givers", e.model, g.pos) end
         if not Store.position("mobs", e.id) then
@@ -1277,14 +1319,19 @@ function Screen.scan(fresh)
     if not fresh and os.clock() - Screen.at < 0.3 then return Screen end
     Screen.at, Screen.texts, Screen.buttons = os.clock(), {}, {}
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    if not pg then return Screen end
-    for _, d in ipairs(pg:GetDescendants()) do
-        local isText, isButton = d:IsA("TextLabel") or d:IsA("TextButton"), d:IsA("GuiButton")
-        if (isText or isButton) and not (State.gui and d:IsDescendantOf(State.gui)) and Screen.isVisible(d) then
-            if isText and d.Text ~= "" and (d.TextTransparency or 0) < 0.95 then table.insert(Screen.texts, d) end
-            if isButton then table.insert(Screen.buttons, d) end
+    local function down(o, inLayer) -- so entra no que esta aberto: o jogo guarda dezenas de janelas fechadas
+        for _, d in ipairs(o:GetChildren()) do
+            if not d:IsA("GuiObject") then
+                local layer = d:IsA("LayerCollector")
+                if not layer or d.Enabled ~= false and d ~= State.gui then down(d, inLayer or layer) end
+            elseif inLayer and d.Visible and not (d:IsA("CanvasGroup") and d.GroupTransparency > 0.95) then
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" and (d.TextTransparency or 0) < 0.95 then table.insert(Screen.texts, d) end
+                if d:IsA("GuiButton") then table.insert(Screen.buttons, d) end
+                down(d, true)
+            end
         end
     end
+    if pg then down(pg, false) end
     return Screen
 end
 
@@ -1614,25 +1661,32 @@ end
 -- Movimento: so voando, com velocidade limitada e sem colisao
 ------------------------------------------------------------------------------------------------
 local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, noclipParts = {}, pulls = {}, slow = 1,
-    combat = false, broomOn = false, broomOk = nil, broomTried = 0, broomChase = nil }
+    combat = false, castAt = -99, pullCount = 0, pullFight = 0, dashes = 0 }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
--- Vassoura: MEDIDO pelo Pedro — a tecla R monta/desmonta, Q acelera o voo.
--- MEDIDO (relatorio v17): Broom="Fly" no PERSONAGEM quando montado, e Model BroomVisual nos filhos.
-function Move.broomState()
+------------------------------------------------------------------------------------------------
+-- Vassoura do jogo: faz a viagem longa, com W e Q apertados e a camera virada para o destino. Perto dele o hub desmonta e o voo do
+-- script termina o caminho. MEDIDO pelo Pedro: R monta e desmonta, e ela so anda com W e Q juntos. MEDIDO nos relatorios da v17 a
+-- v20: montado, o personagem tem o atributo Broom = "Fly", mesmo com o grimorio na mao.
+-- DA WIKI grimoireseras.wiki/guides/broom-flight, lida em 23/12/2026 e NAO conferida no jogo: acelerar gasta mana.
+-- NAO MEDIDO: se ela segue a camera, tambem para cima e para baixo, e a velocidade dela. Broom.travel mede e o relatorio mostra.
+------------------------------------------------------------------------------------------------
+-- MIN: distancia a partir da qual compensa montar; NEAR: a que distancia desmonta; mine: foi o hub que montou
+local Broom = { MIN = 150, NEAR = 45, held = false, flying = false, mine = false, fails = 0, nextAt = -99, offAt = -99, flownAt = -99, trips = 0, arrived = 0, log = {},
+    turn = { n = 0, sum = 0 }, rise = 0, sink = 0 }
+
+function Broom.state()
     local char = World.character()
     if char then
-        -- MEDIDO: atributo Broom no personagem (valor "Fly" quando montado)
         local b = char:GetAttribute("Broom")
         if b ~= nil then return b ~= false and b ~= 0 and b ~= "" end
-        -- MEDIDO: Model BroomVisual aparece nos filhos quando montado
         if char:FindFirstChild("BroomVisual") then return true end
         for _, t in ipairs(char:GetChildren()) do
             if t:IsA("Tool") and string.find(string.lower(t.Name), "broom") then return true end
         end
     end
-    -- Fallback: atributos no jogador (NAO confirmado que ficam nele; mantidos por seguranca)
+    -- atributos no jogador: nenhum foi visto mudando ao montar (GrimoireFlight e sempre "Own")
     local b = LocalPlayer:GetAttribute("Broom")
     if b ~= nil then return b ~= false and b ~= 0 and b ~= "" end
     local f = LocalPlayer:GetAttribute("Flight")
@@ -1643,119 +1697,171 @@ function Move.broomState()
     return nil
 end
 
-function Move.mountBroom()
-    if not CONFIG.Move.UseBroom then return false end
-    if Move.broomOk == false then return false end
-    local was = Move.broomState()
-    if was == true then Move.broomOn = true; Move.slow = 1; return true end
-    -- tenta apertar R (MEDIDO pelo Pedro: R monta a vassoura)
-    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.R, false, game)
-    task.wait(0.05)
-    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.R, false, game)
-    task.wait(0.6)
-    local now = Move.broomState()
-    if now == true then
-        Move.broomOn, Move.broomOk, Move.broomTried = true, true, 0
-        Move.slow = 1
-        return true
-    end
-    if was == nil and now == nil then
-        Move.broomTried += 1
-        if Move.broomTried >= 5 then
-            Move.broomOk = false
-            notify("Não consegui detectar a vassoura. O voo do hub volta ao modo antigo.")
+-- W e Q juntos. So Broom.travel aperta, e todo caminho de saida (chegada, morte, erro, farm desligado) passa por hands(false).
+function Broom.hands(on)
+    if on and Broom.held then
+        if os.clock() - Broom.pressAt < 1 then return end
+        Broom.pressAt = os.clock()
+        for _, k in ipairs({ "W", "Q" }) do -- outra coisa soltou a tecla: aperta de novo, sem soltar a que continua
+            if not UserInputService:IsKeyDown(Enum.KeyCode[k]) then VirtualInputManager:SendKeyEvent(true, Enum.KeyCode[k], false, game) end
         end
+        return
     end
-    return false
+    if on == Broom.held then return end
+    Broom.held, Broom.pressAt = on, os.clock()
+    for _, k in ipairs({ "W", "Q" }) do VirtualInputManager:SendKeyEvent(on, Enum.KeyCode[k], false, game) end
 end
 
-function Move.dismountBroom()
-    if not Move.broomOn then return end
-    if Move.broomState() ~= true then Move.broomOn = false; return end
-    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.R, false, game)
-    task.wait(0.05)
-    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.R, false, game)
-    task.wait(0.3)
-    Move.broomOn = false
+function Broom.mount()
+    if Broom.state() == true then Broom.ok = true; return true end
+    Broom.mine = true
+    Input.key("R")
+    local limit = os.clock() + 1 -- nas versoes v18 a v22 a leitura ja tinha mudado 0,6 s depois do R
+    repeat task.wait(0.05) until Broom.state() == true or os.clock() > limit
+    Broom.mine = Broom.state() == true
+    Broom.ok = Broom.mine or Broom.ok
+    return Broom.mine
 end
 
--- Restaura a camera para controle do jogador depois de broomTo.
-function Move.broomCamRestore()
-    if Move.broomCamSaved then
-        local cam = workspace.CurrentCamera
-        if cam then cam.CameraType = Move.broomCamSaved end
-        Move.broomCamSaved = nil
+-- Sai da vassoura antes de o script mexer no personagem. Se o R nao tirar, segue assim mesmo e so tenta de novo em 10 s.
+function Broom.dismount()
+    Broom.hands(false)
+    Broom.flying = false
+    if Broom.state() ~= true then Broom.mine = false; return end
+    if not (Broom.mine or CONFIG.Move.UseBroom) or os.clock() < Broom.offAt or UserInputService:GetFocusedTextBox() then return end
+    for _ = 1, 2 do
+        Input.key("R")
+        local limit = os.clock() + 0.8
+        repeat task.wait(0.03) until Broom.state() ~= true or os.clock() > limit
+        if Broom.state() ~= true then Broom.mine = false; return end
+    end
+    Broom.offAt = os.clock() + 10
+end
+
+-- Nao deu: descansa cada vez mais e o voo do script segue. moved: chegou a andar bastante, entao vale tentar logo.
+function Broom.fail(moved)
+    Broom.fails = moved and 0 or Broom.fails + 1
+    Broom.nextAt = os.clock() + (moved and 3 or math.min(15 * 2 ^ (Broom.fails - 1), 300))
+    if Broom.ok == nil and Broom.fails >= 5 then
+        Broom.ok = false
+        notify("Não consegui montar na vassoura. O hub voa pelo script e tenta de novo de tempos em tempos.")
     end
 end
 
--- MEDIDO (v22): CFrame enquanto montado na vassoura causa puxoes (22 puxoes, AntiTeleportFlags=1, FlightSlow).
--- v24: camera Scriptable aponta pro alvo, W+Q faz a vassoura voar nessa direcao. Sem CFrame no personagem.
-function Move.broomTo(goal, within, alive)
-    local _, hum, root = World.character()
-    if not root or not hum then return false end
-    if not Move.mountBroom() then return false end
-    task.wait(0.15)
-    -- camera Scriptable: aponta pro alvo, W+Q move a vassoura nessa direcao
+function Broom.wants(from, goal)
+    return CONFIG.Move.UseBroom and os.clock() >= Broom.nextAt and flatDist(from, goal) > Broom.MIN and not Broom.blocked()
+end
+
+-- Vai de vassoura ate perto do destino. Devolve false se nao chegou; nesse caso o voo do script continua dali.
+function Broom.travel(goal, alive)
+    local _, _, root = World.character()
+    if Move.goal or Move.follow then Move.goal, Move.follow = root.Position, nil end -- estava no ar: fica parado enquanto monta
+    if not Broom.mount() then
+        Broom.note({ from = flatDist(root.Position, goal), at = os.clock(), top = 0 }, "o R não montou")
+        Broom.fail(false)
+        return false
+    end
+    Move.goal, Move.follow, Move.last = nil, nil, nil -- um voo do script esquecido prenderia a vassoura no lugar
+    local now = os.clock()
+    local trip = { from = flatDist(root.Position, goal), at = now, top = 0, mana = LocalPlayer:GetAttribute("CurrentMana") }
+    local best, bestAt, againAt, mark, markAt, speed, why = trip.from, now, now, nil, now, 0, nil
+    Broom.goal, Broom.cruise = goal, math.max(root.Position.Y, goal.Y) + CONFIG.Move.FlyAltitude
+    repeat
+        _, _, root = World.character()
+        now = os.clock()
+        local dist = root and flatDist(root.Position, goal)
+        if not root then
+            why = "morreu"
+        elseif not alive() then
+            why = "largou"
+        elseif not CONFIG.Move.UseBroom then
+            why = "desligada"
+        elseif dist <= math.min(Broom.NEAR + speed * 0.2, 75) then
+            why = "chegou"
+        elseif Broom.blocked() then
+            Broom.hands(false)
+            Broom.flying, bestAt, mark = false, now, nil
+        elseif Broom.state() ~= true then
+            why = "caiu da vassoura"
+        else
+            Broom.flying, Broom.flownAt = true, now
+            Broom.hands(true)
+            if not mark then mark, markAt = root.Position, now end
+            if now - markAt >= 0.5 then
+                speed = Broom.measure(root.Position - mark, now - markAt, now - trip.at)
+                trip.top, mark, markAt = math.max(trip.top, speed), root.Position, now
+            end
+            if dist < best - 5 then best, bestAt = dist, now end
+            if dist > best + 100 then
+                why = "foi para o lado errado"
+            elseif now - bestAt > 6 then
+                why = "não avançou"
+            elseif now - againAt > 4 and (now - bestAt > 2.5 or speed < trip.top * 0.5) then
+                -- parou ou perdeu o embalo (a tecla se perdeu, ou a mana do Q acabou e voltou): solta e aperta de novo
+                againAt = now
+                Broom.hands(false)
+            end
+        end
+        if not why then task.wait(0.05) end
+    until why
+    Broom.hands(false)
+    Broom.flying = false
+    trip.left = root and flatDist(root.Position, goal) or best
+    Broom.note(trip, why)
+    if why == "chegou" then
+        Broom.fails = 0
+        Broom.arrived += 1
+    elseif why ~= "largou" and why ~= "desligada" and why ~= "morreu" then
+        Broom.fail(trip.from - best > 100)
+    end
+    if why ~= "largou" or not State.farming then Broom.dismount() end -- so trocou de destino: a proxima viagem pode comecar agora
+    Move.release()
+    return why == "chegou"
+end
+
+-- Velocidade no chao e, para o relatorio, se a vassoura vai para onde a camera olha.
+function Broom.measure(moved, seconds, age)
+    local flat = Vector3.new(moved.X, 0, moved.Z)
+    local speed = flat.Magnitude / seconds
+    local want = Broom.dir
+    if want and speed > 15 and age > 1.5 then
+        local look = Vector3.new(want.X, 0, want.Z).Unit
+        Broom.turn.n += 1
+        Broom.turn.sum += math.deg(math.acos(math.clamp((look.X * flat.X + look.Z * flat.Z) / flat.Magnitude, -1, 1)))
+        if want.Y > 0.3 then Broom.rise = math.max(Broom.rise, moved.Y / seconds) end
+        if want.Y < -0.3 then Broom.sink = math.min(Broom.sink, moved.Y / seconds) end
+    end
+    return speed
+end
+
+function Broom.note(trip, why)
+    Broom.trips, Broom.why = Broom.trips + 1, why
+    local mana = tonumber(trip.mana) and (", mana %d para %d"):format(trip.mana, tonumber(LocalPlayer:GetAttribute("CurrentMana")) or 0) or ""
+    table.insert(Broom.log, ("%s: %d studs, faltaram %d, %d s, até %d studs por segundo%s"):format(why, trip.from, trip.left or trip.from, os.clock() - trip.at, trip.top, mana))
+    if #Broom.log > 8 then table.remove(Broom.log, 1) end
+end
+
+-- Vira a camera para o destino a cada quadro, atras do personagem. O tipo da camera nao muda, entao nao ha o que devolver depois:
+-- assim que a viagem para, ela volta a ser do jogador.
+function Broom.steer(dt)
+    if not Broom.flying then return end
     local cam = workspace.CurrentCamera
-    if cam then
-        Move.broomCamSaved = Move.broomCamSaved or cam.CameraType
-        cam.CameraType = Enum.CameraType.Scriptable
-    end
-    -- segura W + Q (MEDIDO pelo Pedro: a vassoura precisa dos dois)
-    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
-    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
-    Move.broomKeys = true
-    -- NAO seta Move.goal: o CFrame Heartbeat NAO roda enquanto na vassoura.
-    local dist0 = (root.Position - goal).Magnitude
-    local maxTime = math.clamp(dist0 / 80, 10, 120) -- ~80 st/s estimado; min 10 s, max 2 min
-    local stuckAt, stuckPos, lastQ = os.clock(), root.Position, os.clock()
-    local limit = os.clock() + maxTime
-    while alive() do
-        _, hum, root = World.character()
-        if not root or not hum then Move.broomRelease(); Move.broomCamRestore(); return false end
-        -- aponta camera do personagem pro alvo a cada frame
-        if cam then
-            local eye = root.Position + Vector3.new(0, 5, 0)
-            cam.CFrame = CFrame.lookAt(eye, goal)
-        end
-        if (root.Position - goal).Magnitude <= within then
-            Move.broomRelease()
-            Move.broomCamRestore()
-            return true
-        end
-        if os.clock() > limit then break end
-        if Move.paused then limit += Move.idle(alive) end
-        -- re-aperta W+Q a cada 2 s (executores podem soltar tecla)
-        if os.clock() - lastQ > 2 then
-            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
-            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
-            task.wait(0.03)
-            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
-            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
-            lastQ = os.clock()
-        end
-        -- stuck detection: se nao se mexeu em 8 s, desiste da vassoura
-        if (root.Position - stuckPos).Magnitude > 5 then
-            stuckAt, stuckPos = os.clock(), root.Position
-        elseif os.clock() - stuckAt > 8 then
-            break
-        end
-        task.wait(0.1)
-    end
-    -- vassoura nao chegou: desmonta e deixa o CFrame puro cuidar
-    Move.broomRelease()
-    Move.broomCamRestore()
-    Move.dismountBroom()
-    return false
+    local _, _, root = World.character()
+    local want = cam and root and Logic.broomAim(root.Position, Broom.goal, Broom.cruise)
+    if not want then return end
+    Broom.dir = want
+    local look = cam.CFrame.LookVector
+    local dir = look + (want - look) * (1 - math.exp(-10 * dt))
+    dir = dir.Magnitude > 0.05 and dir.Unit or want
+    local pivot = root.Position + Vector3.new(0, 2, 0)
+    local zoom = math.clamp((cam.CFrame.Position - pivot).Magnitude, 10, 30)
+    cam.CFrame = CFrame.lookAt(pivot - dir * zoom, pivot)
 end
+RunService:BindToRenderStep("GrimoiresHubBroom", Enum.RenderPriority.Last.Value, Broom.steer)
 
-function Move.broomRelease()
-    if not Move.broomKeys then return end
-    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
-    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
-    Move.broomKeys = false
-end
-
+------------------------------------------------------------------------------------------------
+-- Voo do script
+------------------------------------------------------------------------------------------------
 -- Solta o personagem para o jogo: em pe e com colisao.
 function Move.release()
     Move.last = nil
@@ -1769,16 +1875,20 @@ function Move.release()
 end
 
 function Move.stop()
-    Move.goal, Move.follow, Move.broomChase = nil, nil, nil
-    Move.broomRelease()
-    Move.broomCamRestore()
+    Move.goal, Move.follow = nil, nil
+    Broom.hands(false)
+    Broom.flying = false
     Move.release()
 end
 
 -- Enquanto um minijogo esta aberto o hub nao toca no personagem. MEDIDO no video da v10: o jogo leva o personagem para uns 10 m
 -- da fogueira, e a etapa so contou nas vezes em que ele continuou la; quando o hub voou para longe, nao contou.
 function Move.pause(on)
-    if on and not Move.paused then Move.release() end
+    if on and not Move.paused then
+        Broom.hands(false)
+        Broom.flying = false
+        Move.release()
+    end
     Move.paused, Move.last = on, nil
 end
 -- Espera a pausa acabar; devolve quanto tempo passou.
@@ -1790,15 +1900,16 @@ end
 
 -- Fica parado onde esta (voando) enquanto segura ou espera alguma coisa.
 function Move.stay()
+    Broom.dismount()
     local _, _, root = World.character()
     if root then Move.goal, Move.follow = root.Position, nil end
 end
 
 -- Noclip: desliga colisao das partes do personagem. Cache para nao chamar GetDescendants todo frame.
 do
-    local noclipChar = nil
+    local noclipChar, added = nil, nil
     connect(RunService.Stepped, function()
-        if Move.paused or not (Move.goal or Move.follow) then return end
+        if Move.paused or not (Move.goal or Move.follow or Broom.flying) then return end
         local char = World.character()
         if not char then return end
         if char ~= noclipChar then
@@ -1807,9 +1918,13 @@ do
                 if p:IsA("BasePart") then Move.noclipParts[p] = true end
             end
             noclipChar = char
+            if added then added:Disconnect() end
+            added = connect(char.DescendantAdded, function(p) if p:IsA("BasePart") then Move.noclipParts[p] = true end end) -- vassoura e arma entram depois
         end
         for p in pairs(Move.noclipParts) do
-            if p.Parent and p.CanCollide then
+            if not p.Parent then
+                Move.noclipParts[p] = nil
+            elseif p.CanCollide then
                 Move.collide[p] = true
                 p.CanCollide = false
             end
@@ -1821,7 +1936,8 @@ end
 Move.MIN = 27
 function Move.onPull()
     local now = os.clock()
-    Move.pullCount = (Move.pullCount or 0) + 1
+    Move.pullCount += 1
+    if Move.combat then Move.pullFight += 1 end
     table.insert(Move.pulls, now)
     while now - Move.pulls[1] > 10 do table.remove(Move.pulls, 1) end
     if #Move.pulls < 3 then return end
@@ -1834,7 +1950,6 @@ end
 
 connect(RunService.Heartbeat, function(dt)
     if Move.paused then return end
-    -- MEDIDO (v19): MoveTo nao funciona na vassoura. CFrame move o personagem montado normalmente.
     local goal, look = Move.goal, nil
     if Move.follow then
         if not Move.follow.Parent then Move.follow = nil; return end
@@ -1842,11 +1957,12 @@ connect(RunService.Heartbeat, function(dt)
         goal = look + Move.offset
         if Move.upright then look = nil end
     end
-    if not goal then return end
     local _, _, root = World.character()
-    if not root then return end
+    if not goal or not root then Move.last = nil; return end -- o que andar fora do voo do script nao e puxao
     local pos = root.Position
-    if Move.last and (pos - Move.last).Magnitude > 8 then Move.onPull() end
+    if Move.last and (pos - Move.last).Magnitude > 8 then
+        if os.clock() - Move.castAt < 1.2 then Move.dashes += 1 else Move.onPull() end -- skill que avanca tambem muda a posicao
+    end
     local delta = goal - pos
     local step = CONFIG.Move.FlySpeed * Move.slow * math.min(dt, 0.1)
     local new = delta.Magnitude <= step and goal or pos + delta.Unit * step
@@ -1880,20 +1996,11 @@ function Move.preload(pos)
     task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
 end
 
--- Vai ate `within` studs do destino. Vassoura primeiro (W+Q + camera); CFrame como fallback.
-function Move.to(goal, within, alive, toGround)
+-- Voo do script. Devolve true, false ou "vassoura" se no meio do caminho ela voltou a valer a pena.
+function Move.fly(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
-    local dist = flatDist(root.Position, goal)
-    if dist > 150 then Move.preload(goal) end
-    -- tenta a vassoura para o caminho todo (camera aponta pro alvo, W+Q voa)
-    if CONFIG.Move.UseBroom and Move.broomOk ~= false then
-        if Move.broomTo(goal, within, alive) then return true end
-        -- vassoura nao funcionou: cai pro CFrame
-        _, _, root = World.character()
-        if not root then return false end
-    end
-    -- CFrame como fallback (ou unico modo, se vassoura desligada)
+    Broom.dismount()
     local legs = Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude)
     for i, leg in ipairs(legs) do
         if toGround and i == #legs and i > 1 then
@@ -1908,11 +2015,27 @@ function Move.to(goal, within, alive, toGround)
                 Move.stop()
                 return false
             end
+            if Broom.wants(root.Position, goal) then return "vassoura" end
             task.wait(0.05)
         end
     end
     Move.stop()
     return true
+end
+
+-- Vai ate `within` studs do destino: longe, de vassoura; perto ou sem ela, pelo voo do script.
+function Move.to(goal, within, alive, toGround)
+    local _, _, root = World.character()
+    if not root then return false end
+    if flatDist(root.Position, goal) > 150 then Move.preload(goal) end
+    while true do
+        if Broom.wants(root.Position, goal) then
+            Broom.travel(goal, alive)
+            if not alive() then return false end
+        end
+        local result = Move.fly(goal, within, alive, toGround)
+        if result ~= "vassoura" then return result end
+    end
 end
 
 ------------------------------------------------------------------------------------------------
@@ -1972,15 +2095,21 @@ function Quest.selectedMobs()
     return list
 end
 
+-- Vale por 1 s: passa por todos os mobs do mapa, e a leitura da missao pergunta o tempo todo.
 function Quest.knownNames()
-    local names = Quest.extraMobs()
-    for _, e in ipairs(ROUTE) do for _, m in ipairs(e.mobs) do table.insert(names, m) end end
+    if Quest.names and os.clock() - Quest.namesAt < 1 then return Quest.names end
+    local names, seen = {}, {}
+    local function add(name)
+        if not seen[name] then seen[name] = true; table.insert(names, name) end
+    end
+    for _, n in ipairs(Quest.extraMobs()) do add(n) end
+    for _, e in ipairs(ROUTE) do for _, m in ipairs(e.mobs) do add(m) end end
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        if model and model:IsA("Model") and not World.isPlayer(model) and World.hostile(model) and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
-            table.insert(names, model.Name)
-        end
+        if model and model:IsA("Model") and not seen[model.Name] and not World.isPlayer(model) and World.hostile(model)
+            and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then add(model.Name) end
     end
+    Quest.names, Quest.namesAt = names, os.clock()
     return names
 end
 
@@ -2050,6 +2179,14 @@ end
 
 -- Cena da historia na tela agora (o botao CUT apareceu ha pouco): o painel da missao some, mas nao falta missao.
 function Quest.inScene() return Quest.sceneAt ~= nil and os.clock() - Quest.sceneAt < 5 end
+
+-- Hora de tirar a mao da vassoura: minijogo, cena da historia ou texto sendo digitado (o W e o Q iriam para o chat). Uma caixa esquecida
+-- aberta e fechada depois de 30 s sem ninguem no teclado, para nao parar o farm da noite.
+function Broom.blocked()
+    local box = UserInputService:GetFocusedTextBox()
+    if box and os.clock() - Input.pressedAt > 30 then box:ReleaseFocus() end
+    return box ~= nil or Move.paused == true or Quest.inScene()
+end
 
 -- Escolta disponivel: nome de quem se protege, raio e posicao.
 function Quest.escort()
@@ -2223,7 +2360,7 @@ function Quest.refresh()
     end
 end
 
-function Quest.known(entry) return World.giver(entry.model) ~= nil end
+function Quest.known(entry) return Store.position("givers", entry.model) ~= nil or World.giver(entry.model) ~= nil end
 
 -- Melhor missao que da para pegar agora (NPC ja visto) e a melhor do nivel (mesmo sem o NPC visto).
 function Quest.best(level)
@@ -3446,9 +3583,11 @@ end
 -- "(ESPACO)" que nao e pular cena, sair nem voar, e que nao esta de castigo por nao ter respondido.
 function Act.sceneButton()
     Screen.scan()
+    if Act.noneAt == Screen.at then return nil end -- mesma leitura de tela de antes, e nela nao havia nenhum
     for _, c in ipairs(Screen.choices()) do
         if c.scene and (Act.rest[c.gui] or 0) < os.clock() and Screen.isVisible(c.gui) and not Quest.isCut(c) and not MOVE_WORDS[c.word] and not CLOSE_WORDS[c.word] and Logic.isSafeButton(c.text) then return c end
     end
+    Act.noneAt = Screen.at
     return nil
 end
 
@@ -4175,6 +4314,7 @@ function Combat.skills(dist, target)
             Input.aim(target.root.Position)
             Input.key(k)
             Combat.casts, Combat.castAt[k], Combat.lastCast = Combat.casts + 1, os.clock(), os.clock()
+            Move.castAt = os.clock()
             return
         elseif state then
             Combat.nextSkill[k] = os.clock() + (state == "locked" and 20 or 0.4)
@@ -4188,13 +4328,7 @@ function Combat.lowHealth(hum) return World.health(hum) * 100 < CONFIG.Safety.Re
 function Combat.hold(target, root)
     Move.combat = true
     local _, st = Combat.parts(Combat.setup())
-    -- MEDIDO (v22): CFrame + vassoura montada = puxoes. Desmonta e restaura camera antes de usar CFrame follow.
-    if Move.broomOn then
-        Move.broomRelease()
-        Move.broomCamRestore()
-        Move.dismountBroom()
-    end
-    Move.broomChase = nil
+    Broom.dismount() -- os acertos do relatorio da v22 sairam com o personagem fora da vassoura; bater montado nunca foi visto funcionar
     if Move.follow ~= target.root then
         local d = Vector3.new(root.Position.X - target.root.Position.X, 0, root.Position.Z - target.root.Position.Z)
         Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
@@ -4277,8 +4411,7 @@ function Combat.fight(target, maxTime, alive, probe)
         task.wait(0.05)
     end
     Move.combat = false
-    Move.broomChase = nil
-    if not Move.broomOn then Move.stop() end -- na vassoura: nao para, o proximo broomTo cuida
+    Move.stop()
     return result
 end
 
@@ -4477,7 +4610,11 @@ end
 function Boss.wait(root)
     local name = CONFIG.Farm.Boss
     local targets = Boss.targets()
-    local function bossUp() return #World.mobs(targets, Vector3.zero, math.huge) > 0 end
+    local upAt, up = -99, false
+    local function bossUp() -- a luta pergunta 20 vezes por segundo, e procurar em todos os mobs do mapa e caro
+        if os.clock() - upAt > 0.5 then upAt, up = os.clock(), #World.mobs(targets, Vector3.zero, math.huge) > 0 end
+        return up
+    end
     local function alive() return Farm.alive() and Boss.on(name) and not bossUp() end
     local state, b = Boss.state(name)
     local respawning = string.find(state, "renasce", 1, true) ~= nil
@@ -4546,6 +4683,7 @@ end
 
 -- Segura o personagem no lugar enquanto o numero da tela atualiza.
 local function settle(root)
+    Broom.dismount()
     Move.goal, Move.follow = root.Position, nil
     task.wait(0.5)
 end
@@ -4647,7 +4785,7 @@ function Nav.toMatch(alive, tried, story)
                 checkAt = os.clock() + 0.5
                 local d = Nav.distance()
                 -- o numero da tela atrasa um pouco em relacao ao movimento
-                wrong = d ~= nil and math.min(math.abs((pos - root.Position).Magnitude - d), math.abs(flatDist(pos, root.Position) - d)) > 45
+                wrong = d ~= nil and math.min(math.abs((pos - root.Position).Magnitude - d), math.abs(flatDist(pos, root.Position) - d)) > (os.clock() - Broom.flownAt < 1.5 and 150 or 45)
             end
             return alive() and not wrong
         end)
@@ -6093,6 +6231,7 @@ function Afk.sign()
         VirtualUser:ClickButton2(Vector2.new())
     end
     if Act.busy or Act.active() or Move.paused or Quest.inScene() or UserInputService:GetFocusedTextBox() then return end
+    if Broom.held then return end -- na vassoura o W ja esta apertado, e soltar aqui pararia a viagem
     Input.key("W")
     Input.key("S")
 end
@@ -6475,12 +6614,14 @@ function Farm.report()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
     add("Nivel: %s (%s) | modo %s | voo %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
-    add("Voo: vassoura %s | detectada %s | montada %s | combate %s | velocidade script %d | puxoes %d",
-        CONFIG.Move.UseBroom and "ligada" or "desligada",
-        Move.broomOk == true and "sim" or Move.broomOk == false and "nao" or "?",
-        Move.broomOn and "sim" or "nao",
-        Move.broomChase and "vassoura" or "script",
-        CONFIG.Move.FlySpeed * Move.slow, Move.pullCount or 0)
+    add("Voo: vassoura %s | ja montou %s | montada agora %s | velocidade script %d | puxoes %d (%d em luta) | saltos de skill %d",
+        CONFIG.Move.UseBroom and "ligada" or "desligada", Broom.ok == true and "sim" or Broom.ok == false and "nao" or "?",
+        Broom.state() == true and "sim" or "nao", CONFIG.Move.FlySpeed * Move.slow, Move.pullCount, Move.pullFight, Move.dashes)
+    local function key(k) return k .. (UserInputService:IsKeyDown(Enum.KeyCode[k]) and " apertado" or " solto") end
+    add("Vassoura: %d viagens, %d chegaram | %s, %s%s | %s | sobe ate %d e desce ate %d studs por segundo%s", Broom.trips, Broom.arrived, key("W"), key("Q"),
+        Broom.flying and " (viajando)" or "", Broom.turn.n > 0 and ("vai para %.0f graus fora de onde a camera olha"):format(Broom.turn.sum / Broom.turn.n) or "direcao ainda nao medida",
+        Broom.rise, -Broom.sink, Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
+    for _, line in ipairs(Broom.log) do add("  %s", line) end
     add("Ataque: %s | calibrado: %s | golpes %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
     add("Arma: na mao %s | tecla do slot apertada %d vezes%s | ataque por %s | pedido de ataque do jogo %s", tostring(Combat.armed(Combat.parts(Combat.setup()))),
@@ -7081,7 +7222,7 @@ function UI.build()
         label(r, e.top and ("%d-%d"):format(e.level, e.top) or tostring(e.level), 12, C.gold, BOLD, { Size = UDim2.new(0, 54, 1, 0), Position = UDim2.fromOffset(18, 0) })
         local name = label(r, e.id .. (e.count and (" ×%d"):format(e.count) or "") .. (e.boss and "  (boss)" or ""), 12, C.text, MEDIUM, { Size = UDim2.new(0.62, -74, 1, 0), Position = UDim2.fromOffset(74, 0) })
         label(r, e.giver, 11, C.dim, REGULAR, { Size = UDim2.new(0.38, 0, 1, 0), Position = UDim2.fromScale(0.62, 0), TextXAlignment = Enum.TextXAlignment.Right })
-        watch(function() return World.giver(e.model) ~= nil end, function(on) dot.BackgroundColor3 = on and C.good or C.item end)
+        watch(function() return Store.position("givers", e.model) ~= nil or (World.giverCache[e.model] or {}).found ~= nil end, function(on) dot.BackgroundColor3 = on and C.good or C.item end)
         watch(function() return State.quest ~= nil and State.quest.entry == e end, function(on) name.TextColor3 = on and C.gold or C.text end)
     end
 
@@ -7162,21 +7303,23 @@ function UI.build()
     slider(sk, "Pausa mínima entre usos da skill", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
-    toggle(fly, "Vassoura para tudo", "Fica na vassoura do jogo na viagem e no combate. Sem puxões.", CONFIG.Move, "UseBroom")
+    toggle(fly, "Vassoura para viagem", "Longe, vai na vassoura do jogo. Perto do mob, desmonta e cola nele.", CONFIG.Move, "UseBroom")
     note(fly, function()
-        if CONFIG.Move.UseBroom and Move.broomOk == false then return "Vassoura não detectada. O hub está voando pelo script." end
-        if CONFIG.Move.UseBroom and Move.broomOn and Move.broomChase then return "Na vassoura, seguindo o mob." end
-        if CONFIG.Move.UseBroom and Move.broomOn then return "Na vassoura." end
-        return CONFIG.Move.UseBroom and "Vassoura ligada. Monta no início da viagem." or "Voo do script para tudo."
+        if not CONFIG.Move.UseBroom then return "Voo do script para tudo." end
+        if Broom.flying then return "Na vassoura. A câmera acompanha o destino até chegar." end
+        if Broom.nextAt > os.clock() then return ("A vassoura não levou (%s). Voando pelo script; tento de novo em %d s."):format(Broom.why or "?", Broom.nextAt - os.clock()) end
+        return "Monta sozinha quando o destino está longe."
     end)
-    choice(fly, "Posição no combate (sem vassoura)", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
+    choice(fly, "Posição no combate", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
     slider(fly, "Velocidade do voo do script", CONFIG.Move, "FlySpeed", 20, 600, 10, " st/s", function() Move.slow = 1 end)
     note(fly, function()
-        if Move.broomOn then return nil end -- sem puxoes na vassoura
+        if CONFIG.Move.FlySpeed < 60 then
+            return ("Lento: 1000 studs levam %d s. Vale só para o trecho sem vassoura e para colar no mob."):format(1000 / (CONFIG.Move.FlySpeed * Move.slow))
+        end
         return Move.slow < 1 and ("O jogo está puxando o personagem de volta, então reduzi para %d studs por segundo."):format(CONFIG.Move.FlySpeed * Move.slow)
             or nil
     end)
-    slider(fly, "Altura em cima do mob (sem vassoura)", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
+    slider(fly, "Altura em cima do mob", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
     local safe = card(combat, "Segurança")
     slider(safe, "Fugir com vida abaixo de (0 = nunca)", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
     slider(safe, "Voltar com vida em", CONFIG.Safety, "ResumeAt", 30, 100, 5, "%")
@@ -7331,6 +7474,7 @@ function State.unload()
     Store.save()
     State.running = false
     for _, c in ipairs(State.connections) do c:Disconnect() end
+    RunService:UnbindFromRenderStep("GrimoiresHubBroom")
     Spy.on = false
     Combat.unhookAim()
     if State.gui then State.gui:Destroy() end
@@ -7362,7 +7506,7 @@ end)
 every(0.4, "tela", Act.learn)
 every(0.15, "minijogo", Act.tick)
 every(1, "etapa", Park.tick)
-every(2, "mapa", World.learn)
+every(0.5, "mapa", World.learn)
 every(1, "boss", Boss.learn)
 every(0.5, "esp", Esp.tick)
 every(5, "config", Store.save)
@@ -7405,7 +7549,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, ROUTE = ROUTE },
+    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end

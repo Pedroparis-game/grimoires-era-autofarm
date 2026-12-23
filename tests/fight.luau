@@ -521,6 +521,7 @@ local function restart(pos)
     F.zone, F.dps, F.hits, F.killed, F.mouse = nil, 0, 0, nil, 0
     T.Move.slow, T.Move.pulls, T.Move.pullCount, S.bossKill, S.bossFight = 1, {}, 0, nil, nil
     C.Move.FlySpeed, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = 300, "Glue", false, 0, 0.15
+    C.Move.UseBroom = false -- daqui para baixo so o voo do script; a vassoura tem o proprio arquivo de testes
     C.Combat.Way, C.Farm.FreeMouse = "Remote", true
     T.Combat.recalibrate()
     root().CFrame, W.moveTarget = CFrame.new(pos), nil

@@ -341,10 +341,17 @@ INST[game].extra.GetService = function(_, name) return service(name) end
 local workspace = service("Workspace")
 workspace.CurrentCamera = Instance.new("Camera")
 workspace.CurrentCamera.ViewportSize = Vector2.new(1280, 720)
+workspace.CurrentCamera.CFrame = CFrame.new(Vector3.new(0, 10, 15))
 service("RunService").Heartbeat = Signal()
 service("RunService").Stepped = Signal()
+Enum.RenderPriority.Last.Value = 2000
+SIM.render = {} -- [nome] = funcao ligada ao quadro
+INST[service("RunService")].extra.BindToRenderStep = function(_, name, _, fn) SIM.render[name] = fn end
+INST[service("RunService")].extra.UnbindFromRenderStep = function(_, name) SIM.render[name] = nil end
 local UIS = service("UserInputService")
 INST[UIS].extra.GetFocusedTextBox = function() return SIM.typing end
+SIM.keysDown = {}
+INST[UIS].extra.IsKeyDown = function(_, key) return SIM.keysDown[key.Name] == true end
 local Players = service("Players")
 local HttpService = service("HttpService")
 local StarterGui = service("StarterGui")
@@ -356,7 +363,10 @@ INST[service("VirtualInputManager")].extra.SendMouseButtonEvent = function(_, x,
     if down and SIM.onMouseDown then SIM.onMouseDown(x, y) end
 end
 INST[service("VirtualInputManager")].extra.SendMouseMoveEvent = function(_, ...) if SIM.onMouseMove then SIM.onMouseMove(...) end end
-INST[service("VirtualInputManager")].extra.SendKeyEvent = function(_, down, key) if SIM.onKey then SIM.onKey(down, key and key.Name) end end
+INST[service("VirtualInputManager")].extra.SendKeyEvent = function(_, down, key)
+    if key then SIM.keysDown[key.Name] = down or nil end
+    if SIM.onKey then SIM.onKey(down, key and key.Name) end
+end
 INST[service("VirtualUser")].extra.CaptureController = function() end
 INST[service("VirtualUser")].extra.ClickButton2 = function() SIM.idleClicks = (SIM.idleClicks or 0) + 1 end
 INST[service("ContextActionService")].extra.GetAllBoundActionInfo = function() return {} end

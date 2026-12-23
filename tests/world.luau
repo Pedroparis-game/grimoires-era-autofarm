@@ -300,7 +300,7 @@ local function step(dt)
         local new = d.Magnitude <= 16 * dt and me.Position + d or me.Position + d.Unit * 16 * dt
         if d.Magnitude > 0.01 then me.CFrame = CFrame.lookAt(new, new + d) end
     end
-    if me.Position.Y > 3 then -- gravidade
+    if me.Position.Y > 3 and not W.hover then -- gravidade
         local fall = (me.AssemblyLinearVelocity and me.AssemblyLinearVelocity.Y or 0) - 196 * dt -- o voo zera isso a cada quadro
         local lower = me.Position + Vector3.new(0, math.max(3 - me.Position.Y, fall * dt), 0)
         me.CFrame = CFrame.lookAt(lower, lower + me.CFrame.LookVector)
@@ -319,6 +319,7 @@ local function runSim(seconds)
     local rs = service("RunService")
     while SIM.time < stop do
         SIM.time += dt
+        for _, fn in pairs(SIM.render) do fn(dt) end
         rs.Stepped:Fire(SIM.time, dt)
         step(dt)
         rs.Heartbeat:Fire(dt)
