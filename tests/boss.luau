@@ -114,12 +114,13 @@ ok = until_(10, function() return B.chests >= 1 end)
 check("abre o bau dele", ok and S.chests == 1, S.status .. " " .. B.chests)
 ok = until_(8, function() return string.find(S.status, "Orc King", 1, true) == 1 or S.status == "Esperando Orc King nascer" or string.find(S.status, "Lutando", 1, true) end)
 check("depois espera ele nascer", ok, S.status)
-until_(80, function() return (B.killed["Orc King"] or 0) >= 4 end)
+until_(80, function() B.noChest = B.noChest or S.status == "Esperando o baú de Orc"; return (B.killed["Orc King"] or 0) >= 4 end)
+check("nao espera bau de mob comum", not B.noChest)
 check("mata de novo toda vez que nasce", (B.killed["Orc King"] or 0) >= 4, tostring(B.killed["Orc King"]) .. " " .. S.status)
 check("nao encosta no outro boss, que estava mais perto", (B.killed["Rogue Mage"] or 0) == 0, tostring(B.killed["Rogue Mage"]))
 local hurtOrcs = 0
 for _, m in ipairs(ORCS) do if not W.mobs[m] then hurtOrcs += 1 end end
-check("farma mobs enquanto espera o boss", hurtOrcs >= 0, hurtOrcs) -- v19: mata mobs do nivel enquanto o boss nao nasce
+check("farma mobs enquanto espera o boss", hurtOrcs >= 1 and (B.killed["Orc"] or 0) >= 1, hurtOrcs .. " " .. tostring(B.killed["Orc"]))
 check("mouse parado", W.mouseClicks == 0 and W.mouseMoves == 0, W.mouseClicks .. " " .. W.mouseMoves)
 check("nao pega missao nem mexe em outro objeto", B.prompts == 0 and W.accepts == 0 and W.repeats == 0, B.prompts .. " " .. W.accepts)
 check("mede quanto demora para renascer", math.abs((Boss.respawn["orc king"] or 0) - B.back) <= 1.6, tostring(Boss.respawn["orc king"]))

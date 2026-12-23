@@ -290,7 +290,10 @@ INST[workspace.CurrentCamera].extra.WorldToViewportPoint = function(_, p)
     local d = me and p - me.Position or p
     return Vector3.new(640 + d.X * 10, 360 + d.Z * 10, 10), math.abs(d.X) < 60 and math.abs(d.Z) < 30
 end
-INST[workspace].extra.Raycast = function(_, origin) return { Position = Vector3.new(origin.X, 0, origin.Z) } end
+INST[workspace].extra.Raycast = function(_, origin, ray)
+    if ray and ray.Y == 0 then return W.ray and W.ray(origin, ray) or nil end -- para a frente: so as paredes do teste
+    return { Position = Vector3.new(origin.X, 0, origin.Z) }
+end
 
 local function step(dt)
     local me, h = root(), human()

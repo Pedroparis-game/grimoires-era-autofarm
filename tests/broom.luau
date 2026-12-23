@@ -1,6 +1,6 @@
 ---------------- testes da viagem de vassoura ----------------
 -- MEDIDO pelo Pedro: R monta e desmonta, e so anda com W e Q juntos. MEDIDO nos relatorios: atributo Broom = "Fly" no personagem montado.
--- INVENTADO aqui: a velocidade, a demora para montar e que ela vai para onde a camera olha. Passar aqui nao prova que ela obedece no jogo.
+-- MEDIDO na v25: segue a camera e chega a 134 studs por segundo. INVENTADO aqui: a demora para montar, a subida e o que a segura na parede. Passar aqui nao prova que ela obedece no jogo.
 local passed, failed = 0, 0
 local function check(name, ok, detail)
     if ok then passed += 1 else
@@ -57,11 +57,30 @@ service("RunService").Stepped:Connect(function(_, dt)
     local dir = B.mode == "camera" and cam.CFrame.LookVector or B.mode == "reto" and Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z).Unit or Vector3.new(-1, 0, 0)
     local new = me.Position + dir * B.v * dt
     new = Vector3.new(new.X, math.max(new.Y, 3), new.Z)
-    for _, x in ipairs(B.walls) do
-        if me.Position.X < x and new.X >= x and (me.CanCollide or B.part and B.part.CanCollide) then new = Vector3.new(x - 1, new.Y, new.Z) end
+    for _, w in ipairs(B.walls) do -- solid: segura mesmo com o noclip, como no relatorio da v25 (o motivo no jogo nao foi medido)
+        local inside = me.Position.X >= w.x and me.Position.X < w.x + w.wide
+        if (me.Position.X < w.x and new.X >= w.x or inside) and new.Y < w.top and (w.solid or me.CanCollide or B.part and B.part.CanCollide) then
+            new = inside and me.Position or Vector3.new(w.x - 1, new.Y, new.Z)
+            w.hits += 1
+        end
     end
     me.CFrame = CFrame.lookAt(new, new + me.CFrame.LookVector)
 end)
+
+local wallPart = newPart("Muralha", Vector3.new(0, 0, 0), workspace)
+W.ray = function(from, ray)
+    local best
+    for _, w in ipairs(B.walls) do
+        if ray.X > 0 and from.X < w.x and from.X + ray.X >= w.x and from.Y < w.top and not w.hidden and (not best or w.x < best) then best = w.x end
+    end
+    return best and { Position = Vector3.new(best, from.Y, from.Z), Instance = wallPart }
+end
+local function wall(x, top, o)
+    o = o or {}
+    o.x, o.top, o.wide, o.hits = x, top, o.wide or 4, 0
+    table.insert(B.walls, o)
+    return o
+end
 
 SCRIPT()
 runSim(0.5)
@@ -131,10 +150,31 @@ check("um voo do script esquecido nao prende a vassoura", finish(t, 45) and t.ok
 
 -- parede no caminho
 reset(Vector3.new(0, 3, 0))
-B.walls = { 900 }
+B.w = wall(900, 5000)
 t = trip(Vector3.new(2500, 3, 0), 7)
-check("atravessa parede montado", finish(t, 45) and t.ok, root().Position.X)
+check("parede sem fim que o noclip resolve: atravessa montado, sem parar", finish(t, 60) and t.ok and B.presses == 2 and B.w.hits == 0, root().Position.X)
 check("e devolve a colisao no fim", root().CanCollide == true)
+
+-- parede que segura mesmo com o noclip
+reset(Vector3.new(0, 3, 0))
+B.w = wall(900, 160, { solid = true })
+wall(1800, 300, { solid = true })
+t = trip(Vector3.new(3000, 3, 0), 7)
+check("parede alta: passa por cima sem encostar", finish(t, 60) and t.ok and B.w.hits == 0 and B.walls[2].hits == 0 and B.presses == 2, B.w.hits .. " " .. B.walls[2].hits .. " " .. tostring(t.took))
+reset(Vector3.new(0, 3, 0))
+B.mode = "reto"
+B.w = wall(900, 160, { solid = true })
+wall(1800, 160, { solid = true, wide = 90 })
+t = trip(Vector3.new(3000, 3, 0), 7)
+check("vassoura que nao sobe: o script atravessa montado e ela segue", finish(t, 90) and t.ok and B.w.hits > 0 and B.presses == 2, B.presses .. " " .. tostring(t.took) .. " " .. root().Position.X)
+check("e percebe que ela nao sobe com a camera", Broom.flat == true)
+check("relatorio: diz em que parede parou", string.find(H.Report(), "parou %d+ vez%(es%) numa parede; a ultima: [^\n]*Muralha a %d+ studs | noclip ativo") ~= nil, string.match(H.Report(), "parou %d+ vez[^\n]+"))
+check("a travessia nao conta como puxao", Move.pullCount == 0, Move.pullCount)
+reset(Vector3.new(0, 3, 0))
+B.w = wall(900, 5000, { solid = true, hidden = true })
+t = trip(Vector3.new(3000, 3, 0), 7)
+check("parede que nao aparece na frente: atravessa assim mesmo", finish(t, 60) and t.ok and B.w.hits > 0 and B.presses == 2, B.presses .. " " .. tostring(t.took))
+check("mira: parede perto faz subir mais em pe", L.broomAim(Vector3.new(0, 0, 0), Vector3.new(5000, 0, 0), 200, 100).Y > 0.9 and L.broomAim(Vector3.new(0, 0, 0), Vector3.new(5000, 0, 0), 200, 100).X > 0.2)
 
 -- perto nao monta
 reset(Vector3.new(0, 3, 0))
