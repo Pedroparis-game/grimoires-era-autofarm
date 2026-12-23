@@ -216,6 +216,11 @@ function methods:FindFirstChildWhichIsA(cls, rec)
     if rec then for _, c in ipairs(INST[self].children) do local r = c:FindFirstChildWhichIsA(cls, true) if r then return r end end end
     return nil
 end
+function methods:FindFirstAncestor(name)
+    local p = self.Parent
+    while p do if p.Name == name then return p end p = p.Parent end
+    return nil
+end
 function methods:FindFirstAncestorOfClass(cls)
     local p = self.Parent
     while p do if p.ClassName == cls then return p end p = p.Parent end
