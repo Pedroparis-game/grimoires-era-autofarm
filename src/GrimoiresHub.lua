@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v21 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v22 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -65,9 +65,10 @@
     v19: modo Boss farma mobs do nivel do jogador enquanto o boss esta morto/respawnando. Quando o boss nasce, volta a lutar com ele.
     v20: MEDIDO (v19) MoveTo nao funciona na vassoura. Todo movimento agora usa CFrame, montado ou nao. broomTo so monta a vassoura e devolve false. Combat.hold segue mob via CFrame em vez de MoveTo.
     v21: MEDIDO (v20 pelo Pedro) vassoura precisa de W+Q para se mover. broomTo segura W+Q durante viagem enquanto CFrame posiciona. Combat.hold solta W+Q ao grudar no mob.
+    v22: teleporte direto (CFrame instantaneo) se a missao estiver a mais de TpAbove studs (padrao 2000). Depois vai de vassoura para o trecho final.
 ]]
 
-local VERSION = 21
+local VERSION = 22
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -139,7 +140,7 @@ local DEFAULT_CONFIG = {
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5,
-        UseBroom = true }, -- vassoura para tudo (viagem e combate); CFrame so como fallback
+        UseBroom = true, TpAbove = 2000 }, -- TpAbove: teleporta direto se a missao estiver a mais de N studs; depois vai de vassoura
     Combat = {
         Range = 7, Interval = 0.15,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
@@ -1856,13 +1857,27 @@ function Move.preload(pos)
     task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
 end
 
--- Vai ate `within` studs do destino. Com vassoura: usa o voo do jogo o caminho todo.
+-- Vai ate `within` studs do destino.
+-- Se dist > TpAbove: teleporta direto (CFrame instantaneo) ate perto, depois vassoura.
+-- Se dist <= TpAbove: vassoura o caminho todo.
 function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
     local dist = flatDist(root.Position, goal)
     if dist > 150 then Move.preload(goal) end
-    -- tenta a vassoura para o caminho todo (sem desmontar)
+    -- teleporte direto se muito longe (PEDIDO pelo Pedro: > TpAbove studs)
+    local tpAbove = CONFIG.Move.TpAbove or 2000
+    if tpAbove > 0 and dist > tpAbove then
+        local near = Vector3.new(goal.X, goal.Y + CONFIG.Move.FlyAltitude, goal.Z)
+        root.CFrame = CFrame.new(near)
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        Move.last = near
+        task.wait(0.2)
+        _, _, root = World.character()
+        if not root then return false end
+    end
+    -- tenta a vassoura para o caminho (ou trecho final depois do tp)
     if CONFIG.Move.UseBroom and Move.broomOk ~= false then
         if Move.broomTo(goal, within, alive) then return true end
         -- vassoura nao funcionou: cai pro CFrame
