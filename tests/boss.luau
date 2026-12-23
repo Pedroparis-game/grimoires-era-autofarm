@@ -105,6 +105,7 @@ check("toque na lista escolhe e nao liga o farm", C.Farm.Boss == "Orc King" and 
 check("botao mostra quem vai cacar", U.controls["Caçar boss"].Text == "CAÇAR ORC KING", U.controls["Caçar boss"].Text)
 
 -- 3) mata so ele, abre o bau, espera em cima e mata de novo
+T.Store.place().lastMob = "Orc" -- na espera so vale a ultima missao comum
 W.mouseClicks, W.mouseMoves = 0, 0
 press(U.controls["Caçar boss"])
 check("botao liga no modo Boss", S.farming and C.Farm.Mode == "Boss" and U.controls["Caçar boss"].Text == "PARAR")
@@ -204,6 +205,7 @@ T.Farm.set(false)
 
 -- 10) outra forma do mesmo boss
 clear()
+C.Quest.BossFill = false
 spawnBoss("Elf Leader", Vector3.new(200, 3, 200), 60, { form = "Corrupted Elf Leader" })
 B.back = 2
 type_("elf leader")
@@ -214,6 +216,7 @@ runSim(12)
 check("boss de tempo marcado: diz de quanto em quanto", string.find(tostring(S.hint), "20 minutos", 1, true) ~= nil, tostring(S.hint))
 T.Farm.set(false)
 B.back = 8
+C.Quest.BossFill = true
 
 -- 11) fase protegida: nao desiste dele
 clear()

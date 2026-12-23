@@ -118,52 +118,61 @@ check("depois disso ja esta em cima quando ele nasce", math.max(table.unpack(lat
 check("e segue matando os da missao anterior nas esperas", Boss.filled >= 8 and k("Ember Acolyte") >= n + 8, Boss.filled)
 check("a missao do boss nunca foi trocada", W.accepts == 0 and W.quest == nil or W.quest.kind == "Magma Warlock")
 
--- 2) anterior longe demais e nada por perto: espera na arena e explica
+-- 2) anterior longe: vai mesmo assim, faz a conta inteira com o boss ja nascido e so entao volta. Os mobs de perto ficam em paz (pedido do Pedro)
 T.Farm.set(false)
 clear()
 T.Store.place().back, Boss.respawn = { ["magma warlock"] = 31 }, { ["magma warlock"] = 31 }
 C.Move.FlySpeed = 20 -- a velocidade salva no hub do Pedro
 for i = 1, 3 do spawn_("Ember Acolyte", arena + Vector3.new(700 + i * 8, 0, 0), 30) end
+for i = 1, 3 do spawn_("Lava Hound", arena + Vector3.new(60 + i * 6, 0, 0), 20, { level = 1740 }) end
 spawn_("Magma Warlock", arena, 60, { boss = true, level = 1700 })
 W.setQuest("Magma Warlock", "the Magma Warlock", 1)
 runSim(1.5)
 start(arena + Vector3.new(20, 0, 0))
 until_(30, function() return k("Magma Warlock") >= 1 end)
-runSim(14)
+ok = until_(80, function() return k("Ember Acolyte") >= 1 end)
+check("anterior longe: vai nela do mesmo jeito", ok and k("Lava Hound") == 0, S.status)
+check("e diz para onde vai, por que e quanto falta", string.find(tostring(S.status), "Ember Acolyte (esperando Magma Warlock)", 1, true) ~= nil
+    and T.Boss.trip ~= nil and T.Boss.trip.need == 6, tostring(S.status) .. " " .. tostring(S.hint))
+B.hitAt["Magma Warlock"] = nil
+ok = until_(120, function() return k("Ember Acolyte") >= 6 end)
+check("faz a conta inteira antes de voltar, mesmo com o boss vivo", ok and B.bornAt > B.diedAt and B.hitAt["Magma Warlock"] == nil, k("Ember Acolyte") .. " " .. S.status)
+ok = until_(90, function() return k("Magma Warlock") >= 2 end)
+check("conta feita: volta e mata o boss", ok and k("Ember Acolyte") <= 7 and k("Lava Hound") == 0, k("Ember Acolyte") .. " " .. S.status)
+
+-- 3) sem ninguem da anterior no mapa e sem saber onde eles ficam: espera na arena e explica
+T.Farm.set(false)
+clear()
+for i = 1, 3 do spawn_("Lava Hound", arena + Vector3.new(60 + i * 6, 0, 0), 20, { level = 1740 }) end
+T.Store.place().mobs[L.key("Ember Acolyte")] = nil
+W.setQuest("Magma Warlock", "the Magma Warlock", 1)
+start(arena + Vector3.new(20, 0, 0))
+runSim(20)
 local flat = Vector3.new(root().Position.X - arena.X, 0, root().Position.Z - arena.Z).Magnitude
-check("longe demais para ir e voltar: fica na arena", flat < 40 and k("Ember Acolyte") == 0, flat .. " " .. S.status)
-check("e diz por que", string.find(tostring(S.hint), "não dá tempo de ir e voltar", 1, true) ~= nil, tostring(S.hint))
-ok = until_(60, function() return k("Magma Warlock") >= 3 end)
-check("e continua matando o boss", ok, S.status)
+check("anterior fora do mapa: espera na arena sem bater em outros", flat < 40 and k("Lava Hound") == 0, flat .. " " .. S.status)
+check("e diz por que", string.find(tostring(S.hint), "Ember Acolyte, mas não vi nenhum", 1, true) ~= nil, tostring(S.hint))
 
--- 3) anterior longe, mas ha outros do nivel por perto
-for i = 1, 3 do spawn_("Lava Hound", arena + Vector3.new(60 + i * 6, 0, 0), 20, { level = 1650 }) end
-ok = until_(60, function() return k("Lava Hound") >= 3 end)
-check("sem tempo para a anterior: farma os do nivel que estao perto", ok and k("Ember Acolyte") == 0, S.status)
-
--- 4) boss que nao volta: depois de um tempo vale ir longe, e a etapa nao conta como travada
-B.back = 1e6
-local kills = k("Magma Warlock")
-until_(60, function() return k("Magma Warlock") > kills end)
-for m, d in pairs(W.mobs) do if d.kind == "Lava Hound" then W.mobs[m] = nil; m:Destroy() end end
-B.stop = true
-ok = until_(260, function() return k("Ember Acolyte") >= 1 end)
-check("boss que demora: acaba indo na anterior, mesmo longe", ok, S.status .. " " .. tostring(S.hint))
-B.stop = false
-local parked = 0
-for _ = 1, 200 do runSim(2); if next(T.Park.list) then parked += 1 end end
-check("esperar nao e travar", parked == 0 and k("Ember Acolyte") >= 5, parked .. " " .. k("Ember Acolyte"))
+-- 4) anterior desconhecida
+local before = T.Store.place().lastMob
+T.Store.place().lastMob = nil
+check("sem ela salva: vale a ordem vista nos relatorios", Boss.previous("Vaelith, the Hollow King") == "Pyre Zealot" and Boss.previous("Magma Warlock") == "Ember Acolyte" and Boss.previous("Orc King") == nil)
+Boss.BEFORE["Magma Warlock"] = nil
+runSim(5)
+check("sem saber qual foi: espera na arena e pede uma missao comum", k("Lava Hound") == 0 and string.find(tostring(S.hint), "última missão antes desta", 1, true) ~= nil, tostring(S.hint))
+Boss.BEFORE["Magma Warlock"], T.Store.place().lastMob = "Ember Acolyte", before
+runSim(200) -- parado aqui esse tempo todo por falta de alvo, a etapa nao pode contar como travada
+check("esperar nao e travar", next(T.Park.list) == nil and k("Lava Hound") == 0, S.status)
+C.Move.FlySpeed = 110
 spawn_("Magma Warlock", arena, 60, { boss = true, level = 1700, back = false })
-kills = k("Magma Warlock")
-ok = until_(90, function() return k("Magma Warlock") > kills end)
-check("apareceu depois de muito tempo: volta e mata", ok, S.status)
-B.back = 31
+ok = until_(30, function() return k("Magma Warlock") >= 1 end)
+check("apareceu depois de muito tempo: mata", ok, S.status)
+C.Move.FlySpeed = 20
 
 -- 4b) nada para farmar em lugar nenhum: espera em cima da arena, sem dar a etapa por travada
 B.back = 1e6
 B.stop = true
 spawn_("Magma Warlock", arena, 60, { boss = true, level = 1700 })
-kills = k("Magma Warlock")
+local kills, parked = k("Magma Warlock"), 0
 until_(90, function() return k("Magma Warlock") > kills end)
 for m, d in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
 parked = 0
@@ -172,35 +181,79 @@ flat = Vector3.new(root().Position.X - arena.X, 0, root().Position.Z - arena.Z).
 check("sem ninguem para farmar: espera na arena", parked == 0 and flat < 40 and string.find(S.status, "Magma Warlock", 1, true) ~= nil, parked .. " " .. flat .. " " .. S.status)
 B.back, B.stop = 31, false
 
--- 5) nome comprido, hub recem aberto e boss morto: antes ficava em "Indo até a missão" (relatorio da v25)
-T.Farm.set(false)
-clear()
-local lair = Vector3.new(-900, 3, 300)
-T.Store.place().bosses["Vaelith, the Hollow King"] = 2000
-T.Store.remember("mobs", "Vaelith, the Hollow King", lair)
-T.Quest.names = nil
-W.setQuest("Hollow King", "Vaelith, the Hollow King", 1)
-for i = 1, 3 do spawn_("Wind Elf", lair + Vector3.new(40 + i * 7, 0, 0), 20, { level = 1700 }) end
-start(lair + Vector3.new(15, 0, 0))
-ok = until_(15, function() return k("Wind Elf") >= 1 end)
-check("reconhece a missao do Hollow King com ele morto e farma em volta", ok and S.quest and S.quest.mob == "Vaelith, the Hollow King", S.status .. " | " .. tostring(S.hint))
-spawn_("Vaelith, the Hollow King", lair, 60, { boss = true, level = 2000, back = false })
-ok = until_(20, function() return k("Vaelith, the Hollow King") >= 1 end)
-check("e mata quando ele aparece", ok, S.status)
+-- 5) MEDIDO no relatorio da v26: Hollow King fora do mapa, Elf Leader vivo no mesmo ponto; o Pedro disse que um vira o outro. Se a troca e na
+-- morte ou com a vida baixa nao foi medido, entao os dois jeitos sao testados.
+local lair, KING, ELF = Vector3.new(-900, 3, 300), "Vaelith, the Hollow King", "Vaelith, the Elf Leader"
+for _, way in ipairs({ "morte", "vida baixa" }) do
+    T.Farm.set(false)
+    clear()
+    C.Move.FlySpeed = 20
+    T.Store.place().bosses[KING] = 2000
+    T.Store.remember("mobs", KING, lair)
+    T.Quest.names = nil
+    Boss.turns = {}
+    W.setQuest("Hollow King", KING, 1)
+    for i = 1, 3 do spawn_("Wind Elf", lair + Vector3.new(40 + i * 7, 0, 0), 20, { level = 1700 }) end
+    local elf = spawn_("Elf Leader", lair, 60, { boss = true, level = 500, back = false })
+    elf:SetAttribute("DisplayName", ELF)
+    start(lair + Vector3.new(15, 0, 0))
+    ok = until_(15, function() return B.hitAt["Elf Leader"] ~= nil end)
+    check(way .. ": King fora do mapa e Elf Leader vivo: bate nele", ok and S.quest and S.quest.mob == KING, S.status .. " | " .. tostring(S.hint))
+    check(way .. ": a tela diz que e a forma do King", string.find(S.status, "forma de " .. KING, 1, true) ~= nil, S.status)
+    if way == "morte" then
+        until_(30, function() return k("Elf Leader") >= 1 end)
+        runSim(6)
+        local d = (root().Position - lair).Magnitude
+        check("morte: enquanto ele se transforma, fica na arena", d < 45 and k("Wind Elf") == 0 and string.find(S.status, "virar " .. KING, 1, true) ~= nil, d .. " " .. S.status)
+        spawn_("Hollow King", lair, 60, { boss = true, level = 2000, back = false }):SetAttribute("DisplayName", KING)
+    else
+        until_(30, function() return W.mobs[elf] and W.mobs[elf].hum.Health <= 30 end)
+        W.mobs[elf].kind = "Hollow King"
+        W.mobs[elf].hum.Health = 60
+        elf:SetAttribute("DisplayName", KING)
+    end
+    ok = until_(20, function() return k("Hollow King") >= 1 end)
+    check(way .. ": segue no King e termina a missao", ok and until_(5, function() return W.quest == nil end) and k("Wind Elf") == 0, S.status)
+    check(way .. ": relatorio conta como ele virou", string.find(H.Report(), "Transformacao: 1 vista(s) | a ultima: " .. ELF .. " virou " .. KING, 1, true) ~= nil
+        and string.find(H.Report(), way == "morte" and "em outro modelo" or "no mesmo modelo", 1, true) ~= nil, string.match(H.Report(), "Transformacao[^\n]+"))
+end
 
--- 6) outra missao que o jogo tambem esteja contando vem antes da anterior
+-- 6) MEDIDO: a missao anterior a do King e a dos Pyre Zealots, a uns 12.000 studs. Com o King morto vai neles, e o Elf Leader renascer no caminho nao faz voltar
 T.Farm.set(false)
 clear()
 C.Move.FlySpeed = 110
+T.Store.place().lastMob, T.Store.place().lastMax = nil, nil
+for i = 1, 4 do spawn_("Pyre Zealot", lair + Vector3.new(4000 + i * 6, 0, 0), 20, { level = 1950 }) end
+for i = 1, 3 do spawn_("Wind Elf", lair + Vector3.new(40 + i * 7, 0, 0), 20, { level = 1990 }) end
+LocalPlayer:SetAttribute("ActiveQuests", '[{"Goal":1,"Id":"Hollow King","Progress":0},{"Goal":10,"Id":"Wind Elf","Progress":2}]')
+W.setQuest("Hollow King", KING, 1)
+start(lair + Vector3.new(15, 0, 0))
+runSim(20)
+spawn_("Elf Leader", lair, 60, { boss = true, level = 500, back = false }):SetAttribute("DisplayName", ELF)
+ok = until_(180, function() return k("Pyre Zealot") >= 10 end)
+check("King morto: vai na missao anterior dele, longe, e faz as 10", ok and k("Elf Leader") == 0 and k("Wind Elf") == 0, k("Pyre Zealot") .. " " .. S.status)
+ok = until_(90, function() return k("Elf Leader") >= 1 end)
+check("e depois volta para o Elf Leader", ok and k("Pyre Zealot") <= 11, S.status)
+check("relatorio: missao anterior e quantas ativas ao mesmo tempo", string.find(H.Report(), "missao anterior Pyre Zealot | %d+ mobs mortos na espera | missoes ativas ao mesmo tempo: no maximo 2") ~= nil, string.match(H.Report(), "Espera do boss[^\n]+"))
+LocalPlayer:SetAttribute("ActiveQuests", nil)
+
+-- 6b) ida que nao mata ninguem: desiste, espera na arena e diz
+T.Farm.set(false)
+clear()
+Boss.respawn = {} -- sem medida conta 30 s, e a ida e a volta passam disso
+for i = 1, 2 do spawn_("Pyre Zealot", lair + Vector3.new(1500 + i * 6, 0, 0), 1e9, { level = 1950 }) end
+W.setQuest("Hollow King", KING, 1)
+start(lair + Vector3.new(15, 0, 0))
+ok = until_(400, function() return Boss.trip == nil and string.find(tostring(S.hint), "Não consegui farmar Pyre Zealot", 1, true) ~= nil end)
+runSim(40)
+check("ida sem nenhum abate: desiste e fica na arena", ok and (root().Position - lair).Magnitude < 45, (root().Position - lair).Magnitude .. " " .. S.status .. " " .. tostring(S.hint))
+T.Farm.set(false)
+clear()
+Boss.lookAt = -99
+T.Store.place().lastMob = "Ember Acolyte"
 spawn_("Ember Acolyte", arena + Vector3.new(40, 0, 0), 30)
-for i = 1, 3 do spawn_("Pyre Zealot", arena + Vector3.new(-60 - i * 6, 0, 0), 30) end
-LocalPlayer:SetAttribute("ActiveQuests", '[{"Goal":1,"Id":"Magma Warlock","Progress":0},{"Goal":10,"Id":"Pyre Zealot","Progress":2}]')
 W.setQuest("Magma Warlock", "the Magma Warlock", 1)
 start(arena + Vector3.new(20, 0, 0))
-ok = until_(15, function() return k("Pyre Zealot") >= 1 end)
-check("duas missoes ativas: faz a que tambem conta", ok and k("Ember Acolyte") == 0, S.status)
-check("relatorio: missao anterior e quantas ativas ao mesmo tempo", string.find(H.Report(), "missao anterior Ember Acolyte | %d+ mobs mortos na espera | missoes ativas ao mesmo tempo: no maximo 2") ~= nil, string.match(H.Report(), "Espera do boss[^\n]+"))
-LocalPlayer:SetAttribute("ActiveQuests", nil)
 
 -- 7) opcao desligada: so espera na arena
 C.Quest.BossFill = false

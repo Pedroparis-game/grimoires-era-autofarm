@@ -78,9 +78,13 @@
       tempo de ir e voltar; a missao do boss nunca e trocada, porque em todos os relatorios ate a v25 ActiveQuests tinha uma missao so (se o jogo
       aceita duas NAO foi medido; o relatorio passa a dizer). Missao de boss morto e reconhecida pelo nome salvo (a do Hollow King ficava em "Indo
       ate a missao"). Vassoura: olha a frente e passa por cima de parede; se bater e parar, o voo do script atravessa montado e ela segue.
+    v27: o Elf Leader se transforma no Hollow King (dito pelo Pedro; no relatorio da v26 os dois nascem no mesmo ponto e o Elf Leader estava vivo).
+      A missao do King comeca nele e segue no King, mude o nome, o modelo ou os dois. Se a troca vem com a vida baixa ou na morte NAO foi medido
+      (o relatorio passa a dizer). Espera do boss (pedido do Pedro): so a ultima missao feita antes da atual, mesmo longe; nunca os mobs de perto.
+      Se ela for longe, mata a conta inteira dela antes de voltar, para nao ir e vir sem matar nada. Sem saber qual foi, espera na arena e diz.
 ]]
 
-local VERSION = 26
+local VERSION = 27
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -118,12 +122,12 @@ for _, e in ipairs(ROUTE) do e.id = e.mobs[1] end
 
 -- Bosses que ja aparecem na lista da aba Boss. "Witch Matron" foi medido no jogo (v10); os outros nomes e niveis sao de
 -- grimoires-era.wiki/bosses, lido em 22/12/2026, e nao foram conferidos no jogo. Os que o hub vir vivos entram sozinhos.
--- also: outra forma do mesmo boss; every: segundos entre um nascimento e outro, segundo a wiki.
+-- also: outra forma do mesmo boss; every: segundos entre um nascimento e outro, segundo a wiki; into: em quem ele se transforma (dito pelo Pedro).
 local BOSSES = {
     { name = "Bandit Chief", level = 16 }, { name = "Rogue Mage", level = 26 }, { name = "Grimoire Thief", level = 30 },
     { name = "Bandit Warlord", level = 46 }, { name = "Boar Boss", level = 80 }, { name = "Orc King", level = 200 },
     { name = "Orc Warlord" }, { name = "Earth Knight Captain", level = 620 }, { name = "Witch Matron" }, { name = "Witch Queen", level = 1000 },
-    { name = "Elf Leader", also = "Corrupted Elf Leader", every = 1200 },
+    { name = "Elf Leader", also = "Corrupted Elf Leader", every = 1200, into = "Hollow King" },
 }
 
 -- Marcados como ativos em robloxden.com/game-codes/grimoires-era-62y4 (mesmo PlaceId), lido em 23/12/2026; so os cinco primeiros
@@ -151,7 +155,7 @@ local DEFAULT_CONFIG = {
         BossEvery = 10,     -- minutos ate cacar o mesmo boss de novo
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true, -- Level 0 = ler do jogo
-        BossFill = true }, -- missao de boss com ele morto: farma a missao anterior ate ele nascer
+        BossFill = true }, -- missao de boss com ele morto: faz a ultima missao comum ate ele nascer
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5,
         UseBroom = true }, -- vassoura para viagem (W+Q + camera); CFrame so como fallback e combate (desmontado)
     Combat = {
@@ -781,7 +785,7 @@ function Store.place()
     end
     if type(p.bosses) ~= "table" then p.bosses = {} end -- nome -> nivel dos bosses vistos vivos
     if type(p.alias) ~= "table" then p.alias = {} end -- texto do objetivo -> nome do mob (aprendido quando o contador sobe)
-    if type(p.back) ~= "table" then p.back = {} end -- segundos que cada boss leva para renascer (p.lastMob: mob da ultima missao comum)
+    if type(p.back) ~= "table" then p.back = {} end -- segundos que cada boss leva para renascer (p.lastMob e p.lastMax: mob e quantidade da ultima missao comum)
     return p
 end
 
@@ -1124,7 +1128,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Bosses: quais existem, quais estao vivos agora, onde nascem e quanto demoram para voltar (medido vendo morrer e nascer)
 ------------------------------------------------------------------------------------------------
-local Boss = { list = {}, alive = {}, goneAt = {}, from = {}, respawn = {}, kills = {}, names = {}, rest = {}, lookAt = -99, waitAt = -99, filled = 0 }
+local Boss = { list = {}, alive = {}, goneAt = {}, life = {}, turns = {}, from = {}, respawn = {}, kills = {}, names = {}, rest = {}, lookAt = -99, waitAt = -99, filled = 0 }
 for k, v in pairs(Store.place().back) do if type(k) == "string" and type(v) == "number" then Boss.respawn[k] = v end end
 
 function Boss.on(name) return CONFIG.Farm.Mode == "Boss" and CONFIG.Farm.Boss == name end
@@ -1134,12 +1138,61 @@ function Boss.info(name)
     return nil
 end
 
+-- Nomes das outras formas do mesmo boss, com os nomes compridos que o hub ja viu ("Vaelith, the Elf Leader"): as que viram ele e, com
+-- `after`, tambem aquela em que ele vira.
+function Boss.forms(name, after)
+    local out = {}
+    local function add(form)
+        table.insert(out, form)
+        for seen in pairs(Store.place().bosses) do
+            if type(seen) == "string" and seen ~= form and Logic.hasWords(seen, form) then table.insert(out, seen) end
+        end
+    end
+    for _, b in ipairs(BOSSES) do
+        if b.into and Logic.hasWords(name, b.into) then
+            add(b.name)
+            if b.also and not Logic.hasWords(b.also, b.name) then add(b.also) elseif b.also then table.insert(out, b.also) end
+        elseif b.into and after and Logic.hasWords(name, b.name) then
+            add(b.into)
+        end
+    end
+    return out
+end
+
+-- Forma que nasce primeiro, pelo nome com que ela ja foi vista; o proprio nome quando ele nao e a transformacao de ninguem.
+function Boss.first(name)
+    for _, form in ipairs(Boss.forms(name)) do
+        local k = Logic.key(form)
+        if Boss.alive[k] or Boss.goneAt[k] or Store.place().bosses[form] ~= nil then return form end
+    end
+    return name
+end
+
 -- Nomes que contam como o boss escolhido.
 function Boss.targets()
     local name = CONFIG.Farm.Boss
     if name == "" then return {} end
-    local b = Boss.info(name)
-    return { name, b and b.also }
+    local b, list = Boss.info(name), { name }
+    if b and b.also then table.insert(list, b.also) end
+    for _, form in ipairs(Boss.forms(name, true)) do table.insert(list, form) end
+    return list
+end
+
+-- Qualquer um dos nomes, vivo no mapa.
+function Boss.any(targets)
+    for _, b in pairs(Boss.alive) do
+        if b.hum.Health > 0 and b.model.Parent and World.isNamed(b.model, targets) then return b end
+    end
+    return nil
+end
+
+-- A forma anterior acabou de sumir e a seguinte ainda nao apareceu: e hora de ficar em cima, nao de ir farmar.
+function Boss.turning(name)
+    local first = Logic.key(Boss.first(name))
+    if first == Logic.key(name) then return false end
+    local b, at = Boss.alive[first], Boss.goneAt[first]
+    if b then return b.hum.Health <= 0 or not b.model.Parent end -- Boss.learn ainda nao passou depois da morte
+    return at ~= nil and os.clock() - at < 20 and (Boss.goneAt[Logic.key(name)] or -99) < at
 end
 
 function Boss.find(name)
@@ -1205,11 +1258,23 @@ function Boss.learn()
                 if type(shown) == "string" and Logic.trim(shown) ~= "" then name = Logic.trim(shown) end
                 local k = Logic.key(name)
                 if root and k ~= "" and (not alive[k] or mark == true) then -- entre dois iguais, o que tem a marca de boss
+                    Boss.life[k] = { hp = hum.Health / math.max(hum.MaxHealth, 1), model = model }
                     alive[k] = { name = name, model = model, hum = hum, root = root }
                     if not Boss.alive[k] then -- acabou de aparecer: grava onde ele nasce
                         local home, level = model:GetAttribute("EvadeHome"), model:GetAttribute("MobLevel")
                         Store.remember("mobs", name, typeof(home) == "Vector3" and home or root.Position)
                         local back = Boss.goneAt[k] and now - Boss.goneAt[k]
+                        for _, form in ipairs(back and Boss.forms(name, true) or {}) do -- o tempo de voltar conta de quando a ultima forma morreu
+                            local at = Boss.goneAt[Logic.key(form)]
+                            if at then back = math.min(back, now - at) end
+                        end
+                        local before = Boss.first(name)
+                        local bk = Logic.key(before)
+                        local at, was = bk ~= k and (Boss.alive[bk] and now or Boss.goneAt[bk]), Boss.life[bk]
+                        if at and was and now - at < 30 then -- para o relatorio: como foi a transformacao
+                            Boss.turns = { n = (Boss.turns.n or 0) + 1, text = ("%s virou %s em %d s, visto por ultimo com %d%% da vida, %s"):format(before, name, now - at,
+                                was.hp * 100, was.model == model and "no mesmo modelo" or "em outro modelo") }
+                        end
                         if back and back >= 5 then -- vale a ultima medida; menos que isso foi o modelo trocado (3 s no relatorio da v17)
                             Boss.respawn[k], Store.place().back[k] = back, math.floor(back + 0.5)
                             markDirty()
@@ -1244,7 +1309,12 @@ end
 function Boss.state(name)
     local b, k = Boss.find(name), Logic.key(name)
     if b then return ("vida %d%%"):format(math.clamp(b.hum.Health / math.max(b.hum.MaxHealth, 1), 0, 1) * 100), b end
-    local left = Boss.goneAt[k] and Boss.respawn[k] and Boss.respawn[k] - (os.clock() - Boss.goneAt[k])
+    local first = Logic.key(Boss.first(name))
+    if first ~= k and Boss.goneAt[k] and Boss.respawn[first] then -- quem renasce e a forma anterior
+        local back = Boss.respawn[first] - (os.clock() - Boss.goneAt[k])
+        if back > 0 then return ("renasce em uns %d s"):format(math.ceil(back)) end
+    end
+    local left = first == k and Boss.goneAt[k] and Boss.respawn[k] and Boss.respawn[k] - (os.clock() - Boss.goneAt[k])
     if left and left > 0 then return ("renasce em uns %d s"):format(math.ceil(left)) end
     return Boss.goneAt[k] and "morto agora" or "fora do mapa agora"
 end
@@ -1252,12 +1322,36 @@ end
 -- Segundos que faltam para ele nascer. Sem medida conta 30: o Magma Warlock voltou em 31 s e a Giant Spider em 32 s (relatorio da v17).
 -- Passou da hora: fica por perto mais 10 s e depois conta com outro tempo igual ao que ja esperou.
 function Boss.left(name)
-    local k, info, now = Logic.key(name), Boss.info(name), os.clock()
-    local back = Boss.respawn[k] or info and info.every or 30
+    local first = Boss.first(name) -- quem nasce e a primeira forma; o relogio conta da morte da ultima
+    local k, info, now = Logic.key(name), Boss.info(first), os.clock()
+    local back = Boss.respawn[Logic.key(first)] or info and info.every or 30
     if Boss.alive[k] then return back end -- morreu agora e Boss.learn ainda nao viu
-    Boss.from[k] = Boss.goneAt[k] or Boss.from[k] or now
+    Boss.from[k] = Boss.goneAt[k] or Boss.goneAt[Logic.key(first)] or Boss.from[k] or now
     local gone = now - Boss.from[k]
     return gone < back + 10 and math.max(back - gone, 0) or gone
+end
+
+-- Mob e quantidade da ultima missao comum feita antes da do boss. Quem ja abriu o hub na missao do boss nao tem ela salva: vale a ordem MEDIDA
+-- nos relatorios do Pedro ate a v25 (Ember Acolyte, Magma Warlock, Pyre Zealot, Hollow King).
+Boss.BEFORE = { ["Hollow King"] = "Pyre Zealot", ["Magma Warlock"] = "Ember Acolyte" }
+function Boss.previous(name)
+    local p = Store.place()
+    if type(p.lastMob) == "string" then return p.lastMob, tonumber(p.lastMax) or 10 end
+    for boss, mob in pairs(Boss.BEFORE) do if Logic.hasWords(name, boss) then return mob, 10 end end
+    return nil
+end
+
+-- Ida longa ate a missao anterior em andamento: o boss pode nascer no caminho, e mesmo assim ela vai ate o fim da conta.
+function Boss.onTrip()
+    local t, mode, q = Boss.trip, CONFIG.Farm.Mode, State.quest
+    if not t then return false end
+    local name = mode == "Boss" and CONFIG.Farm.Boss or mode ~= "Mobs" and q and not q.done and q.mob or nil
+    if os.clock() > t.till then -- nao chegou ou nao matou ninguem: espera na arena por uns minutos
+        Boss.trip, Boss.lookAt, Boss.why = nil, os.clock() + 300, ("Não consegui farmar %s agora. Tento de novo em uns minutos."):format(t.last)
+    elseif not CONFIG.Quest.BossFill or name and name ~= t.name then
+        Boss.trip = nil
+    end
+    return Boss.trip ~= nil and name ~= nil
 end
 
 -- Missao de matar um alvo so, ou alguem que o hub ja viu com a marca de boss.
@@ -2422,7 +2516,7 @@ function Quest.start(entry, mob, cur, max, source)
     State.quest = { entry = entry, mob = mob, cur = cur, max = max, source = source, since = os.clock() }
     State.spiral = {}
     local p = Store.place()
-    if p.lastMob ~= mob and not Boss.isQuest(State.quest) then p.lastMob = mob; markDirty() end -- a "missao anterior" quando vier uma de boss
+    if (p.lastMob ~= mob or max and p.lastMax ~= max) and not Boss.isQuest(State.quest) then p.lastMob, p.lastMax = mob, max; markDirty() end -- a "missao anterior" quando vier uma de boss
 end
 
 function Quest.finish()
@@ -2437,7 +2531,12 @@ function Quest.targets()
     if CONFIG.Farm.Mode == "Boss" then return Boss.targets() end
     local q = State.quest
     if not q then return {} end
-    return q.entry and q.entry.mobs or { q.mob }
+    local list = q.entry and q.entry.mobs or { q.mob }
+    local forms = Boss.forms(q.mob)
+    if #forms == 0 then return list end
+    list = table.clone(list) -- a missao do Hollow King comeca no Elf Leader; o nome da missao fica em primeiro
+    for _, form in ipairs(forms) do table.insert(list, form) end
+    return list
 end
 
 function Quest.refresh()
@@ -4548,6 +4647,7 @@ function Farm.set(on)
     end
     if on == State.farming then return end
     State.farming = on
+    Boss.trip = nil
     Park.clear()
     if on then
         State.farmStart, State.hint, State.deaths = os.clock(), nil, {}
@@ -4627,6 +4727,8 @@ function Farm.bossChest(root)
     if not CONFIG.Farm.BossChests or os.clock() - k.at > 90 or k.tries >= 3 then State.bossKill = nil; return false end
     local inst, list = World.bossChest(k.pos, k.since, k.skip)
     if not inst then
+        local forms = Quest.targets()
+        if #forms > 1 and (Boss.turning(forms[1]) or World.mobs(forms, k.pos, 500)[1]) then return false end -- ainda vem a outra forma dele
         if os.clock() - k.at > 5 then return false end
         State.status = "Esperando o baú de " .. k.name
         task.wait(0.2)
@@ -4682,19 +4784,28 @@ function Farm.fight(targets, root)
     local mob = list[1]
     if not mob then return end
     local hunt, mode, name = CONFIG.Farm.Mode == "Boss", CONFIG.Farm.Mode, CONFIG.Farm.Boss
+    local quest = mode ~= "Boss" and mode ~= "Mobs" and State.quest or nil
+    local big = hunt or quest ~= nil and Boss.isQuest(quest) -- boss: mais paciencia, e volta logo se ele nao estiver tomando dano
     if hunt then -- havendo copia ou ajudante com o mesmo nome, o que tem a marca de boss
         for _, m in ipairs(list) do if m.model:GetAttribute("Boss") == true then mob = m; break end end
     end
+    local label = targets[1]
+    if #Boss.forms(label, hunt) > 0 then
+        local final
+        for _, m in ipairs(list) do if not final and World.isNamed(m.model, { label }) then final = m end end
+        mob = final or mob
+        if not final then label = mob.model.Name .. " (forma de " .. label .. ")" end
+    end
     local function alive() return Farm.alive() and CONFIG.Farm.Mode == mode and (not hunt or CONFIG.Farm.Boss == name) end -- trocou no meio: larga
     local entry = Quest.entryOf(targets[1])
-    State.status = (mob.dist > 60 and "Indo até " or "Lutando com ") .. targets[1]
+    State.status = (mob.dist > 60 and "Indo até " or "Lutando com ") .. label
     if mob.dist > 25 and not Move.to(mob.root.Position, 12, alive) then
-        if alive() then State.skipMob[mob.model] = os.clock() + (hunt and 5 or 60) end -- inalcancavel agora: tenta outro
+        if alive() then State.skipMob[mob.model] = os.clock() + (big and 5 or 60) end -- inalcancavel agora: tenta outro
         return
     end
-    State.status = "Lutando com " .. targets[1]
+    State.status = "Lutando com " .. label
     local pos = mob.root.Position
-    local result = Combat.fight(mob, (hunt or entry and entry.boss) and 300 or 60, alive)
+    local result = Combat.fight(mob, (big or entry and entry.boss) and 300 or 60, alive)
     if hunt and result == "abate" then
         local k = Logic.key(name)
         Boss.kills[k] = (Boss.kills[k] or 0) + 1
@@ -4702,44 +4813,19 @@ function Farm.fight(targets, root)
     if result == "abate" then
         State.kills += 1
         local q = not hunt and State.quest
-        if q and q.source == "contado" and not q.done then
+        if q and q.source == "contado" and not q.done and (label == targets[1] or World.isNamed(mob.model, { targets[1] })) then
             q.cur += 1
             if q.max and q.cur >= q.max then Quest.finish() end
         end
         Farm.loot(pos)
     elseif result == "tempo" then
-        State.skipMob[mob.model] = os.clock() + (hunt and 10 or 60)
+        State.skipMob[mob.model] = os.clock() + (big and 10 or 60)
     end
 end
 
--- Quem matar enquanto o boss nao nasce: mobs de outra missao que o jogo tambem esteja contando, os da missao anterior ou, sem eles, os do nivel
--- do jogador. So vale quem da tempo de ir, bater e voltar. Devolve o mob, o nome que falta renascer e o da missao anterior que ficou longe.
-function Boss.filler(root, name, place, left)
-    local function fits(m)
-        return (Park.bad[m.model.Name] or 0) <= os.clock() and Move.eta(m.dist) + 3 + Move.eta(flatDist(m.root.Position, place)) <= left
-    end
-    local names, far = {}, nil
-    for _, a in ipairs(Quest.active() or {}) do
-        local id = type(a) == "table" and a.Id
-        if type(id) == "string" and Logic.key(id) ~= Logic.key(name) and (tonumber(a.Progress) or 0) < (tonumber(a.Goal) or 0) then table.insert(names, id) end
-    end
-    table.insert(names, Store.place().lastMob)
-    for _, n in ipairs(names) do
-        for _, m in ipairs(World.mobs({ n }, root.Position, math.huge)) do
-            if not World.isBoss(m.model) then
-                if fits(m) then return m end
-                far = far or m
-            end
-        end
-    end
-    local level = Quest.level()
-    if not level then return nil, nil, far end
-    local mob, gone = Park.pick(root, level, fits)
-    return mob, gone, far
-end
-
--- Boss morto, na missao dele ou no modo Boss: farma por perto e volta. on: o motivo de esperar por ele continua valendo.
--- Quando ele nasce, alive() passa a false, a luta para na hora e o proximo Farm.step vai no boss.
+-- Boss morto, na missao dele ou no modo Boss: faz a ultima missao comum e volta. on: o motivo de esperar por ele continua valendo.
+-- Perto, larga o mob assim que o boss nasce. Longe (ir e voltar demora mais que ele para renascer), mata a conta inteira da missao e so depois
+-- volta. Ela nao e pega de novo com o NPC: nao foi medido se o jogo aceita duas, e pegar uma poderia trocar a do boss.
 function Boss.wait(root, name, targets, on)
     local upAt, up = -99, false
     local function bossUp() -- a luta pergunta 20 vezes por segundo, e procurar em todos os mobs do mapa e caro
@@ -4747,36 +4833,77 @@ function Boss.wait(root, name, targets, on)
         if up then Boss.from[Logic.key(name)] = nil end -- a proxima espera conta do zero
         return up
     end
-    local state, b = Boss.state(name)
+    local state, b = Boss.state(name), Boss.any(targets)
     local respawning = string.find(state, "renasce", 1, true) ~= nil
-    local place, info, far = Boss.place(name), Boss.info(name), nil
+    local first = Boss.first(name)
+    local place, info = Boss.place(name) or Boss.place(first), Boss.info(first)
+    local turning = not b and Boss.turning(name)
+    local trip, why = Boss.trip, nil
     local function alive() return Farm.alive() and on() and not bossUp() end
-    if CONFIG.Quest.BossFill and not b and place then -- sem saber onde ele nasce nao da para voltar
-        local function filling() -- com o tempo medido, volta antes, para chegar junto com ele
-            Boss.waitAt = os.clock()
-            local _, _, r = World.character()
-            return alive() and not (r and Boss.respawn[Logic.key(name)] and Boss.left(name) <= Move.eta(flatDist(r.Position, place)))
-        end
+    if CONFIG.Quest.BossFill and place and (trip or not b and not turning) then -- sem saber onde ele nasce nao da para voltar
         Boss.waitAt = os.clock()
-        if os.clock() >= Boss.lookAt then
-            local mob, gone
-            mob, gone, far = Boss.filler(root, name, place, Boss.left(name))
-            Boss.far = far
-            if mob then
-                State.hint = respawning and name .. " " .. state .. "." or nil
-                if Park.kill(mob, filling, false, " (esperando " .. name .. ")") then Boss.filled += 1 end
+        local last, need = Boss.previous(name)
+        if trip or os.clock() >= Boss.lookAt then
+            local mob
+            for _, m in ipairs(last and World.mobs({ last }, root.Position, math.huge) or {}) do
+                if not World.isBoss(m.model) then mob = m; break end
+            end
+            local camp = mob and mob.root.Position or last and Store.position("mobs", last)
+            local back = camp and Move.eta(flatDist(camp, place))
+            local fight = math.clamp(Park.took or 3, 3, 20) -- quanto levou o ultimo abate
+            local function going()
+                Boss.waitAt = os.clock()
+                if trip and Boss.trip ~= trip then return false end
+                if trip and trip.kills < trip.need then return Farm.alive() and on() and os.clock() < trip.till end
+                local _, _, r = World.character() -- perto e com o tempo medido, volta antes, para chegar junto com ele
+                return alive() and (trip ~= nil or not (r and Boss.respawn[Logic.key(first)] and Boss.left(name) <= Move.eta(flatDist(r.Position, place))))
+            end
+            local go = false
+            if not last then
+                why = "Ainda não sei qual foi a sua última missão antes desta. Faça uma missão comum com o hub ligado, que na próxima espera eu vou nela."
+            elseif (Park.bad[last] or 0) > os.clock() then
+                why = ("%s te matou ou não tomou dano há pouco: por enquanto espero aqui."):format(last)
+            elseif not camp then
+                why = ("A sua última missão foi a de %s, mas não vi nenhum no mapa."):format(last)
+            elseif trip then
+                go = true
+            elseif back * 2 + fight > (Boss.respawn[Logic.key(first)] or 30) then
+                trip, go = { name = name, last = last, need = need, kills = 0, till = os.clock() + Move.eta((camp - root.Position).Magnitude) * 2 + 120 }, true
+                Boss.trip = trip
+            else
+                go = Move.eta((camp - root.Position).Magnitude) + fight + back <= Boss.left(name)
+                why = ("Está quase na hora: não dá tempo de ir em %s e voltar."):format(last)
+            end
+            if trip and (not go or not going()) then Boss.trip = nil; return end -- conta feita e o boss ja nasceu, ou nao ha mais para onde ir
+            if go and going() then
+                local dist = (camp - root.Position).Magnitude
+                local hint = ("%s %s. Vou na sua última missão, %s%s."):format(name, b and "já nasceu" or respawning and state or "está morto", last,
+                    trip and trip.kills < trip.need and (": %d de %d antes de voltar"):format(trip.kills, trip.need) or ", e volto quando ele nascer")
+                if mob then
+                    if Park.kill(mob, going, false, " (esperando " .. name .. ")", hint) then
+                        Boss.filled += 1
+                        Store.remember("mobs", last, camp)
+                        if trip then trip.kills, trip.till = trip.kills + 1, math.max(trip.till, os.clock() + 120) end
+                    elseif not trip and going() then
+                        Boss.lookAt = os.clock() + 10 -- foi e nao matou: fica na arena um pouco antes de sair de novo
+                    end
+                    return
+                end
+                State.status, State.hint = (dist > 60 and "Indo até " or "Esperando nascer: ") .. last .. " (esperando " .. name .. ")", hint
+                if dist > 60 then Move.to(camp + Vector3.new(0, 20, 0), 10, going)
+                elseif not Farm.fightBack(root) then Move.stay(); Farm.wait(0.5) end
                 return
             end
-            if gone and filling() then State.status = "Esperando " .. gone .. " nascer (e " .. name .. ")"; Farm.wait(0.5); return end
-            Boss.lookAt = os.clock() + 1
+            Boss.lookAt, Boss.why = os.clock() + 1, why
         end
-        far = Boss.far
+        why = Boss.why
     end
-    State.status = b and name .. " não perde vida agora" or respawning and name .. " " .. state or "Esperando " .. name .. " nascer"
+    State.status = b and b.name .. " não perde vida agora" or turning and "Esperando " .. first .. " virar " .. name
+        or respawning and name .. " " .. state or "Esperando " .. name .. " nascer"
     State.hint = b and "Ele pode estar numa fase protegida. Tento de novo em alguns segundos."
+        or turning and "Fico na arena até ele aparecer."
         or not place and ("Ainda não sei onde %s nasce. Vou até ele assim que aparecer no mapa."):format(name)
-        or far and ("%s está a %d studs: não dá tempo de ir e voltar antes de ele nascer."):format(far.model.Name, far.dist)
-        or info and info.every and ("Segundo a wiki, ele nasce a cada %d minutos em cada servidor."):format(info.every / 60) or nil
+        or why or info and info.every and ("Segundo a wiki, ele nasce a cada %d minutos em cada servidor."):format(info.every / 60) or nil
     local goal = place and place + Vector3.new(0, 30, 0)
     if goal and (root.Position - goal).Magnitude > 12 then
         Move.to(goal, 5, alive)
@@ -5727,7 +5854,7 @@ end
 
 -- Mob para farmar enquanto a etapa espera: o de maior nivel que ainda esta perto do nivel do jogador (atributo MobLevel, medido),
 -- sempre do mesmo tipo enquanto houver. Fica de fora quem matou o jogador duas vezes ou nao toma dano.
-function Park.pick(root, level, fits)
+function Park.pick(root, level)
     local top, best, low = level * 1.05 + 5, nil, nil
     local now, ward = os.clock(), State.ward
     for _, m in ipairs(World.hostiles(root.Position, math.huge)) do
@@ -5737,7 +5864,7 @@ function Park.pick(root, level, fits)
             local e = Quest.entryOf(name)
             lv = e and e.level
         end
-        if lv and (Park.bad[name] or 0) <= now and (State.skipMob[m.model] or 0) <= now and not World.isBoss(m.model) and (not fits or fits(m))
+        if lv and (Park.bad[name] or 0) <= now and (State.skipMob[m.model] or 0) <= now and not World.isBoss(m.model)
             and not (ward and now - ward.at < 120 and Logic.hasWords(ward.text, name)) then
             if lv <= top then
                 local mine = name == Park.prey -- continua no mesmo mob, mesmo que outro esteja uns niveis acima
@@ -5756,9 +5883,10 @@ function Park.pick(root, level, fits)
 end
 
 -- Vai ate o mob que so ocupa a espera e luta com ele. Devolve true se ele morreu.
-function Park.kill(mob, alive, boss, tail)
+function Park.kill(mob, alive, boss, tail, hint)
     local name = mob.model.Name
     State.status = (mob.dist > 60 and "Indo até " or "Lutando com ") .. name .. tail
+    State.hint = hint or State.hint
     if mob.dist > 25 and not Move.to(mob.root.Position, 12, alive) then
         if alive() then
             State.skipMob[mob.model] = os.clock() + 60
@@ -5768,6 +5896,7 @@ function Park.kill(mob, alive, boss, tail)
     end
     State.status, Park.fight = "Lutando com " .. name .. tail, { name = name, at = os.clock() }
     local result = Combat.fight(mob, boss and 300 or 60, alive, not boss)
+    if result == "abate" then Park.took = os.clock() - Park.fight.at end
     Park.fight.at = os.clock()
     if Park.last then Park.last.at = os.clock() end
     if result == "abate" then State.kills += 1; Park.misses[name] = nil
@@ -5934,10 +6063,11 @@ function Farm.step()
     local targets, level = Quest.targets(), (Quest.level())
     local entry, best = Quest.best(level)
     local subject = Park.subject()
+    local trip = Boss.onTrip()
     local action, why = Logic.decide({
         mode = CONFIG.Farm.Mode, lowHealth = Combat.lowHealth(hum), hasMobs = #targets > 0, quest = State.quest,
-        targetVisible = #targets > 0 and #World.mobs(targets, root.Position, math.huge) > 0,
-        bossGone = Boss.gone(State.quest), autoRepeat = CONFIG.Quest.AutoRepeat, now = os.clock(), level = level, entry = entry, best = best, tracked = State.tracked,
+        targetVisible = not trip and #targets > 0 and #World.mobs(targets, root.Position, math.huge) > 0,
+        bossGone = trip or Boss.gone(State.quest), autoRepeat = CONFIG.Quest.AutoRepeat, now = os.clock(), level = level, entry = entry, best = best, tracked = State.tracked,
         fill = Park.enabled() and level ~= nil, parked = subject ~= nil and Park.on(subject.key) ~= nil, none = Quest.none(),
         blockedFor = State.blockedAt and os.clock() - State.blockedAt or 0,
     })
@@ -6823,7 +6953,8 @@ function Farm.report()
         end
     end
     add("Espera do boss: %s | missao anterior %s | %d mobs mortos na espera | missoes ativas ao mesmo tempo: no maximo %d", CONFIG.Quest.BossFill and "farma" or "parado",
-        tostring(Store.place().lastMob), Boss.filled, Quest.most or 0)
+        tostring(Boss.previous(State.quest and State.quest.mob or CONFIG.Farm.Boss)), Boss.filled, Quest.most or 0)
+    if Boss.turns.n then add("Transformacao: %d vista(s) | a ultima: %s", Boss.turns.n, Boss.turns.text) end
     add("Boss escolhido: %s", CONFIG.Farm.Boss ~= "" and CONFIG.Farm.Boss or "nenhum")
     section("Bosses vistos", bosses, 24)
     section("Baus de boss", State.chestLog, 6)
