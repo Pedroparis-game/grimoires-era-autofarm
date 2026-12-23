@@ -57,9 +57,13 @@ service("RunService").Stepped:Connect(function(_, dt)
     local dir = B.mode == "camera" and cam.CFrame.LookVector or B.mode == "reto" and Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z).Unit or Vector3.new(-1, 0, 0)
     local new = me.Position + dir * B.v * dt
     new = Vector3.new(new.X, math.max(new.Y, 3), new.Z)
-    for _, w in ipairs(B.walls) do -- solid: segura mesmo com o noclip, como no relatorio da v25 (o motivo no jogo nao foi medido)
+    -- solid: o jogo segura mesmo com o personagem sem colisao, enquanto um raycast dele achar a parede (hipotese para o que o Pedro viu na v25 e
+    -- na v27). terrain: nunca abre. stubborn: segura mesmo aberta.
+    for _, w in ipairs(B.walls) do
         local inside = me.Position.X >= w.x and me.Position.X < w.x + w.wide
-        if (me.Position.X < w.x and new.X >= w.x or inside) and new.Y < w.top and (w.solid or me.CanCollide or B.part and B.part.CanCollide) then
+        local shut = w.part.CanCollide or w.part.CanQuery
+        if (me.Position.X < w.x and new.X >= w.x or inside) and new.Y < w.top
+            and (w.terrain or w.stubborn or shut and (w.solid or me.CanCollide or B.part and B.part.CanCollide)) then
             new = inside and me.Position or Vector3.new(w.x - 1, new.Y, new.Z)
             w.hits += 1
         end
@@ -67,17 +71,25 @@ service("RunService").Stepped:Connect(function(_, dt)
     me.CFrame = CFrame.lookAt(new, new + me.CFrame.LookVector)
 end)
 
-local wallPart = newPart("Muralha", Vector3.new(0, 0, 0), workspace)
-W.ray = function(from, ray)
+local terrain = Instance.new("Terrain")
+terrain.Parent = workspace
+local function front(from, ray, params, block)
     local best
+    local only = params.FilterType == Enum.RaycastFilterType.Include
     for _, w in ipairs(B.walls) do
-        if ray.X > 0 and from.X < w.x and from.X + ray.X >= w.x and from.Y < w.top and not w.hidden and (not best or w.x < best) then best = w.x end
+        local seen = not table.find(params.FilterDescendantsInstances, w.part) and (params.RespectCanCollide and w.part.CanCollide or not params.RespectCanCollide and w.part.CanQuery)
+        if only then seen = w.terrain end
+        if seen and ray.X > 0 and from.X < w.x and from.X + ray.X >= w.x and from.Y < w.top and not (w.hidden and not block) and (not best or w.x < best.x) then best = w end
     end
-    return best and { Position = Vector3.new(best, from.Y, from.Z), Instance = wallPart }
+    return best and { Position = Vector3.new(best.x, from.Y, from.Z), Normal = Vector3.new(-1, 0, 0), Instance = best.terrain and terrain or best.part }
 end
+W.ray = function(from, ray, params) return front(from, ray, params, false) end
+W.cast = function(from, ray, params) return front(from, ray, params, true) end
 local function wall(x, top, o)
     o = o or {}
     o.x, o.top, o.wide, o.hits = x, top, o.wide or 4, 0
+    o.part = newPart("Muralha", Vector3.new(x, 3, 0), workspace)
+    o.part.Anchored, o.part.CanCollide, o.part.CanQuery, o.part.Size = o.loose ~= true, true, true, Vector3.new(o.wide, 40, 40)
     table.insert(B.walls, o)
     return o
 end
@@ -155,25 +167,69 @@ t = trip(Vector3.new(2500, 3, 0), 7)
 check("parede sem fim que o noclip resolve: atravessa montado, sem parar", finish(t, 60) and t.ok and B.presses == 2 and B.w.hits == 0, root().Position.X)
 check("e devolve a colisao no fim", root().CanCollide == true)
 
--- parede que segura mesmo com o noclip
+-- parede que segura mesmo com o personagem sem colisao: o hub abre a parede, passa reto e fecha
 reset(Vector3.new(0, 3, 0))
-B.w = wall(900, 160, { solid = true })
-wall(1800, 300, { solid = true })
+B.w = wall(900, 5000, { solid = true })
+wall(1500, 5000, { solid = true, wide = 40 })
+wall(1520, 5000, { solid = true })
 t = trip(Vector3.new(3000, 3, 0), 7)
-check("parede alta: passa por cima sem encostar", finish(t, 60) and t.ok and B.w.hits == 0 and B.walls[2].hits == 0 and B.presses == 2, B.w.hits .. " " .. B.walls[2].hits .. " " .. tostring(t.took))
+local highest = 0
+while not t.done and SIM.time - t.at < 60 do runSim(0.1); highest = math.max(highest, root().Position.Y) end
+check("parede: atravessa reto, sem encostar nem subir por cima", t.ok and B.w.hits + B.walls[2].hits + B.walls[3].hits == 0 and B.presses == 2 and highest < 60, highest .. " " .. B.w.hits)
+check("e fecha todas depois que passa", B.w.part.CanCollide and B.w.part.CanQuery and B.walls[2].part.CanCollide and B.walls[3].part.CanQuery and next(Move.open) == nil)
+check("relatorio: quantas abriu", string.find(H.Report(), "Noclip: 4 paredes abertas no caminho, 0 abertas agora\n", 1, true) ~= nil, string.match(H.Report(), "Noclip:[^\n]+"))
+reset(Vector3.new(0, 3, 0))
+B.w = wall(900, 5000, { solid = true })
+t = trip(Vector3.new(3000, 3, 0), 7)
+while root().Position.X < 870 and SIM.time - t.at < 30 do runSim(0.05) end
+check("na frente dela, a parede esta aberta", not B.w.part.CanCollide and not B.w.part.CanQuery)
+S.farming = false
+runSim(1)
+check("parou no meio: fecha na hora", B.w.part.CanCollide and B.w.part.CanQuery and root().CanCollide)
+
+-- voo do script
+reset(Vector3.new(0, 3, 0))
+B.w = wall(60, 5000, { solid = true })
+t = trip(Vector3.new(120, 3, 0), 7)
+while root().Position.X < 57 and SIM.time - t.at < 20 do runSim(0.05) end
+check("voo do script: tambem abre a parede", not B.w.part.CanCollide and not B.w.part.CanQuery, root().Position.X)
+check("e chega do outro lado com ela fechada", finish(t, 20) and t.ok and B.w.part.CanCollide, root().Position.X)
+
+-- o chao e o que esta solto ficam como estao
+local floor = newPart("Piso", Vector3.new(0, 0, 0), workspace)
+floor.Anchored, floor.CanCollide, floor.CanQuery = true, true, true
+local real = W.cast
+W.cast = function(from, _, params)
+    return not table.find(params.FilterDescendantsInstances, floor) and { Position = Vector3.new(from.X, 0, from.Z), Normal = Vector3.new(0, 1, 0), Instance = floor } or nil
+end
+reset(Vector3.new(0, 3, 0))
+t = trip(Vector3.new(60, 3, 0), 7)
+finish(t, 20)
+check("o chao nunca abre", t.ok and floor.CanCollide and floor.CanQuery and next(Move.open) == nil)
+W.cast = real
+reset(Vector3.new(0, 3, 0))
+B.w = wall(60, 5000, { loose = true })
+t = trip(Vector3.new(120, 3, 0), 7)
+while root().Position.X < 57 and SIM.time - t.at < 20 do runSim(0.05) end
+check("peca solta (mob, carrinho) nao e parede", B.w.part.CanCollide, root().Position.X)
+S.farming = false
+runSim(0.5)
+
+-- Terrain nao abre: sobe por cima
+reset(Vector3.new(0, 3, 0))
+B.w = wall(900, 160, { terrain = true })
+wall(1800, 300, { terrain = true })
+t = trip(Vector3.new(3000, 3, 0), 7)
+check("morro de Terrain: passa por cima sem encostar", finish(t, 60) and t.ok and B.w.hits == 0 and B.walls[2].hits == 0 and B.presses == 2, B.w.hits .. " " .. B.walls[2].hits .. " " .. tostring(t.took))
 reset(Vector3.new(0, 3, 0))
 B.mode = "reto"
-B.w = wall(900, 160, { solid = true })
-wall(1800, 160, { solid = true, wide = 90 })
+B.w = wall(900, 160, { stubborn = true })
+wall(1800, 160, { stubborn = true, wide = 90 })
 t = trip(Vector3.new(3000, 3, 0), 7)
-check("vassoura que nao sobe: o script atravessa montado e ela segue", finish(t, 90) and t.ok and B.w.hits > 0 and B.presses == 2, B.presses .. " " .. tostring(t.took) .. " " .. root().Position.X)
+check("segurou mesmo aberta, e ela nao sobe: o script atravessa montado e ela segue", finish(t, 90) and t.ok and B.w.hits > 0 and B.presses == 2, B.presses .. " " .. tostring(t.took) .. " " .. root().Position.X)
 check("e percebe que ela nao sobe com a camera", Broom.flat == true)
-check("relatorio: diz em que parede parou", string.find(H.Report(), "parou %d+ vez%(es%) numa parede; a ultima: [^\n]*Muralha a %d+ studs | noclip ativo") ~= nil, string.match(H.Report(), "parou %d+ vez[^\n]+"))
+check("relatorio: diz que ainda segurou", string.find(H.Report(), "Noclip: %d+ paredes abertas no caminho, 0 abertas agora | ainda assim parou %d+ vez%(es%), a ultima em: ") ~= nil, string.match(H.Report(), "Noclip:[^\n]+"))
 check("a travessia nao conta como puxao", Move.pullCount == 0, Move.pullCount)
-reset(Vector3.new(0, 3, 0))
-B.w = wall(900, 5000, { solid = true, hidden = true })
-t = trip(Vector3.new(3000, 3, 0), 7)
-check("parede que nao aparece na frente: atravessa assim mesmo", finish(t, 60) and t.ok and B.w.hits > 0 and B.presses == 2, B.presses .. " " .. tostring(t.took))
 check("mira: parede perto faz subir mais em pe", L.broomAim(Vector3.new(0, 0, 0), Vector3.new(5000, 0, 0), 200, 100).Y > 0.9 and L.broomAim(Vector3.new(0, 0, 0), Vector3.new(5000, 0, 0), 200, 100).X > 0.2)
 
 -- perto nao monta

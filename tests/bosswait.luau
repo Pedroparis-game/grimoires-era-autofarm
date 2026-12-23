@@ -66,6 +66,7 @@ local Boss, L = T.Boss, T.Logic
 C.Safety.AntiAfk, C.Prize.Auto, C.Codes.Auto, C.Farm.BossChests = false, false, false, false
 C.Farm.Mode, C.Move.FlySpeed, C.Move.UseBroom = "Current", 110, false
 W.mobDps = 0
+Boss.noTake = 1e9 -- primeiro o caminho de reserva, para quando o NPC nao da a missao; pegar com ele fica no item 9
 local function start(pos)
     T.Farm.set(false)
     if T.Move.goal then T.Move.stop() end
@@ -270,6 +271,95 @@ C.Move.UseBroom, Br.pace, Br.nextAt, C.Move.FlySpeed = true, 100, -99, 20
 check("com a vassoura medida conta por ela, e perto pelo script", M.eta(5045) < 56 and M.eta(100) == 5, M.eta(5045) .. " " .. M.eta(100))
 Br.nextAt = SIM.time + 60
 check("vassoura de castigo: volta a contar pelo script", M.eta(5000) == 250, M.eta(5000))
+
+-- 9) pedido do Pedro: PEGAR a ultima missao com o NPC, completar e voltar. Quantas o jogo aceita ao mesmo tempo nao foi medido (QuestMax=1 no
+-- relatorio da v27), entao: uma so, que troca a do boss; duas; e o NPC que recusa.
+T.Farm.set(false)
+clear()
+Br.nextAt, C.Move.UseBroom, C.Move.FlySpeed = -99, false, 300
+local Q = { list = {}, max = 1 }
+local NPC = { ["Magma Warlock"] = "Fire Warden Quest Giver", ["Ember Acolyte"] = "Ember Acolyte Quest Giver" }
+local function sync()
+    local out = {}
+    for _, q in ipairs(Q.list) do table.insert(out, ('{"Goal":%d,"Id":"%s","Npc":"%s","Progress":%d}'):format(q.max, q.kind, NPC[q.kind], q.cur)) end
+    LocalPlayer:SetAttribute("ActiveQuests", "[" .. table.concat(out, ",") .. "]")
+    W.quest = Q.list[1]
+    show()
+end
+W.setQuest = function(kind, plural, max)
+    for _, q in ipairs(Q.list) do if q.kind == kind then return end end
+    if #Q.list >= Q.max then
+        if Q.refuse then return end
+        table.clear(Q.list)
+    end
+    table.insert(Q.list, { kind = kind, plural = plural, cur = 0, max = max })
+    Q.taken = (Q.taken or "") .. kind .. ";"
+    sync()
+end
+local damage = W.damage
+W.damage = function(m)
+    local d = W.mobs[m]
+    W.quest = nil -- a conta das missoes fica com Q.list
+    damage(m)
+    W.quest = Q.list[1]
+    if d.hum.Health > 0 then return end
+    for i, q in ipairs(Q.list) do
+        if q.kind == d.kind then
+            q.cur += 1
+            sync()
+            if q.cur >= q.max then
+                W.last = q
+                task.delay(0.5, function() table.remove(Q.list, table.find(Q.list, q) or 99); sync(); banner.Visible = true end)
+            end
+            break
+        end
+    end
+end
+local camp = arena + Vector3.new(2500, 0, 0)
+W.addNpc("Fire Warden", arena + Vector3.new(60, 0, 20), "Magma Warlock", "the Magma Warlock", 1, "Fire Warden Quest Giver")
+W.addNpc("Ash Keeper", camp + Vector3.new(-30, 0, 0), "Ember Acolyte", "Ember Acolytes", 6, "Ember Acolyte Quest Giver")
+local function cycle(max, refuse)
+    T.Farm.set(false)
+    clear()
+    Q.list, Q.max, Q.refuse, Q.taken = {}, max, refuse, ""
+    Boss.noTake, Boss.lookAt, Boss.trip, Boss.takes, Boss.swaps, Boss.retakes, W.repeats = -99, -99, nil, 0, 0, 0, 0
+    T.Store.place().lastMob, T.Store.place().lastMax, T.Store.place().swap = "Ember Acolyte", 6, nil
+    B.back = 14 -- inventado: menos que a ida e a volta
+    for i = 1, 4 do spawn_("Ember Acolyte", camp + Vector3.new(i * 8, 0, 30), 20) end
+    for i = 1, 3 do spawn_("Lava Hound", arena + Vector3.new(60 + i * 6, 0, 0), 20, { level = 1740 }) end
+    spawn_("Magma Warlock", arena, 60, { boss = true, level = 1700 })
+    W.setQuest("Magma Warlock", "the Magma Warlock", 1)
+    runSim(1.5)
+    start(arena + Vector3.new(20, 0, 0))
+    until_(30, function() return k("Magma Warlock") >= 1 end)
+end
+cycle(1)
+ok = until_(60, function() return Q.taken == "Magma Warlock;Magma Warlock;Ember Acolyte;" end)
+check("boss morto: vai no NPC e pega a ultima missao", ok and T.Store.place().swap ~= nil and T.Store.place().swap.phase ~= "back", Q.taken .. " " .. S.status .. " " .. tostring(S.hint))
+until_(40, function() return k("Ember Acolyte") >= 2 end)
+T.Farm.set(false) -- desligou e ligou no meio: continua de onde estava, porque a troca fica salva
+runSim(3)
+T.Farm.set(true)
+ok = until_(60, function() return #Q.list == 0 end)
+check("completa a missao inteira, sem bater nos de perto", ok and k("Ember Acolyte") == 6 and k("Lava Hound") == 0, k("Ember Acolyte") .. " " .. S.status)
+ok = until_(60, function() return Q.taken == "Magma Warlock;Magma Warlock;Ember Acolyte;Magma Warlock;" end)
+check("so cabia uma: na volta pega de novo a do boss com o NPC dela", ok, Q.taken .. " " .. S.status)
+ok = until_(60, function() return k("Magma Warlock") >= 2 end)
+check("e luta com o boss", ok and k("Ember Acolyte") <= 7, S.status)
+check("nao aperta Repetir na missao que era so da espera", W.last.kind == "Magma Warlock" or W.repeats == 1, W.repeats)
+check("relatorio: diz o que ActiveQuests mostrou", string.find(H.Report(), "Ultima missao na espera: pegou 1, completou 1, pegou a do boss de novo 1 | depois de pegar Ember Acolyte, ActiveQuests: Ember Acolyte 0/6", 1, true) ~= nil, string.match(H.Report(), "Ultima missao na espera[^\n]+"))
+
+cycle(2)
+ok = until_(120, function() return Q.taken == "Magma Warlock;Magma Warlock;Ember Acolyte;" and k("Ember Acolyte") >= 6 end)
+check("cabem duas: faz a ultima missao com a do boss ainda ativa", ok and Q.list[1] ~= nil and Q.list[1].kind == "Magma Warlock", Q.taken .. " " .. k("Ember Acolyte") .. " " .. S.status)
+ok = until_(60, function() return k("Magma Warlock") >= 2 end)
+check("volta sem passar no NPC do boss e luta", ok and Boss.retakes == 0 and Q.taken == "Magma Warlock;Magma Warlock;Ember Acolyte;", Q.taken .. " " .. S.status)
+
+cycle(1, true)
+ok = until_(240, function() return T.Store.place().swap == nil and Boss.takeLog ~= nil and string.find(Boss.takeLog, "nao pegou", 1, true) ~= nil end)
+check("NPC recusou: guarda o motivo e a missao do boss continua", ok and Q.list[1].kind == "Magma Warlock", tostring(Boss.takeLog) .. " " .. S.status)
+ok = until_(90, function() return k("Ember Acolyte") >= 1 end)
+check("e mata os mobs dela assim mesmo", ok, S.status)
 
 T.Farm.set(false)
 check("nenhum erro interno no relatorio", #S.faults == 0, S.faults[1] and S.faults[1].err)

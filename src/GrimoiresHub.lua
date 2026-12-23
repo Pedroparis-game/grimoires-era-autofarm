@@ -82,9 +82,14 @@
       A missao do King comeca nele e segue no King, mude o nome, o modelo ou os dois. Se a troca vem com a vida baixa ou na morte NAO foi medido
       (o relatorio passa a dizer). Espera do boss (pedido do Pedro): so a ultima missao feita antes da atual, mesmo longe; nunca os mobs de perto.
       Se ela for longe, mata a conta inteira dela antes de voltar, para nao ir e vir sem matar nada. Sem saber qual foi, espera na arena e diz.
+    v28: noclip nas duas pontas: alem da colisao do personagem, abre so neste cliente (CanCollide e CanQuery) as paredes a frente dele e fecha depois
+      que ele passa. Segundo a documentacao do Roblox, com as duas desligadas nem a fisica nem um raycast do jogo acham a parede. Terrain nao tem
+      essas propriedades: ali a vassoura continua subindo por cima. Espera do boss (pedido do Pedro): PEGA a ultima missao com o NPC, completa e
+      volta. QuestMax=1 no relatorio da v27 indica que so cabe uma, entao na volta pega de novo a do boss se ela tiver saido (NAO medido; o
+      relatorio diz). MEDIDO na v27: longe da arena o Elf Leader some do mapa mesmo vivo, entao so perto dela da para dizer que o boss morreu.
 ]]
 
-local VERSION = 27
+local VERSION = 28
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -1128,7 +1133,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Bosses: quais existem, quais estao vivos agora, onde nascem e quanto demoram para voltar (medido vendo morrer e nascer)
 ------------------------------------------------------------------------------------------------
-local Boss = { list = {}, alive = {}, goneAt = {}, life = {}, turns = {}, from = {}, respawn = {}, kills = {}, names = {}, rest = {}, lookAt = -99, waitAt = -99, filled = 0 }
+local Boss = { list = {}, alive = {}, goneAt = {}, life = {}, turns = {}, swapEnd = -99, noTake = -99, from = {}, respawn = {}, kills = {}, names = {}, rest = {}, lookAt = -99, waitAt = -99, filled = 0 }
 for k, v in pairs(Store.place().back) do if type(k) == "string" and type(v) == "number" then Boss.respawn[k] = v end end
 
 function Boss.on(name) return CONFIG.Farm.Mode == "Boss" and CONFIG.Farm.Boss == name end
@@ -1288,7 +1293,10 @@ function Boss.learn()
             end
         end
     end
-    for k in pairs(Boss.alive) do if not alive[k] then Boss.goneAt[k] = now end end
+    local _, _, me = World.character()
+    for k, b in pairs(Boss.alive) do -- longe, o jogo tira do mapa ate quem esta vivo (relatorio da v27): so conta quem morreu ou sumiu aqui perto
+        if not alive[k] and (b.hum.Health <= 0 or me and (b.root.Position - me.Position).Magnitude < 600) then Boss.goneAt[k] = now end
+    end
     Boss.alive = alive
     Boss.rebuild()
 end
@@ -1788,7 +1796,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Movimento: so voando, com velocidade limitada e sem colisao
 ------------------------------------------------------------------------------------------------
-local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, noclipParts = {}, pulls = {}, slow = 1,
+local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, noclipParts = {}, open = {}, opened = 0, pulls = {}, slow = 1,
     combat = false, castAt = -99, pullCount = 0, pullFight = 0, dashes = 0 }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
@@ -1805,7 +1813,7 @@ local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnit
 ------------------------------------------------------------------------------------------------
 -- MIN: distancia a partir da qual compensa montar; NEAR: a que distancia desmonta; mine: foi o hub que montou
 local Broom = { MIN = 150, NEAR = 45, held = false, flying = false, mine = false, fails = 0, nextAt = -99, offAt = -99, flownAt = -99, trips = 0, arrived = 0, log = {},
-    turn = { n = 0, sum = 0 }, bumps = 0 }
+    turn = { n = 0, sum = 0 }, bumps = 0, climb = -99 }
 
 function Broom.state()
     local char = World.character()
@@ -1890,7 +1898,13 @@ function Broom.scan(pos, goal)
     Broom.wall = nil
     if far < 10 then return end
     local params = RaycastParams.new()
-    params.FilterDescendantsInstances, params.RespectCanCollide = { LocalPlayer.Character }, true
+    if os.clock() < Broom.climb then -- uma parede segurou mesmo aberta: por um tempo desvia de tudo
+        params.FilterDescendantsInstances, params.RespectCanCollide = { LocalPlayer.Character }, true
+    else -- parede e construcao ele atravessa (Move.clear); so o Terrain nao abre
+        local terrain = workspace:FindFirstChildOfClass("Terrain")
+        if not terrain then return end
+        params.FilterType, params.FilterDescendantsInstances = Enum.RaycastFilterType.Include, { terrain }
+    end
     for _, up in ipairs({ 0, 40, 80, 160, 280, 400 }) do
         local hit = workspace:Raycast(pos + Vector3.new(0, up, 0), flat.Unit * far, params)
         if up == 0 then
@@ -1911,7 +1925,11 @@ function Broom.push(root, goal, trip)
     local solid = {}
     for p in pairs(Move.noclipParts) do if p.CanCollide and #solid < 4 then table.insert(solid, p.Name) end end
     Broom.bumps += 1
-    if Broom.wall or not Broom.bump then Broom.bump = ("%s | %s"):format(Broom.wall and ("%s a %d studs"):format(Broom.wall.name, Broom.wall.dist) or "nada visto na frente",
+    Broom.climb = now + 10
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = { LocalPlayer.Character }
+    local hit = workspace:Raycast(root.Position, flat.Unit * 30, params)
+    if hit or not Broom.bump then Broom.bump = ("%s | %s"):format(hit and ("%s (%s) a %d studs"):format(hit.Instance:GetFullName(), hit.Instance.ClassName, (hit.Position - root.Position).Magnitude) or "nada visto na frente",
         #solid > 0 and "colisao ligada em " .. table.concat(solid, ", ") or "noclip ativo em todas as partes") end
     Move.goal, Move.last = root.Position + (flat.Unit + Vector3.new(0, 0.5, 0)).Unit * trip.len, nil
     return { goal = Move.goal, till = now + trip.len / (CONFIG.Move.FlySpeed * Move.slow) * 1.5 + 2 }
@@ -2052,6 +2070,46 @@ RunService:BindToRenderStep("GrimoiresHubBroom", Enum.RenderPriority.Last.Value,
 ------------------------------------------------------------------------------------------------
 -- Voo do script
 ------------------------------------------------------------------------------------------------
+-- Fecha as paredes que Move.clear abriu: todas, ou so as que ja ficaram para tras.
+function Move.shut(all)
+    local _, _, root = World.character()
+    for part, o in pairs(Move.open) do
+        if all or not root or not part.Parent or os.clock() - o.at > 6 or (part.Position - root.Position).Magnitude > part.Size.Magnitude / 2 + o.reach + 10 then
+            Move.open[part] = nil
+            if part.Parent then part.CanCollide, part.CanQuery = true, o.query end
+        end
+    end
+end
+
+-- Abre so neste cliente as paredes a frente do personagem. O chao fica de fora, para nem ele nem os mobs cairem.
+function Move.clear(root)
+    local goal = Broom.flying and Broom.goal or Move.goal or Move.follow and Move.follow.Parent and Move.follow.Position + Move.offset
+    if not goal then return end
+    local pos, to = root.Position, goal - root.Position
+    local dir = Broom.flying and Broom.dir or to.Magnitude > 1 and to.Unit
+    if not dir then return end
+    local reach = Broom.flying and 60 or math.min(math.clamp(CONFIG.Move.FlySpeed * Move.slow * 0.4, 12, 60), to.Magnitude + 4)
+    local params, skip = RaycastParams.new(), { LocalPlayer.Character }
+    params.RespectCanCollide, params.FilterDescendantsInstances = true, skip
+    -- comeca um pouco atras: o Blockcast nao acha o que ja encosta nele no comeco
+    local from = pos - dir * 6 + Vector3.new(0, 1.5, 0)
+    local box = CFrame.lookAt(from, from + dir, math.abs(dir.Y) > 0.98 and Vector3.new(0, 0, 1) or Vector3.new(0, 1, 0))
+    for _ = 1, 12 do
+        local hit = workspace:Blockcast(box, Vector3.new(6, 6, 2), dir * (reach + 6), params)
+        if not hit then break end
+        local part = hit.Instance
+        local floor = hit.Normal.Y > 0.7 and hit.Position.Y < pos.Y - 1 and hit.Position.Y < goal.Y
+        if floor or part:IsA("Terrain") or not part.Anchored then
+            table.insert(skip, part)
+            params.FilterDescendantsInstances = skip
+        else
+            Move.open[part] = { at = os.clock(), reach = reach, query = part.CanQuery }
+            Move.opened += 1
+            part.CanCollide, part.CanQuery = false, false
+        end
+    end
+end
+
 -- Solta o personagem para o jogo: em pe e com colisao.
 function Move.release()
     Move.last = nil
@@ -2062,6 +2120,7 @@ function Move.release()
     end
     for part, was in pairs(Move.collide) do if part.Parent then part.CanCollide = was end end
     table.clear(Move.collide)
+    Move.shut(true)
 end
 
 function Move.stop()
@@ -2104,11 +2163,17 @@ end
 
 -- Noclip: desliga colisao das partes do personagem. Cache para nao chamar GetDescendants todo frame.
 do
-    local noclipChar, added = nil, nil
+    local noclipChar, added, clearAt = nil, nil, -99
     connect(RunService.Stepped, function()
+        if next(Move.open) then Move.shut(false) end
         if Move.paused or not (Move.goal or Move.follow or Broom.flying) then return end
-        local char = World.character()
+        local char, _, root = World.character()
         if not char then return end
+        if root and os.clock() - clearAt > 0.08 and not Move.clearErr then
+            clearAt = os.clock()
+            local ok, err = pcall(Move.clear, root)
+            if not ok then Move.clearErr = err; State.fault("noclip", err) end
+        end
         if char ~= noclipChar then
             table.clear(Move.noclipParts)
             for _, p in ipairs(char:GetDescendants()) do
@@ -2370,6 +2435,16 @@ function Quest.active()
     local ok, list = pcall(HttpService.JSONDecode, HttpService, raw)
     return ok and type(list) == "table" and list or nil
 end
+-- Missao desse mob ou desse NPC em ActiveQuests. O Id pode ser mais curto que o nome: "Hollow King" (MEDIDO).
+function Quest.inActive(mob, npc)
+    for _, a in ipairs(Quest.active() or {}) do
+        local id = type(a) == "table" and a.Id
+        if type(id) == "string" and id ~= "" and (Logic.hasWords(mob, id) or Logic.hasWords(id, mob) or npc ~= nil and a.Npc == npc) then
+            return { mob = mob, cur = tonumber(a.Progress) or 0, max = tonumber(a.Goal) or 1, npc = type(a.Npc) == "string" and a.Npc ~= "" and a.Npc or nil }
+        end
+    end
+    return nil
+end
 function Quest.none()
     local list = Quest.active()
     return list ~= nil and next(list) == nil
@@ -2587,6 +2662,7 @@ local NEXT_WORDS = { "next", "continue", "cut", "skip", "pular", "cortar", "prox
 -- O aviso de missao completa fica poucos segundos na tela.
 function Quest.tryRepeat()
     if not State.farming or not CONFIG.Quest.AutoRepeat or CONFIG.Farm.Mode == "Mobs" or CONFIG.Farm.Mode == "Boss" then return end
+    if Store.place().swap or os.clock() - Boss.swapEnd < 8 then return end -- o aviso e o da missao feita na espera do boss
     local q, since, last = State.quest, os.clock() - State.repeatAt, Quest.repeatBtn
     if not q or since < (last and 1.2 or 3) then return end
     local btn = Quest.pickWord(Screen.choices(), REPEAT_WORDS)
@@ -2836,8 +2912,8 @@ function Quest.accept(entry, alive)
     State.status = "Falando com " .. entry.giver
     local got
     local result = Quest.dialog(g.prompt, alive, function()
-        got = Quest.hasOnScreen(entry)
-        return got ~= nil
+        got = Quest.hasOnScreen(entry) or Quest.inActive(entry.id, entry.model) -- a tela mostra so a rastreada
+        return got ~= nil and got.cur < got.max
     end)
     if result == "done" then
         Quest.start(entry, got.mob, got.cur, got.max, "tela")
@@ -4823,9 +4899,164 @@ function Farm.fight(targets, root)
     end
 end
 
+-- Troca de missao na espera do boss: pega a ultima missao comum com o NPC, completa, volta e, se a do boss saiu, pega de novo. Fica salva em
+-- Store.place().swap, para o hub reaberto no meio nao esquecer a do boss. phase: "take" (pegar), "do" (matar) ou "back" (voltar).
+function Boss.npcOf(mob)
+    local e, a = Quest.entryOf(mob), Quest.inActive(mob)
+    return e and e.model or a and a.npc or mob .. NAMES.GiverSuffix
+end
+
+function Boss.swapping()
+    local p, mode = Store.place(), CONFIG.Farm.Mode
+    local w = p.swap
+    if type(w) ~= "table" then return nil end
+    local ok = type(w.boss) == "string" and type(w.last) == "string" and type(w.npc) == "string" and type(w.at) == "number" and os.time() - w.at < 2700
+        and CONFIG.Quest.BossFill and (mode == "Auto" or mode == "Current")
+    local list = ok and Quest.active() or {}
+    if #list > 0 and not Quest.inActive(w.boss, w.npc) and not Quest.inActive(w.last, w.lastNpc) then ok = false end -- voce pegou outra no meio
+    if ok then return w end
+    p.swap = nil
+    markDirty()
+    return nil
+end
+
+function Boss.swapTo(w, phase)
+    w.phase, w.tries, w.looks, w.till, w.kills = phase, 0, 0, nil, w.kills or 0
+    markDirty()
+end
+
+function Boss.swapStop(w, why)
+    Store.place().swap, Boss.swapEnd = nil, os.clock()
+    markDirty()
+    if why then
+        Boss.noTake, Boss.takeNote = os.clock() + 600, why
+        State.hint = why
+    end
+end
+
+function Boss.activeText()
+    local out = {}
+    for _, a in ipairs(Quest.active() or {}) do
+        if type(a) == "table" then table.insert(out, ("%s %s/%s"):format(tostring(a.Id), tostring(a.Progress), tostring(a.Goal))) end
+    end
+    return Quest.active() and (#out > 0 and table.concat(out, ", ") or "nenhuma") or "nao deu para ler"
+end
+
+function Boss.swapStep(root, w)
+    Boss.waitAt = os.clock()
+    local mode = CONFIG.Farm.Mode
+    local function on()
+        Boss.waitAt = os.clock()
+        return Farm.alive() and CONFIG.Farm.Mode == mode and CONFIG.Quest.BossFill and Store.place().swap == w
+    end
+    local function near(names) -- o mais perto que nao seja boss
+        for _, m in ipairs(World.mobs(names, root.Position, math.huge)) do if not World.isBoss(m.model) then return m end end
+        return nil
+    end
+    -- Vai ate o NPC e pega a missao. Devolve true, ou nil e o motivo quando desistiu.
+    local function take(mob, npc, spot, count)
+        if Quest.inActive(mob, npc) then return true end
+        local g = World.giver(npc, true)
+        if not g then
+            if spot and flatDist(root.Position, spot) > 60 then
+                State.status = "Procurando " .. npc
+                Move.to(spot + Vector3.new(0, 20, 0), 15, on)
+                return nil
+            end
+            w.looks = (w.looks or 0) + 1
+            if w.looks <= 8 then -- acabou de chegar: o NPC e a placa dele ainda podem estar carregando
+                State.status = "Procurando " .. npc
+                World.readRoute()
+                Move.stay()
+                Farm.wait(1)
+                return nil
+            end
+            return nil, ("Não achei o NPC %s. Passe perto dele uma vez que eu gravo o lugar."):format(npc)
+        end
+        w.tries = (w.tries or 0) + 1
+        local ok, err = Quest.accept({ model = npc, giver = npc, mobs = { mob }, id = mob, boss = count == 1 }, on)
+        if not on() then return nil end
+        if not ok then task.wait(1) end -- ActiveQuests pode demorar a mudar
+        local got = Quest.inActive(mob, npc)
+        if got or ok and Quest.active() == nil then
+            local fresh = World.giver(npc, true)
+            if fresh and fresh.prompt then Store.remember("givers", npc, fresh.pos) end
+            return true
+        end
+        if w.tries >= 3 then return nil, (err or npc .. " não deu a missão") .. (State.lastChoice and (" (última opção: %s)"):format(State.lastChoice) or "") .. "." end
+        Farm.wait(2)
+        return nil
+    end
+    local text = (" (enquanto %s não nasce)"):format(w.boss)
+    if w.phase == "take" then
+        State.hint = ("%s está morto. Vou pegar a sua última missão, %s, e volto depois."):format(w.boss, w.last)
+        local mob, entry = near({ w.last }), Quest.entryOf(w.last)
+        w.lastNpc = entry and entry.model or w.lastNpc -- a placa dele, quando carrega, diz o nome certo
+        local ok, why = take(w.last, w.lastNpc, mob and mob.root.Position or Store.position("mobs", w.last), w.need)
+        if ok then
+            task.wait(1)
+            Boss.takes = (Boss.takes or 0) + 1
+            Boss.takeLog = ("depois de pegar %s, ActiveQuests: %s"):format(w.last, Boss.activeText())
+            Boss.swapTo(w, "do")
+        elseif why then
+            Boss.takeLog = ("nao pegou %s: %s ActiveQuests: %s"):format(w.last, why, Boss.activeText())
+            Boss.swapStop(w, why)
+        end
+        return
+    end
+    if w.phase == "do" then
+        local a, q = Quest.inActive(w.last, w.lastNpc), State.quest
+        if a then w.seen = true end
+        w.till = w.till or os.clock() + 300
+        local done = a and a.cur >= a.max or not a and (w.seen and Quest.active() ~= nil or Quest.active() == nil and (q and q.done or w.kills >= w.need))
+        if done or os.clock() > w.till or (Park.bad[w.last] or 0) > os.clock() then
+            if done then Boss.swaps = (Boss.swaps or 0) + 1 end
+            Boss.swapTo(w, "back")
+            return
+        end
+        local hint = ("Missão de %s: %s. Depois volto para %s."):format(w.last, a and ("%d de %d"):format(a.cur, a.max) or ("%d mortos"):format(w.kills), w.boss)
+        local mob = near({ w.last })
+        if mob then
+            local pos = mob.root.Position
+            if Park.kill(mob, on, false, text, hint) then
+                w.kills, w.till = w.kills + 1, os.clock() + 300
+                Boss.filled += 1
+                Store.remember("mobs", w.last, pos)
+            end
+            return
+        end
+        local camp = Store.position("mobs", w.last)
+        State.status, State.hint = "Esperando nascer: " .. w.last .. text, hint
+        if camp and flatDist(root.Position, camp) > 60 then Move.to(camp + Vector3.new(0, 20, 0), 10, on)
+        elseif not Farm.fightBack(root) then Move.stay(); Farm.wait(0.5) end
+        return
+    end
+    local place = Boss.place(w.boss) or Boss.place(Boss.first(w.boss))
+    State.hint = "Missão de " .. w.last .. " encerrada. Voltando para " .. w.boss .. "."
+    if not Quest.inActive(w.boss, w.npc) and Quest.active() ~= nil then
+        local ok, why = take(w.boss, w.npc, place, 1)
+        if ok then
+            Boss.retakes = (Boss.retakes or 0) + 1
+            Boss.takeLog = (Boss.takeLog or "") .. (" | na volta pegou %s de novo: %s"):format(w.boss, Boss.activeText())
+        elseif why then
+            Boss.takeLog = (Boss.takeLog or "") .. (" | na volta nao pegou %s: %s"):format(w.boss, why)
+            notify("Não consegui pegar de novo a missão de " .. w.boss .. ".")
+            Boss.swapStop(w, why)
+        end
+        if not ok then return end
+    end
+    if place and flatDist(root.Position, place) > 300 then
+        State.status = "Voltando para " .. w.boss
+        Move.to(place + Vector3.new(0, 30, 0), 40, on)
+        return
+    end
+    State.quest = nil -- a tela diz a do boss de novo
+    Boss.swapStop(w)
+end
+
 -- Boss morto, na missao dele ou no modo Boss: faz a ultima missao comum e volta. on: o motivo de esperar por ele continua valendo.
--- Perto, larga o mob assim que o boss nasce. Longe (ir e voltar demora mais que ele para renascer), mata a conta inteira da missao e so depois
--- volta. Ela nao e pega de novo com o NPC: nao foi medido se o jogo aceita duas, e pegar uma poderia trocar a do boss.
+-- Na missao dele, pega a anterior com o NPC (Boss.swapStep). Se o NPC nao der, ou no modo Boss, so mata os mobs dela: perto, larga assim que o
+-- boss nasce; longe (ir e voltar demora mais que ele para renascer), mata a conta inteira e so depois volta.
 function Boss.wait(root, name, targets, on)
     local upAt, up = -99, false
     local function bossUp() -- a luta pergunta 20 vezes por segundo, e procurar em todos os mobs do mapa e caro
@@ -4843,6 +5074,26 @@ function Boss.wait(root, name, targets, on)
     if CONFIG.Quest.BossFill and place and (trip or not b and not turning) then -- sem saber onde ele nasce nao da para voltar
         Boss.waitAt = os.clock()
         local last, need = Boss.previous(name)
+        if not trip and flatDist(root.Position, place) > 1000 then -- daqui nao da para saber se ele esta vivo
+            State.status, State.hint = "Indo ver se " .. name .. " nasceu", nil
+            Move.to(place + Vector3.new(0, 30, 0), 20, alive)
+            return
+        end
+        if last and not trip and CONFIG.Farm.Mode ~= "Boss" and os.clock() >= Boss.noTake and (Park.bad[last] or 0) <= os.clock() then
+            if os.clock() - State.repeatAt < 4 then -- acabou de apertar Repetir: a do boss precisa voltar antes de sair
+                State.status = "Esperando " .. name .. " nascer"
+                Move.stay()
+                Farm.wait(0.3)
+                return
+            end
+            local a = Quest.inActive(name)
+            local npc = a and a.npc or Boss.npcOf(name)
+            local g = World.giver(npc)
+            if g and g.prompt then Store.remember("givers", npc, g.pos) end
+            Store.place().swap = { boss = name, npc = npc, last = last, lastNpc = Boss.npcOf(last), need = need, phase = "take", at = os.time(), kills = 0 }
+            markDirty()
+            return
+        end
         if trip or os.clock() >= Boss.lookAt then
             local mob
             for _, m in ipairs(last and World.mobs({ last }, root.Position, math.huge) or {}) do
@@ -4867,7 +5118,7 @@ function Boss.wait(root, name, targets, on)
                 why = ("A sua última missão foi a de %s, mas não vi nenhum no mapa."):format(last)
             elseif trip then
                 go = true
-            elseif back * 2 + fight > (Boss.respawn[Logic.key(first)] or 30) then
+            elseif back * 2 + fight > (Boss.respawn[Logic.key(first)] or 30) or flatDist(camp, place) > 1000 then
                 trip, go = { name = name, last = last, need = need, kills = 0, till = os.clock() + Move.eta((camp - root.Position).Magnitude) * 2 + 120 }, true
                 Boss.trip = trip
             else
@@ -6060,6 +6311,8 @@ function Farm.step()
     end
     if Act.busy then task.wait(0.1); return end
     if not Combat.lowHealth(hum) and Farm.bossChest(root) then return end
+    local swap = not Combat.lowHealth(hum) and Boss.swapping()
+    if swap then Boss.swapStep(root, swap); return end
     local targets, level = Quest.targets(), (Quest.level())
     local entry, best = Quest.best(level)
     local subject = Park.subject()
@@ -6896,7 +7149,8 @@ function Farm.report()
         Broom.rise and ("sobe ate %d studs por segundo com a camera para cima"):format(Broom.rise) or "subida ainda nao medida",
         Broom.sink and ("desce ate %d"):format(-Broom.sink) or "descida ainda nao medida", Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
     for _, line in ipairs(Broom.log) do add("  %s", line) end
-    if Broom.bump then add("  parou %d vez(es) numa parede; a ultima: %s", Broom.bumps, Broom.bump) end
+    add("Noclip: %d paredes abertas no caminho, %d abertas agora%s", Move.opened, (function() local n = 0; for _ in pairs(Move.open) do n += 1 end; return n end)(),
+        Broom.bump and (" | ainda assim parou %d vez(es), a ultima em: %s"):format(Broom.bumps, Broom.bump) or "")
     add("Ataque: %s | calibrado: %s | golpes %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
     add("Arma: na mao %s | tecla do slot apertada %d vezes%s | ataque por %s | pedido de ataque do jogo %s", tostring(Combat.armed(Combat.parts(Combat.setup()))),
@@ -6954,6 +7208,8 @@ function Farm.report()
     end
     add("Espera do boss: %s | missao anterior %s | %d mobs mortos na espera | missoes ativas ao mesmo tempo: no maximo %d", CONFIG.Quest.BossFill and "farma" or "parado",
         tostring(Boss.previous(State.quest and State.quest.mob or CONFIG.Farm.Boss)), Boss.filled, Quest.most or 0)
+    add("Ultima missao na espera: pegou %d, completou %d, pegou a do boss de novo %d | %s%s", Boss.takes or 0, Boss.swaps or 0, Boss.retakes or 0,
+        Boss.takeLog or "ainda nao tentou", Store.place().swap and " | agora: " .. tostring(Store.place().swap.phase) or "")
     if Boss.turns.n then add("Transformacao: %d vista(s) | a ultima: %s", Boss.turns.n, Boss.turns.text) end
     add("Boss escolhido: %s", CONFIG.Farm.Boss ~= "" and CONFIG.Farm.Boss or "nenhum")
     section("Bosses vistos", bosses, 24)
@@ -7473,7 +7729,7 @@ function UI.build()
     end)
     toggle(prefs, "Repetir missão", "Aperta Repeat Quest quando a missão termina", CONFIG.Quest, "AutoRepeat")
     toggle(prefs, "Missões de boss", "Duas mortes num boss: volta às comuns por 15 min", CONFIG.Quest, "Bosses")
-    toggle(prefs, "Farmar enquanto o boss não nasce", "Mata os mobs da missão anterior e volta quando ele nascer", CONFIG.Quest, "BossFill")
+    toggle(prefs, "Farmar enquanto o boss não nasce", "Pega a sua última missão, completa e volta para o boss", CONFIG.Quest, "BossFill")
 
     local jam = card(missions, "Se uma etapa travar")
     choice(jam, "Travou", { { "Mobs", "Matar mobs" }, { "Boss", "Caçar boss" }, { "Stay", "Insistir nela" } }, CONFIG.Farm, "Stuck", Park.clear)
