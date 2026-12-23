@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v16 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v17 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -43,8 +43,10 @@
     DEDUZIDO: "SO_C5_Beacons" em "Tags:SO_C5_Beacons" seria uma tag do CollectionService (Track.tagged). Sem objeto com a tag, nada muda.
     MEDIDO pelo Pedro (relatorio da v16, PlaceVersion 2763): a vassoura monta com R e acelera com Q (segurar).
       GrimoireFlight=Own no jogador (nao muda quando nao montado; NAO MEDIDO se muda ao montar).
+      O painel Notifications (CanvasGroup DropCard) e um toast de XP/nivel/missao, nao um minijogo. O hub deve ignorar.
     NAO MEDIDO: qual atributo indica que a vassoura esta montada (Broom, Flight, GrimoireFlight ou outro),
-      se Humanoid:MoveTo funciona na vassoura, e se a vassoura e uma Tool ou um estado do personagem. O hub testa varios e se adapta.
+      se Humanoid:MoveTo funciona na vassoura para combate, e se a vassoura e uma Tool ou um estado do personagem.
+      O hub testa varios e se adapta. Se MoveTo nao funcionar na vassoura, o hub volta ao CFrame.
     DESCONHECIDO: as telas das outras etapas que nao sao de matar (o modulo Act decide pelo que ve: texto, tecla, barra, faixa verde), o
       formato das tabelas Datas.MainQuests, Datas.Missions e Datas.BoardQuests (Farm.questMap le qualquer uma que tenha etapas), a
       que faz o jogo mandar para a camara AFK, o PlaceId dela, se o menu inicial aparece na volta e se o Arceus X tem queue_on_teleport, a
@@ -52,11 +54,13 @@
       grimorio e as da masmorra (Mana Dungeon).
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
-    v16: a vassoura do jogo e usada para viagem (F); o CFrame so liga perto do mob para grudar durante o combate.
+    v16: a vassoura do jogo e usada para viagem; o CFrame so liga perto do mob para grudar durante o combate.
     v16.1: correcao da tecla da vassoura (R, nao F — MEDIDO pelo Pedro); aceleracao com Q; deteccao GrimoireFlight.
+    v17: vassoura fica montada o tempo todo, inclusive no combate (MoveTo para seguir o mob). CFrame flight so como fallback.
+      Noclip otimizado (cache de partes). Sem puxoes quando na vassoura. NAO MEDIDO: se MoveTo funciona na vassoura para combate.
 ]]
 
-local VERSION = 16
+local VERSION = 17
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -128,7 +132,7 @@ local DEFAULT_CONFIG = {
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5,
-        UseBroom = true, BroomRange = 35 }, -- vassoura para viagem, CFrame so no combate
+        UseBroom = true }, -- vassoura para tudo (viagem e combate); CFrame so como fallback
     Combat = {
         Range = 7, Interval = 0.15,
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
@@ -717,6 +721,7 @@ function Store.load()
         c.Farm.LootChests, c.Combat.Way = false, "Remote"
     end
     if c.Rev < 14 then c.Safety.AntiAfk = true end -- pedido do Pedro: nunca mais parar na camara AFK
+    if c.Rev < 17 then c.Move.BroomRange = nil end -- BroomRange removido: vassoura para tudo
     c.Rev = VERSION
     return c
 end
@@ -1598,8 +1603,8 @@ end
 ------------------------------------------------------------------------------------------------
 -- Movimento: so voando, com velocidade limitada e sem colisao
 ------------------------------------------------------------------------------------------------
-local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, pulls = {}, slow = 1,
-    combat = false, broomOn = false, broomOk = nil, broomTried = 0 }
+local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, noclipParts = {}, pulls = {}, slow = 1,
+    combat = false, broomOn = false, broomOk = nil, broomTried = 0, broomChase = nil }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
@@ -1707,7 +1712,7 @@ function Move.release()
 end
 
 function Move.stop()
-    Move.goal, Move.follow = nil, nil
+    Move.goal, Move.follow, Move.broomChase = nil, nil, nil
     Move.release()
 end
 
@@ -1730,17 +1735,28 @@ function Move.stay()
     if root then Move.goal, Move.follow = root.Position, nil end
 end
 
-connect(RunService.Stepped, function()
-    if Move.paused or not (Move.goal or Move.follow) then return end
-    local char = World.character()
-    if not char then return end
-    for _, p in ipairs(char:GetDescendants()) do
-        if p:IsA("BasePart") and p.CanCollide then
-            Move.collide[p] = true
-            p.CanCollide = false
+-- Noclip: desliga colisao das partes do personagem. Cache para nao chamar GetDescendants todo frame.
+do
+    local noclipChar = nil
+    connect(RunService.Stepped, function()
+        if Move.paused or not (Move.goal or Move.follow) then return end
+        local char = World.character()
+        if not char then return end
+        if char ~= noclipChar then
+            table.clear(Move.noclipParts)
+            for _, p in ipairs(char:GetDescendants()) do
+                if p:IsA("BasePart") then Move.noclipParts[p] = true end
+            end
+            noclipChar = char
         end
-    end
-end)
+        for p in pairs(Move.noclipParts) do
+            if p.Parent and p.CanCollide then
+                Move.collide[p] = true
+                p.CanCollide = false
+            end
+        end
+    end)
+end
 
 -- O servidor puxou de volta: desacelera, ate o minimo de MIN studs por segundo.
 Move.MIN = 27
@@ -1759,7 +1775,7 @@ end
 
 connect(RunService.Heartbeat, function(dt)
     if Move.paused then return end
-    if Move.broomOn and not Move.combat then return end -- vassoura: o jogo cuida do movimento
+    if Move.broomOn then return end -- vassoura: o jogo cuida do movimento (viagem e combate)
     local goal, look = Move.goal, nil
     if Move.follow then
         if not Move.follow.Parent then Move.follow = nil; return end
@@ -1805,31 +1821,20 @@ function Move.preload(pos)
     task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
 end
 
--- Vai ate `within` studs do destino. Com vassoura: usa o voo do jogo e so liga o CFrame perto.
+-- Vai ate `within` studs do destino. Com vassoura: usa o voo do jogo o caminho todo.
 function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
     local dist = flatDist(root.Position, goal)
     if dist > 150 then Move.preload(goal) end
-    -- tenta a vassoura para a parte longa da viagem
-    local broomRange = CONFIG.Move.BroomRange
-    if CONFIG.Move.UseBroom and dist > broomRange and Move.broomOk ~= false then
-        local broomGoal = dist > broomRange + 10
-            and goal + (root.Position - goal).Unit * broomRange -- para a broomRange studs do destino
-            or goal
-        if Move.broomTo(broomGoal, broomRange, alive) then
-            Move.dismountBroom()
-            task.wait(0.2)
-            _, _, root = World.character()
-            if not root then return false end
-        else
-            Move.dismountBroom()
-            task.wait(0.1)
-            _, _, root = World.character()
-            if not root then return false end
-        end
+    -- tenta a vassoura para o caminho todo (sem desmontar)
+    if CONFIG.Move.UseBroom and Move.broomOk ~= false then
+        if Move.broomTo(goal, within, alive) then return true end
+        -- vassoura nao funcionou: cai pro CFrame
+        _, _, root = World.character()
+        if not root then return false end
     end
-    -- CFrame para o trecho final (ou tudo, se vassoura nao funcionou)
+    -- CFrame como fallback (ou unico modo, se vassoura desligada)
     local legs = Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude)
     for i, leg in ipairs(legs) do
         if toGround and i == #legs and i > 1 then
@@ -4118,8 +4123,16 @@ function Combat.lowHealth(hum) return World.health(hum) * 100 < CONFIG.Safety.Re
 
 -- Mantem distancia e direcao do alvo: o motor de voo segue o mob sozinho. Devolve o alcance que vale nessa posicao.
 function Combat.hold(target, root)
-    Move.combat = true -- CFrame flight: grudar no mob
+    Move.combat = true
     local _, st = Combat.parts(Combat.setup())
+    if Move.broomOn then
+        -- vassoura: MoveTo para seguir o mob (sem CFrame, sem puxoes)
+        Move.broomChase = target.root
+        local _, hum = World.character()
+        if hum then hum:MoveTo(target.root.Position) end
+        return math.max(CONFIG.Combat.Range, 12) -- margem maior porque a vassoura nao e precisa
+    end
+    -- fallback CFrame: grudar no mob
     if Move.follow ~= target.root then
         local d = Vector3.new(root.Position.X - target.root.Position.X, 0, root.Position.Z - target.root.Position.Z)
         Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
@@ -4202,7 +4215,8 @@ function Combat.fight(target, maxTime, alive, probe)
         task.wait(0.05)
     end
     Move.combat = false
-    Move.stop()
+    Move.broomChase = nil
+    if not Move.broomOn then Move.stop() end -- na vassoura: nao para, o proximo broomTo cuida
     return result
 end
 
@@ -5990,7 +6004,7 @@ function Afk.sign()
         VirtualUser:CaptureController()
         VirtualUser:ClickButton2(Vector2.new())
     end
-    if Act.busy or Move.paused or Quest.inScene() or UserInputService:GetFocusedTextBox() then return end
+    if Act.busy or Act.active() or Move.paused or Quest.inScene() or UserInputService:GetFocusedTextBox() then return end
     Input.key("W")
     Input.key("S")
 end
@@ -6373,9 +6387,11 @@ function Farm.report()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
     add("Nivel: %s (%s) | modo %s | voo %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
-    add("Voo: vassoura %s | detectada %s | velocidade script %d | puxoes %d",
+    add("Voo: vassoura %s | detectada %s | montada %s | combate %s | velocidade script %d | puxoes %d",
         CONFIG.Move.UseBroom and "ligada" or "desligada",
         Move.broomOk == true and "sim" or Move.broomOk == false and "nao" or "?",
+        Move.broomOn and "sim" or "nao",
+        Move.broomChase and "vassoura" or "script",
         CONFIG.Move.FlySpeed * Move.slow, Move.pullCount or 0)
     add("Ataque: %s | calibrado: %s | golpes %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
@@ -7058,20 +7074,21 @@ function UI.build()
     slider(sk, "Pausa mínima entre usos da skill", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
-    toggle(fly, "Vassoura para viagem", "Usa a vassoura do jogo para ir até o mob e só liga o voo do script na hora de lutar", CONFIG.Move, "UseBroom")
-    slider(fly, "Distância para ligar o script", CONFIG.Move, "BroomRange", 15, 80, 5, " st")
+    toggle(fly, "Vassoura para tudo", "Fica na vassoura do jogo na viagem e no combate. Sem puxões.", CONFIG.Move, "UseBroom")
     note(fly, function()
         if CONFIG.Move.UseBroom and Move.broomOk == false then return "Vassoura não detectada. O hub está voando pelo script." end
+        if CONFIG.Move.UseBroom and Move.broomOn and Move.broomChase then return "Na vassoura, seguindo o mob." end
         if CONFIG.Move.UseBroom and Move.broomOn then return "Na vassoura." end
-        return CONFIG.Move.UseBroom and "Vassoura para ir, script para lutar." or "Voo do script para tudo."
+        return CONFIG.Move.UseBroom and "Vassoura ligada. Monta no início da viagem." or "Voo do script para tudo."
     end)
-    choice(fly, "Posição no combate", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
+    choice(fly, "Posição no combate (sem vassoura)", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
     slider(fly, "Velocidade do voo do script", CONFIG.Move, "FlySpeed", 20, 600, 10, " st/s", function() Move.slow = 1 end)
     note(fly, function()
+        if Move.broomOn then return nil end -- sem puxoes na vassoura
         return Move.slow < 1 and ("O jogo está puxando o personagem de volta, então reduzi para %d studs por segundo."):format(CONFIG.Move.FlySpeed * Move.slow)
             or nil
     end)
-    slider(fly, "Altura em cima do mob", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
+    slider(fly, "Altura em cima do mob (sem vassoura)", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
     local safe = card(combat, "Segurança")
     slider(safe, "Fugir com vida abaixo de (0 = nunca)", CONFIG.Safety, "RestBelow", 0, 80, 5, "%")
     slider(safe, "Voltar com vida em", CONFIG.Safety, "ResumeAt", 30, 100, 5, "%")
