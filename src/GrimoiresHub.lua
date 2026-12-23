@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v14 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v15 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -31,6 +31,11 @@
       atributos Boss, MobLevel, DisplayName e EvadeHome (de onde ele nao se afasta); a aba Boss usa os quatro.
     MEDIDO pelo Pedro em 22/12/2026: depois de uma noite de farm (200 niveis) ele estava na camara AFK e o hub tinha fechado. O executor e
       o Arceus X. DEDUZIDO dai: a camara e outro place, porque a troca de place e o que fecha um script. Ver Afk.
+    MEDIDO nos relatorios da v4 a v10 (atributos do jogador): Codes guarda os codigos ja aceitos, em maiusculas ("5.5MVISITS!!");
+      SeasonClaimable conta as recompensas do passe por pegar (1 na v7 e na v8); AchievementsReady, as conquistas; Missions e Battlepass
+      tem campos que comecam com "Claimed"; DoubleExp e o tempo de XP em dobro em segundos (7172 e depois 3761); Points sao os pontos de
+      atributo por gastar (64), e AutoPassOn com AutoPassSplit e a divisao automatica do proprio jogo. O formato desses textos esta em
+      Logic.unpack. NAO medido: os botoes de pegar cada recompensa (Prize procura pelo texto e confere pelo atributo se deu certo).
     DA WIKI grimoires-era.wiki, lida em 22/12/2026 e NAO conferida no jogo (paginas materials, mining-guide, stolen-supply-crate,
       arcane-knight-exam, beginner-guide, afk-rewards): coletar abre uma roda com um ponto girando e o E vale no trecho verde; cortar lenha e com o mouse
       em cima de uma linha; minerar e bater com a picareta equipada ate a "Iron Deposit" acabar; a caixa roubada tem a acao "Recover"; no
@@ -39,13 +44,13 @@
     DESCONHECIDO: as telas das outras etapas que nao sao de matar (o modulo Act decide pelo que ve: texto, tecla, barra, faixa verde), o
       formato das tabelas Datas.MainQuests, Datas.Missions e Datas.BoardQuests (Farm.questMap le qualquer uma que tenha etapas), a
       que faz o jogo mandar para a camara AFK, o PlaceId dela, se o menu inicial aparece na volta e se o Arceus X tem queue_on_teleport, a
-      velocidade de voo que o servidor aceita, o formato da resposta de MousePosition (mira das skills), a tela de atributos (pontos) e a
-      de giro de grimorio.
+      velocidade de voo que o servidor aceita, o formato da resposta de MousePosition (mira das skills), a tela de giro de
+      grimorio e as da masmorra (Mana Dungeon).
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
 ]]
 
-local VERSION = 14
+local VERSION = 15
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -91,8 +96,14 @@ local BOSSES = {
     { name = "Elf Leader", also = "Corrupted Elf Leader", every = 1200 },
 }
 
--- Ativos segundo destructoid.com em 21/12/2026. O jogo pede entrar no grupo do Roblox para resgatar.
-local CODES = { "RELEASE!!", "NewEventSoon??", "5MVisits!!", "5.5MVisits!!" }
+-- Marcados como ativos em robloxden.com/game-codes/grimoires-era-62y4 (mesmo PlaceId), lido em 23/12/2026; so os cinco primeiros
+-- tambem estao ativos em progameguides.com, e o NewEventSoon e o XmasExp dao 2 horas de XP em dobro. O jogo pede entrar no grupo do
+-- Roblox para resgatar.
+local CODES = { "RELEASE!!", "5MVisits!!", "5.5MVisits!!", "Sorry4Shutdown", "NewEventSoon??", "XmasExp", "UPDATE5!", "6.5KCCU!", "SorryForShutdown4",
+    "SORRYFORDELAYUPD5", "4.5MVISITS", "2KTIKTOK", "Update1.2!", "Update1.1!", "HotFixUP1", "AntiMagicFix", "5KFavs", "4KFavs", "3KFavs", "3KLikes",
+    "PATCHFIX", "BladeM1FIX", "SORRYFORDELAY", "UPDATE1" }
+-- Dao XP em dobro por tempo: um por vez, para o tempo de um nao correr junto com o do outro.
+local EXP_CODES = { ["NewEventSoon??"] = true, XmasExp = true, UPDATE1 = true }
 
 local DEFAULT_CONFIG = {
     Farm = {
@@ -106,6 +117,8 @@ local DEFAULT_CONFIG = {
         MouseWhenAway = true, -- com o mouse livre: usa o mouse so em minijogo de clique e so depois de Input.AWAY segundos sem o jogador mexer em nada
         Stuck = "Mobs",     -- etapa que nao anda: "Mobs" (mata mobs do nivel e volta nela depois) | "Boss" (caca o boss escolhido) | "Stay" (insiste)
         LootRadius = 30,
+        BossHunt = false,   -- modos "Auto" e "Current": entre um abate e outro, mata tambem os bosses do nivel do jogador que estiverem vivos
+        BossEvery = 10,     -- minutos ate cacar o mesmo boss de novo
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true }, -- Level 0 = ler do jogo
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5 }, -- o hub so voa
@@ -121,7 +134,8 @@ local DEFAULT_CONFIG = {
         StopAfterMin = 0, AntiAfk = true },
     Esp = { Targets = false, Bosses = false, Givers = false, Distance = 600 },
     UI = { Scale = 1, StatusBar = true, Minimized = false },
-    Codes = { Tried = {} },
+    Codes = { Tried = {}, Auto = true },
+    Prize = { Auto = true }, -- pega sozinho as recompensas gratis (passe, conquistas, missoes diarias)
     Rev = 0,                -- versao que gravou a config (Store.load ajusta valores antigos)
     Places = {},            -- [PlaceId] = { givers = { nome = {x,y,z} }, mobs = { nome = {x,y,z} } }
 }
@@ -615,6 +629,57 @@ function Logic.merge(def, saved)
     return out
 end
 
+-- Atributos compostos do jogo (Codes, Missions, Battlepass, Inventory) sao um texto so. MEDIDO: "S:" texto, "N:" numero, "B:" sim ou nao,
+-- "A:" lista separada por "|", "T:" tabela "chave=valor;chave=valor"; cada nivel de dentro protege os separadores com uma barra invertida.
+function Logic.unpack(text, depth)
+    local kind, body = string.match(tostring(text), "^(%a):(.*)$")
+    depth = depth or 0
+    if not kind or depth > 8 then return nil end
+    if kind == "S" then return body elseif kind == "N" then return tonumber(body) elseif kind == "B" then return body == "true" end
+    if kind ~= "A" and kind ~= "T" then return nil end
+    local function split(s, sep)
+        local parts, from, i = {}, 1, 1
+        while i <= #s do
+            local c = string.sub(s, i, i)
+            if c == "\\" then i += 1 elseif c == sep then
+                table.insert(parts, string.sub(s, from, i - 1))
+                from = i + 1
+            end
+            i += 1
+        end
+        table.insert(parts, string.sub(s, from))
+        return parts
+    end
+    local function inner(s) return Logic.unpack((string.gsub(s, "\\(.)", "%1")), depth + 1) end
+    local out = {}
+    if body == "" then return out end
+    for _, part in ipairs(split(body, kind == "A" and "|" or ";")) do
+        if kind == "A" then
+            local v = inner(part)
+            if v ~= nil then table.insert(out, v) end
+        else
+            local pair = split(part, "=")
+            local k = inner(pair[1])
+            if k ~= nil and pair[2] then out[k] = inner(table.concat(pair, "=", 2)) end
+        end
+    end
+    return out
+end
+
+-- Botao que so pega uma recompensa pronta: "Claim", "CLAIM ALL", "Resgatar (2)", "Coletar tudo".
+do
+    local CLAIM = wordSet("claim collect resgatar coletar receber reivindicar")
+    local FILL = wordSet("all reward rewards now free tudo todas todos recompensa recompensas agora gratis")
+    function Logic.isClaim(text)
+        local n = 0
+        for w in string.gmatch(string.gsub(Logic.fold(text), "[%d%p]", " "), "%S+") do
+            n += 1
+            if not (n == 1 and CLAIM or FILL)[w] then return false end
+        end
+        return n > 0 and Logic.isSafeButton(text)
+    end
+end
+
 ------------------------------------------------------------------------------------------------
 -- Config salva em GrimoiresHub/config.json
 ------------------------------------------------------------------------------------------------
@@ -988,7 +1053,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Bosses: quais existem, quais estao vivos agora, onde nascem e quanto demoram para voltar (medido vendo morrer e nascer)
 ------------------------------------------------------------------------------------------------
-local Boss = { list = {}, alive = {}, goneAt = {}, respawn = {}, kills = {}, names = {} }
+local Boss = { list = {}, alive = {}, goneAt = {}, respawn = {}, kills = {}, names = {}, rest = {} }
 
 function Boss.on(name) return CONFIG.Farm.Mode == "Boss" and CONFIG.Farm.Boss == name end
 
@@ -5235,6 +5300,40 @@ function Farm.fill(root, level)
     elseif result == "tempo" then State.skipMob[mob.model] = os.clock() + 60; Park.miss(name) end
 end
 
+-- Boss vivo que o jogador aguenta (ate o nivel dele), o de maior nivel primeiro. Cada um so conta de novo depois de Farm.BossEvery minutos.
+function Farm.prey(root, level)
+    local mode, best = CONFIG.Farm.Mode, nil
+    if not CONFIG.Farm.BossHunt or not level or mode ~= "Auto" and mode ~= "Current" or Quest.escort() then return nil end
+    local now, ward = os.clock(), State.ward
+    for k, b in pairs(Boss.alive) do
+        local lv = tonumber(b.model:GetAttribute("MobLevel"))
+        if b.model:GetAttribute("Boss") == true and lv and lv > 0 and lv <= level and b.hum.Health > 0 and b.root.Parent
+            and (Boss.rest[k] or 0) <= now and (Park.bad[b.model.Name] or 0) <= now
+            and not (ward and now - ward.at < 120 and Logic.hasWords(ward.text, b.name)) and (not best or lv > best.lv) then
+            best = { key = k, name = b.name, model = b.model, hum = b.hum, root = b.root, lv = lv, dist = (b.root.Position - root.Position).Magnitude }
+        end
+    end
+    return best
+end
+
+function Farm.huntBoss(b)
+    local mode = CONFIG.Farm.Mode
+    local function alive() return Farm.alive() and CONFIG.Farm.BossHunt and CONFIG.Farm.Mode == mode end
+    State.status, State.hint = "Caçando " .. b.name .. " no caminho", nil
+    Boss.rest[b.key] = os.clock() + CONFIG.Farm.BossEvery * 60
+    if b.dist > 25 and not Move.to(b.root.Position, 12, alive) then return end
+    Park.fight = { name = b.model.Name, at = os.clock() }
+    local result = Combat.fight(b, 120, alive, true)
+    Park.fight.at = os.clock()
+    Boss.rest[b.key] = os.clock() + CONFIG.Farm.BossEvery * 60
+    if result == "abate" then
+        State.kills += 1
+        Boss.kills[b.key] = (Boss.kills[b.key] or 0) + 1
+    elseif result == "morto" then -- morreu para ele: volta ja, e na segunda morte Park.died deixa esse boss de lado
+        Boss.rest[b.key] = nil
+    end
+end
+
 -- Tres vezes sem conseguir chegar ou acertar: esse tipo de mob fica de fora por 10 minutos.
 function Park.miss(name)
     Park.misses[name] = (Park.misses[name] or 0) + 1
@@ -5344,8 +5443,11 @@ function Farm.step()
     })
     if action ~= "REST" then State.blockedAt = why and not Quest.inScene() and (State.blockedAt or os.clock()) or nil end
     State.filling = action == "FILL" and Park.line(why) or nil
+    local prey = (action == "FIGHT" or action == "SEARCH" or action == "GET_QUEST" or action == "FILL") and Farm.prey(root, level)
     if action == "REST" then
         Farm.rest(hum, root)
+    elseif prey then
+        Farm.huntBoss(prey)
     elseif action == "FILL" then
         Farm.fill(root, level)
     elseif (action == "BLOCKED" or action == "WAIT_REPEAT") and Farm.fightBack(root) then
@@ -5379,13 +5481,36 @@ end
 ------------------------------------------------------------------------------------------------
 local Codes = { busy = false, status = "" }
 
-function Codes.box()
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    for _, d in ipairs(pg:GetDescendants()) do
-        if d:IsA("TextBox") and not (State.gui and d:IsDescendantOf(State.gui)) and Screen.isVisible(d)
-            and string.find(string.lower(d.PlaceholderText .. " " .. d.Name), "code", 1, true) then return d end
+-- Codigos que o jogo ja aceitou nesta conta, em maiusculas. nil: nao deu para ler.
+function Codes.have()
+    local list = Logic.unpack(LocalPlayer:GetAttribute("Codes") or "")
+    if type(list) ~= "table" then return nil end
+    local set = {}
+    for _, c in ipairs(list) do set[string.upper(tostring(c))] = true end
+    return set
+end
+
+-- O que falta enviar. Sozinho, o hub tenta cada codigo uma vez so; quando voce aperta o botao, tenta de novo os que o jogo nao aceitou.
+function Codes.pending(list, auto)
+    local have, out = Codes.have(), {}
+    for _, c in ipairs(list) do
+        local done = have and have[string.upper(c)] or (auto or not have) and CONFIG.Codes.Tried[c]
+        if not done then table.insert(out, c) end
     end
-    return nil
+    return out
+end
+
+-- hidden: aceita o campo com o menu fechado, porque a funcao do botao funciona do mesmo jeito.
+function Codes.box(hidden)
+    local pg, found = LocalPlayer:FindFirstChildOfClass("PlayerGui"), nil
+    for _, d in ipairs(pg:GetDescendants()) do
+        if d:IsA("TextBox") and not (State.gui and d:IsDescendantOf(State.gui))
+            and string.find(string.lower(d.PlaceholderText .. " " .. d.Name), "code", 1, true) then
+            if Screen.isVisible(d) then return d end
+            found = found or hidden and Codes.button(d) and d or nil
+        end
+    end
+    return found
 end
 
 function Codes.button(box)
@@ -5400,31 +5525,233 @@ function Codes.button(box)
     return nil
 end
 
-function Codes.redeem(list)
+function Codes.redeem(list, auto)
     if Codes.busy then return end
-    local box = Codes.box()
+    local todo = Codes.pending(list, auto)
+    if #todo == 0 then
+        if not auto then Codes.status = "Todos já foram resgatados ou enviados antes." end
+        return
+    end
+    local box = Codes.box(type(getconnections) == "function")
     local btn = box and Codes.button(box)
     if not btn then
-        Codes.status = "Abra o menu do jogo (M) em Info, com o campo de código na tela, e aperte de novo."
+        if not auto then Codes.status = "Abra o menu do jogo (M) em Info, com o campo de código na tela, e aperte de novo." end
         return
     end
     Codes.busy = true
-    local sent = 0
-    for i, code in ipairs(list) do
-        if not State.running or not box.Parent then break end
-        if not CONFIG.Codes.Tried[code] then
-            Codes.status = ("Enviando %d de %d: %s"):format(i, #list, code)
+    local sent, won, no = 0, 0, {}
+    for i, code in ipairs(todo) do
+        if not State.running or not box.Parent or auto and not Codes.ready() then break end
+        if not (auto and EXP_CODES[code] and (tonumber(LocalPlayer:GetAttribute("DoubleExp")) or 0) > 0) then
+            Codes.status = ("Enviando %d de %d: %s"):format(i, #todo, code)
             box.Text = code
             task.wait(0.3)
-            Input.press(btn, true)
+            if not Input.signal(btn) then
+                if auto or not Screen.isVisible(btn) then Codes.status = "O botão de resgatar não respondeu. Abra o menu do jogo (M) em Info."; break end
+                Input.clickGui(btn, true)
+            end
             CONFIG.Codes.Tried[code] = true
             markDirty()
             sent += 1
             task.wait(2)
+            local limit, have = os.clock() + 2, Codes.have()
+            while have and not have[string.upper(code)] and os.clock() < limit do
+                task.wait(0.25)
+                have = Codes.have()
+            end
+            if have and have[string.upper(code)] then won += 1 elseif have then table.insert(no, code) end
         end
     end
     Codes.busy = false
-    Codes.status = sent > 0 and ("%d código(s) enviado(s). Confira no jogo se foram aceitos."):format(sent) or "Todos já foram enviados antes."
+    if sent == 0 then return end
+    Codes.status = not Codes.have() and ("%d código(s) enviado(s). Confira no jogo se foram aceitos."):format(sent)
+        or ("O jogo aceitou %d de %d."):format(won, sent) .. (#no > 0 and " Recusados: " .. table.concat(no, ", ") .. "." or "")
+end
+
+function Codes.ready() return State.farming and CONFIG.Codes.Auto and not Act.busy and not Quest.inScene() end
+
+-- So com a lista de aceitos legivel, porque sem ela nao da para saber se valeu.
+function Codes.tick()
+    if Codes.ready() and type(getconnections) == "function" and Codes.have() then Codes.redeem(CODES, true) end
+end
+
+------------------------------------------------------------------------------------------------
+-- Recompensas gratis: passe da temporada, conquistas e missoes diarias. O jogo conta em atributos o que esta pronto; o hub acha o botao de
+-- pegar pelo texto, chama a funcao dele (sem mouse) e confere no atributo se valeu. Botao que nao deu nada descansa cada vez mais.
+------------------------------------------------------------------------------------------------
+local Prize = { at = -99, got = 0, found = 0, ready = 0, log = {}, rest = setmetatable({}, { __mode = "k" }), strikes = setmetatable({}, { __mode = "k" }) }
+
+function Prize.number(name) return tonumber(LocalPlayer:GetAttribute(name)) or 0 end
+function Prize.count() return Prize.number("SeasonClaimable") + Prize.number("AchievementsReady") end
+
+-- Fotografia do que muda quando uma recompensa entra.
+function Prize.marks()
+    local claimed = 0
+    local function walk(t, inside)
+        for k, v in pairs(t) do
+            local mark = inside or type(k) == "string" and string.sub(k, 1, 7) == "Claimed"
+            if type(v) == "table" then walk(v, mark) elseif mark and v ~= false and v ~= 0 then claimed += 1 end
+        end
+    end
+    for _, name in ipairs({ "Missions", "Battlepass" }) do
+        local t = Logic.unpack(LocalPlayer:GetAttribute(name) or "")
+        if type(t) == "table" then walk(t, false) end
+    end
+    return { claimed, -Prize.number("SeasonClaimable"), -Prize.number("AchievementsReady"), Prize.number("DoubleExp"), Prize.number("GrimoireSpins"),
+        Prize.number("GrimoireKidSpins"), Prize.number("RaceSpins"), Prize.number("LineageSpins") }
+end
+
+function Prize.gained(before)
+    for i, v in ipairs(Prize.marks()) do if v > before[i] then return true end end
+    return false
+end
+
+-- A linha da recompensa em volta do botao: contagem "3/5" e se diz completa ou trancada.
+do
+    local DONE = { complete = true, completed = true, ready = true, completo = true, completa = true, concluido = true, concluida = true, pronto = true, pronta = true }
+    local SHUT = { locked = true, claimed = true, expired = true, bloqueado = true, bloqueada = true, resgatado = true, resgatada = true, coletado = true, coletada = true }
+    function Prize.row(btn)
+        local box, row = btn.Parent, {}
+        for _ = 1, 3 do
+            if not box or box:IsA("LayerCollector") or box:IsA("ScrollingFrame") then break end
+            local claims = 0
+            for _, d in ipairs(box:GetDescendants()) do
+                if d:IsA("GuiButton") and Logic.isClaim(Screen.buttonText(d)) then claims += 1 end
+                if d:IsA("TextLabel") and d.Visible then
+                    local word = Logic.fold(d.Text)
+                    if SHUT[word] then row.shut = true elseif DONE[word] then row.done = true end
+                    local cur, max = Logic.parseCount(d.Text)
+                    if cur then row.cur, row.max = cur, max end
+                end
+            end
+            if claims > 1 then return {} end -- ja e a lista inteira
+            if row.shut or row.done or row.cur then break end
+            box = box.Parent
+        end
+        return row
+    end
+end
+
+-- Botoes de pegar que existem na tela do jogo, abertos ou nao. Loja, passe pago, presente e troca ficam de fora.
+function Prize.buttons()
+    local pg, list = LocalPlayer:FindFirstChildOfClass("PlayerGui"), {}
+    for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+        if d:IsA("GuiButton") and not (State.gui and d:IsDescendantOf(State.gui)) and Logic.isClaim(Screen.buttonText(d)) then
+            local path, cur, paid = {}, d, false
+            while cur and cur ~= pg do table.insert(path, 1, cur.Name); cur = cur.Parent end
+            local where = table.concat(path, ".")
+            for _, w in ipairs({ "shop", "store", "loja", "robux", "premium", "paid", "gift", "presente", "trade", "troca", "market", "invite", "convite", "friend", "adreward", "watchad" }) do
+                paid = paid or string.find(string.lower(where), w, 1, true) ~= nil
+            end
+            if not paid then
+                local row = Prize.row(d)
+                row.btn, row.path, row.visible = d, where, Screen.isVisible(d)
+                table.insert(list, row)
+            end
+        end
+    end
+    return list
+end
+
+-- Vale apertar: a linha diz que esta completa, a tela esta aberta ou o jogo avisa que ha algo pronto.
+function Prize.due(b)
+    if b.shut or b.cur and b.cur < b.max then return false end
+    return b.done or b.cur ~= nil or b.visible or Prize.count() > 0
+end
+
+function Prize.free() return State.farming and CONFIG.Prize.Auto and not Act.busy and not Quest.inScene() end
+
+function Prize.collect()
+    local list, won, dry = Prize.buttons(), 0, 0
+    Prize.found = #list
+    for _, b in ipairs(list) do
+        if not Prize.free() or dry >= 3 then break end
+        if (Prize.rest[b.btn] or 0) <= os.clock() and b.btn.Parent and Prize.due(b) then
+            local before, note = Prize.marks(), nil
+            if Input.signal(b.btn) then
+                local limit = os.clock() + 2.5
+                repeat task.wait(0.25) until Prize.gained(before) or os.clock() > limit
+                if Prize.gained(before) then
+                    won, note = won + 1, "pegou"
+                    Prize.got += 1
+                    Prize.strikes[b.btn], Prize.rest[b.btn] = nil, os.clock() + 5
+                else
+                    local n = (Prize.strikes[b.btn] or 0) + 1
+                    dry += 1
+                    note, Prize.strikes[b.btn], Prize.rest[b.btn] = "nada mudou", n, os.clock() + math.min(1800 * 2 ^ (n - 1), 14400)
+                end
+            else
+                note, Prize.rest[b.btn] = "botao sem funcao", os.clock() + 3600
+            end
+            table.insert(Prize.log, ("%s | %s | %s"):format(note, b.cur and ("%d/%d"):format(b.cur, b.max) or b.done and "completa" or "sem contagem", b.path))
+            if #Prize.log > 10 then table.remove(Prize.log, 1) end
+        end
+    end
+    return won
+end
+
+function Prize.tick()
+    local count = Prize.count()
+    local more = count > Prize.ready
+    Prize.ready = count
+    if type(getconnections) ~= "function" or not Prize.free() or not more and os.clock() - Prize.at < 60 then return end
+    Prize.at = os.clock()
+    if Prize.collect() > 0 then Prize.at = os.clock() - 55 end -- pode haver outra logo atras
+end
+
+function Prize.line()
+    local parts = {}
+    for _, p in ipairs({ { "SeasonClaimable", "passe" }, { "AchievementsReady", "conquistas" } }) do
+        if Prize.number(p[1]) > 0 then table.insert(parts, ("%s: %d"):format(p[2], Prize.number(p[1]))) end
+    end
+    local got = Prize.got > 0 and ("Peguei %d desde que o hub abriu."):format(Prize.got) or nil
+    if #parts == 0 then return got end
+    local text = "Prontas para pegar: " .. table.concat(parts, ", ") .. "."
+    if type(getconnections) ~= "function" then return text .. " Seu executor não deixa o hub apertar botões, então pegue você." end
+    if CONFIG.Prize.Auto and State.farming and Prize.found == 0 then text ..= " Abra a tela delas uma vez, para o jogo criar o botão." end
+    return got and text .. " " .. got or text
+end
+
+-- Pontos que sobram por nivel. O jogo tem a propria divisao automatica, entao o hub so avisa.
+function Prize.points()
+    if Prize.number("Points") <= 0 or LocalPlayer:GetAttribute("AutoPassOn") == true then return nil end
+    return ("%d pontos de atributo parados. Na tela de atributos do jogo, ligue a divisão automática: ela gasta sozinha a cada nível."):format(Prize.number("Points"))
+end
+
+-- Para o relatorio: o que falta medir das recompensas e da masmorra.
+function Prize.describe()
+    local out = {}
+    for _, b in ipairs(Prize.buttons()) do
+        table.insert(out, ("%s | %s | %s | %s"):format(Screen.buttonText(b.btn), b.visible and "aberto" or "fechado",
+            b.cur and ("%d/%d"):format(b.cur, b.max) or b.done and "completa" or b.shut and "trancada" or "sem contagem", b.path))
+    end
+    return out
+end
+
+function Prize.remotes()
+    local out = {}
+    for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+        if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
+            for _, w in ipairs({ "mission", "reward", "daily", "stats", "point", "playtime", "title", "dungeon", "season", "battlepass", "claim", "achiev", "passe" }) do
+                if string.find(string.lower(d.Name .. " " .. (d.Parent and d.Parent.Name or "")), w, 1, true) then
+                    table.insert(out, (d:IsA("RemoteFunction") and "RF " or "RE ") .. d:GetFullName())
+                    break
+                end
+            end
+        end
+    end
+    return out
+end
+
+function Prize.dungeons()
+    local out = {}
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if #out < 10 and string.find(string.lower(d.Name), "dungeon", 1, true) then
+            local p = World.partPos(d)
+            table.insert(out, ("%s %s%s"):format(d.ClassName, d:GetFullName(), p and (" em %d, %d, %d"):format(p.X, p.Y, p.Z) or ""))
+        end
+    end
+    return out
 end
 
 local Esp = { marks = {} }
@@ -5950,6 +6277,14 @@ function Farm.report()
         type(Afk.queue) == "function" and "o executor tem" or "o executor NAO tem", Afk.signs, math.min(os.clock() - Afk.at, 9999))
     section("Trocas de place e avisos de AFK", Afk.saved.log, 12)
     section("Objetos do jogo com AFK no nome", Afk.names(), 15)
+    add("Recompensas: pegar sozinho %s | passe %d | conquistas %d | pegas %d | XP em dobro %d s | pontos parados %d | divisao automatica do jogo %s (%s)",
+        tostring(CONFIG.Prize.Auto), Prize.number("SeasonClaimable"), Prize.number("AchievementsReady"), Prize.got, Prize.number("DoubleExp"), Prize.number("Points"),
+        tostring(LocalPlayer:GetAttribute("AutoPassOn")), tostring(LocalPlayer:GetAttribute("AutoPassSplit")))
+    section("Recompensas: o que o hub apertou", Prize.log, 10)
+    section("Botoes de pegar recompensa", Prize.describe(), 12)
+    add("Missoes diarias e semanais: %s", Logic.dump(Logic.unpack(LocalPlayer:GetAttribute("Missions") or ""), 5, 900))
+    section("Pedidos do jogo com nome de recompensa, ponto, titulo ou masmorra", Prize.remotes(), 30)
+    section("Objetos com Dungeon no nome", Prize.dungeons(), 10)
     section("Comeco das etapas", Track.starts, 8)
     section("Etapas que travaram (o hub farmou outra coisa e voltou depois)", Park.log, 10)
     section("Etapas que nao sao de matar", Act.log, 10)
@@ -5976,7 +6311,7 @@ function Farm.report()
     section("Bosses vistos", bosses, 24)
     section("Baus de boss", State.chestLog, 6)
     section("Teste das posicoes", Combat.log, 16)
-    if #Spy.lines > 0 then section("Pedidos gravados no ataque manual", Spy.lines, 60) end
+    if #Spy.lines > 0 then section("Pedidos gravados", Spy.lines, 60) end
 
     add("\n== Personagem")
     if char then
@@ -6541,6 +6876,10 @@ function UI.build()
         anim(go, { BackgroundColor3 = hunting() and C.danger or CONFIG.Farm.Boss ~= "" and C.accent or C.item })
     end)
     note(hunt, function() return "Vai até ele, mata, abre o baú e espera ele nascer de novo. Não pega missão." end)
+    local passing = card(bossTab, "Bosses no caminho")
+    toggle(passing, "Matar os bosses do meu nível", "Entre um abate e outro, sem largar a missão de vez", CONFIG.Farm, "BossHunt")
+    slider(passing, "Esperar para repetir o mesmo boss", CONFIG.Farm, "BossEvery", 1, 60, 1, " min", function() Boss.rest = {} end)
+    note(passing, function() return "Vale nos modos Por nível e Missão atual. O hub vai no boss vivo até o seu nível, abre o baú e volta para a missão." end)
     local pickBoss = card(bossTab, "Escolha o boss")
     input(pickBoss, "Outro boss", "Escreva o nome em inglês", "nome do boss", function() return "" end, function(t)
         if Logic.trim(t) ~= "" then Boss.choose(t); Boss.rebuild() end
@@ -6616,8 +6955,17 @@ function UI.build()
 
     ---------------- Extras ----------------
     local extras = tab("Extras")
+    local prizes = card(extras, "Recompensas grátis")
+    toggle(prizes, "Pegar recompensas sozinho", "Passe, conquistas e missões diárias, sem usar o mouse", CONFIG.Prize, "Auto")
+    note(prizes, Prize.line, C.gold)
+    note(prizes, function()
+        local left = Prize.number("DoubleExp")
+        return left > 0 and "XP em dobro por mais " .. Logic.formatTime(left) .. "." or "Sem XP em dobro agora."
+    end)
+    note(prizes, Prize.points, C.gold)
     local codes = card(extras, "Códigos")
-    note(codes, function() return "No jogo, abra o menu (M) em Info e deixe o campo de código na tela." end)
+    toggle(codes, "Resgatar códigos sozinho", "Uma vez cada; os de XP em dobro, um por vez", CONFIG.Codes, "Auto")
+    note(codes, function() return "Se não sair nada, abra o menu do jogo (M) em Info com o campo de código na tela e aperte o botão." end)
     action(codes, "Resgatar códigos ativos", function() task.spawn(Codes.redeem, CODES) end)
     input(codes, "Outro código", "Digite e aperte Enter", "código", function() return "" end, function(t)
         t = Logic.trim(t)
@@ -6625,25 +6973,30 @@ function UI.build()
     end)
     note(codes, function() return Codes.status end, C.gold)
     local rep = card(extras, "Relatório para ajustes")
+    local function record(name, seconds, ask)
+        action(rep, name, function(b)
+            if Spy.on then return end
+            Farm.set(false)
+            if not Spy.install() then
+                b.Text = "Seu executor não grava. Use Copiar relatório"
+                task.delay(4, function() b.Text = name end)
+                return
+            end
+            Spy.raw, Spy.on = {}, true
+            for left = seconds, 1, -1 do
+                b.Text = ("%s %d s"):format(ask, left)
+                task.wait(1)
+            end
+            Spy.finish()
+            local _, copied = Farm.report()
+            b.Text = copied and "Copiado! Cole no chat" or "Salvo em GrimoiresHub/relatorio.txt"
+            task.delay(5, function() b.Text = name end)
+        end)
+    end
     note(rep, function() return "Aperte Gravar, bata num mob com a mão e use as skills por 12 segundos, e cole o resultado no chat." end)
-    action(rep, "Gravar meu ataque", function(b)
-        if Spy.on then return end
-        Farm.set(false)
-        if not Spy.install() then
-            b.Text = "Seu executor não grava. Use Copiar relatório"
-            task.delay(4, function() b.Text = "Gravar meu ataque" end)
-            return
-        end
-        Spy.raw, Spy.on = {}, true
-        for left = 12, 1, -1 do
-            b.Text = ("Bata num mob agora! %d s"):format(left)
-            task.wait(1)
-        end
-        Spy.finish()
-        local _, copied = Farm.report()
-        b.Text = copied and "Copiado! Cole no chat" or "Salvo em GrimoiresHub/relatorio.txt"
-        task.delay(5, function() b.Text = "Gravar meu ataque" end)
-    end)
+    record("Gravar meu ataque", 12, "Bata num mob agora!")
+    note(rep, function() return "Para o hub aprender um menu: aperte Gravar e, na mão, pegue uma recompensa, gaste um ponto ou entre numa masmorra." end)
+    record("Gravar um menu", 25, "Faça na mão agora!")
     action(rep, "Copiar relatório", function(b)
         local _, copied = Farm.report()
         b.Text = copied and "Copiado! Cole no chat" or (Store.available and "Salvo em GrimoiresHub/relatorio.txt" or "Seu executor não copia nem salva")
@@ -6777,6 +7130,8 @@ every(1, "boss", Boss.learn)
 every(0.5, "esp", Esp.tick)
 every(5, "config", Store.save)
 every(5, "camara AFK", Afk.tick)
+every(5, "recompensas", Prize.tick)
+every(30, "codigos", Codes.tick)
 every(0.1, "farm", function()
     if not State.farming then return end
     local ok, err = pcall(Farm.step)
@@ -6813,7 +7168,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, ROUTE = ROUTE },
+    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end

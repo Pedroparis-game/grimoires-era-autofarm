@@ -182,7 +182,7 @@ check("e anota a saida uma vez so", select(2, string.gsub(table.concat(saved().l
 check("e guarda que estava farmando", saved().at ~= nil and saved().place == tostring(HOME) and saved().manual == false)
 check("anota como foi", string.find(table.concat(saved().log, "\n"), ("saiu do place %d para o %d | farm ligado"):format(HOME, CHAMBER), 1, true) ~= nil, table.concat(saved().log, "\n"))
 travel(CHAMBER)
-check("abre sozinho do outro lado, pelo link publico", H ~= nil and H.Version == 14 and SIM.lastUrl == A.URL and string.find(A.URL, "https://raw.githubusercontent.com/Pedroparis-game/grimoires-era-autofarm/main/", 1, true) == 1)
+check("abre sozinho do outro lado, pelo link publico", H ~= nil and H.Version == 15 and SIM.lastUrl == A.URL and string.find(A.URL, "https://raw.githubusercontent.com/Pedroparis-game/grimoires-era-autofarm/main/", 1, true) == 1)
 runSim(3)
 check("sabe que esta na camara e diz o que vai fazer", A.here == true and not S.farming and string.find(S.hint or "", "Volto a farmar em 10 segundos", 1, true) ~= nil, S.hint)
 ok, took = until_(20, function() return #SIM.teleports > 0 end)
