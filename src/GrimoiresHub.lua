@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v17 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v18 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -44,9 +44,9 @@
     MEDIDO pelo Pedro (relatorio da v16, PlaceVersion 2763): a vassoura monta com R e acelera com Q (segurar).
       GrimoireFlight=Own no jogador (nao muda quando nao montado; NAO MEDIDO se muda ao montar).
       O painel Notifications (CanvasGroup DropCard) e um toast de XP/nivel/missao, nao um minijogo. O hub deve ignorar.
-    NAO MEDIDO: qual atributo indica que a vassoura esta montada (Broom, Flight, GrimoireFlight ou outro),
-      se Humanoid:MoveTo funciona na vassoura para combate, e se a vassoura e uma Tool ou um estado do personagem.
-      O hub testa varios e se adapta. Se MoveTo nao funcionar na vassoura, o hub volta ao CFrame.
+    MEDIDO (relatorio v17, PlaceVersion 2763): atributo Broom="Fly" no PERSONAGEM quando montado (nao no jogador);
+      Model "BroomVisual" nos filhos do personagem quando montado. Ambos confirmados pelo relatorio v17.
+      NAO MEDIDO: se Humanoid:MoveTo funciona na vassoura para combate. O hub testa e se adapta.
     DESCONHECIDO: as telas das outras etapas que nao sao de matar (o modulo Act decide pelo que ve: texto, tecla, barra, faixa verde), o
       formato das tabelas Datas.MainQuests, Datas.Missions e Datas.BoardQuests (Farm.questMap le qualquer uma que tenha etapas), a
       que faz o jogo mandar para a camara AFK, o PlaceId dela, se o menu inicial aparece na volta e se o Arceus X tem queue_on_teleport, a
@@ -60,9 +60,11 @@
       Noclip otimizado (cache de partes). Sem puxoes quando na vassoura. NAO MEDIDO: se MoveTo funciona na vassoura para combate.
     v17.1: espera apos montar antes de segurar Q; re-aperta Q a cada 2 s (executores que largam tecla);
       solta Q ao entrar em combate montado (Pedro: "soltar o Q e ficar montado batendo").
+    v18: deteccao da vassoura corrigida (Broom="Fly" no personagem + BroomVisual, MEDIDO no relatorio v17).
+      Painel Notifications (CanvasGroup DropCard) ignorado — nao e minijogo. Velocidade do voo restaurada ao montar vassoura.
 ]]
 
-local VERSION = 17
+local VERSION = 18
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -1611,32 +1613,35 @@ local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = V
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
 -- Vassoura: MEDIDO pelo Pedro — a tecla R monta/desmonta, Q acelera o voo.
--- NAO MEDIDO: qual atributo indica que esta montado. O hub testa varios e se adapta.
+-- MEDIDO (relatorio v17): Broom="Fly" no PERSONAGEM quando montado, e Model BroomVisual nos filhos.
 function Move.broomState()
-    local b = LocalPlayer:GetAttribute("Broom")
-    if type(b) == "boolean" then return b end
-    if type(b) == "number" then return b > 0 end
-    local f = LocalPlayer:GetAttribute("Flight")
-    if type(f) == "boolean" then return f end
-    if type(f) == "number" then return f > 0 end
-    -- GrimoireFlight pode mudar de "Own" para outro valor quando na vassoura (NAO MEDIDO)
-    local gf = LocalPlayer:GetAttribute("GrimoireFlight")
-    if type(gf) == "string" and gf ~= "Own" and gf ~= "" then return true end
-    -- tenta pelo character: se tem uma Tool com Broom no nome, esta montado
     local char = World.character()
     if char then
+        -- MEDIDO: atributo Broom no personagem (valor "Fly" quando montado)
+        local b = char:GetAttribute("Broom")
+        if b ~= nil then return b ~= false and b ~= 0 and b ~= "" end
+        -- MEDIDO: Model BroomVisual aparece nos filhos quando montado
+        if char:FindFirstChild("BroomVisual") then return true end
         for _, t in ipairs(char:GetChildren()) do
             if t:IsA("Tool") and string.find(string.lower(t.Name), "broom") then return true end
         end
     end
-    return nil -- nao deu para saber
+    -- Fallback: atributos no jogador (NAO confirmado que ficam nele; mantidos por seguranca)
+    local b = LocalPlayer:GetAttribute("Broom")
+    if b ~= nil then return b ~= false and b ~= 0 and b ~= "" end
+    local f = LocalPlayer:GetAttribute("Flight")
+    if type(f) == "boolean" then return f end
+    if type(f) == "number" then return f > 0 end
+    local gf = LocalPlayer:GetAttribute("GrimoireFlight")
+    if type(gf) == "string" and gf ~= "Own" and gf ~= "" then return true end
+    return nil
 end
 
 function Move.mountBroom()
     if not CONFIG.Move.UseBroom then return false end
-    if Move.broomOk == false then return false end -- ja desistiu nesta sessao
+    if Move.broomOk == false then return false end
     local was = Move.broomState()
-    if was == true then Move.broomOn = true; return true end
+    if was == true then Move.broomOn = true; Move.slow = 1; return true end
     -- tenta apertar R (MEDIDO pelo Pedro: R monta a vassoura)
     VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.R, false, game)
     task.wait(0.05)
@@ -1645,11 +1650,12 @@ function Move.mountBroom()
     local now = Move.broomState()
     if now == true then
         Move.broomOn, Move.broomOk, Move.broomTried = true, true, 0
+        Move.slow = 1
         return true
     end
     if was == nil and now == nil then
         Move.broomTried += 1
-        if Move.broomTried >= 3 then
+        if Move.broomTried >= 5 then
             Move.broomOk = false
             notify("Não consegui detectar a vassoura. O voo do hub volta ao modo antigo.")
         end
@@ -3838,8 +3844,12 @@ function Act.settled(g)
     return os.clock() - Act.since[g] > 0.5
 end
 
+-- Paineis que NAO sao minijogo (MEDIDO: Notifications/DropCard e um toast de missao/XP/nivel).
+local SKIP_PANELS = { Notifications = true, DropCard = true, Lista = true }
+
 -- Joga o painel, se o tipo for conhecido. O que nao for conhecido vai para o relatorio.
 function Act.try(s)
+    if SKIP_PANELS[s.root.Name] then return false end
     if (Act.tried[s.root] or 0) >= 4 or not Act.mine(s) or not Act.settled(s.root) then return false end
     for g, untilAt in pairs(Act.rest) do -- botao "(SPACE)" que ja foi testado e nao respondeu
         if os.clock() < untilAt and (g == s.root or g:IsDescendantOf(s.root)) then return false end
