@@ -58,6 +58,8 @@
     v16.1: correcao da tecla da vassoura (R, nao F — MEDIDO pelo Pedro); aceleracao com Q; deteccao GrimoireFlight.
     v17: vassoura fica montada o tempo todo, inclusive no combate (MoveTo para seguir o mob). CFrame flight so como fallback.
       Noclip otimizado (cache de partes). Sem puxoes quando na vassoura. NAO MEDIDO: se MoveTo funciona na vassoura para combate.
+    v17.1: espera apos montar antes de segurar Q; re-aperta Q a cada 2 s (executores que largam tecla);
+      solta Q ao entrar em combate montado (Pedro: "soltar o Q e ficar montado batendo").
 ]]
 
 local VERSION = 17
@@ -1672,12 +1674,12 @@ function Move.broomTo(goal, within, alive)
     local _, hum, root = World.character()
     if not root or not hum then return false end
     if not Move.mountBroom() then return false end
+    task.wait(0.15) -- espera o jogo registrar a montaria antes de acelerar
     -- segura Q para acelerar (MEDIDO pelo Pedro)
-    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
-    local function releaseQ()
-        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
-    end
-    local start, stuckAt, stuckPos = os.clock(), os.clock(), root.Position
+    local function pressQ() VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game) end
+    local function releaseQ() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game) end
+    pressQ()
+    local start, stuckAt, stuckPos, lastQ = os.clock(), os.clock(), root.Position, os.clock()
     local limit = flatDist(root.Position, goal) / 60 + 15 -- tempo generoso para a vassoura
     while alive() do
         _, hum, root = World.character()
@@ -1685,6 +1687,8 @@ function Move.broomTo(goal, within, alive)
         local dist = (root.Position - goal).Magnitude
         if dist <= within then releaseQ(); return true end
         if os.clock() - start > limit then releaseQ(); return false end
+        -- re-aperta Q a cada 2 s para garantir que nao cai em executores que largam tecla
+        if os.clock() - lastQ > 2 then releaseQ(); task.wait(0.03); pressQ(); lastQ = os.clock() end
         -- verifica se esta andando
         if (root.Position - stuckPos).Magnitude > 3 then
             stuckAt, stuckPos = os.clock(), root.Position
@@ -4126,7 +4130,10 @@ function Combat.hold(target, root)
     Move.combat = true
     local _, st = Combat.parts(Combat.setup())
     if Move.broomOn then
-        -- vassoura: MoveTo para seguir o mob (sem CFrame, sem puxoes)
+        -- vassoura: solta Q (parar de acelerar) e usa MoveTo para seguir o mob
+        if Move.broomChase ~= target.root then
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+        end
         Move.broomChase = target.root
         local _, hum = World.character()
         if hum then hum:MoveTo(target.root.Position) end
