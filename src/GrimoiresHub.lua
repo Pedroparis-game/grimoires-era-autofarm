@@ -41,9 +41,10 @@
       em cima de uma linha; minerar e bater com a picareta equipada ate a "Iron Deposit" acabar; a caixa roubada tem a acao "Recover"; no
       exame, segurar levanta a pedra e soltar deixa cair. O hub reconhece esses casos pelo que aparece, e nao pelo nome.
     DEDUZIDO: "SO_C5_Beacons" em "Tags:SO_C5_Beacons" seria uma tag do CollectionService (Track.tagged). Sem objeto com a tag, nada muda.
-    MEDIDO pela web (tryhardguides.com, droidgamers.com): a vassoura (broom) se equipa com F; o BroomGuy vende por 2000 yen.
-    NAO MEDIDO: se o atributo Broom ou Flight indica o estado da vassoura, se Humanoid:MoveTo funciona na vassoura,
-      e se a vassoura e uma Tool na Backpack ou um estado do personagem. O hub detecta e se adapta.
+    MEDIDO pelo Pedro (relatorio da v16, PlaceVersion 2763): a vassoura monta com R e acelera com Q (segurar).
+      GrimoireFlight=Own no jogador (nao muda quando nao montado; NAO MEDIDO se muda ao montar).
+    NAO MEDIDO: qual atributo indica que a vassoura esta montada (Broom, Flight, GrimoireFlight ou outro),
+      se Humanoid:MoveTo funciona na vassoura, e se a vassoura e uma Tool ou um estado do personagem. O hub testa varios e se adapta.
     DESCONHECIDO: as telas das outras etapas que nao sao de matar (o modulo Act decide pelo que ve: texto, tecla, barra, faixa verde), o
       formato das tabelas Datas.MainQuests, Datas.Missions e Datas.BoardQuests (Farm.questMap le qualquer uma que tenha etapas), a
       que faz o jogo mandar para a camara AFK, o PlaceId dela, se o menu inicial aparece na volta e se o Arceus X tem queue_on_teleport, a
@@ -52,6 +53,7 @@
 
     Teclas: F6 liga/desliga o farm | RightControl minimiza | End encerra o hub.
     v16: a vassoura do jogo e usada para viagem (F); o CFrame so liga perto do mob para grudar durante o combate.
+    v16.1: correcao da tecla da vassoura (R, nao F — MEDIDO pelo Pedro); aceleracao com Q; deteccao GrimoireFlight.
 ]]
 
 local VERSION = 16
@@ -1601,8 +1603,8 @@ local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = V
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
--- Vassoura: a tecla F liga e desliga. O atributo Broom ou Flight (NAO MEDIDO qual) diz se esta montado.
--- Se nenhum atributo muda, o hub desiste e volta ao CFrame puro.
+-- Vassoura: MEDIDO pelo Pedro — a tecla R monta/desmonta, Q acelera o voo.
+-- NAO MEDIDO: qual atributo indica que esta montado. O hub testa varios e se adapta.
 function Move.broomState()
     local b = LocalPlayer:GetAttribute("Broom")
     if type(b) == "boolean" then return b end
@@ -1610,6 +1612,9 @@ function Move.broomState()
     local f = LocalPlayer:GetAttribute("Flight")
     if type(f) == "boolean" then return f end
     if type(f) == "number" then return f > 0 end
+    -- GrimoireFlight pode mudar de "Own" para outro valor quando na vassoura (NAO MEDIDO)
+    local gf = LocalPlayer:GetAttribute("GrimoireFlight")
+    if type(gf) == "string" and gf ~= "Own" and gf ~= "" then return true end
     -- tenta pelo character: se tem uma Tool com Broom no nome, esta montado
     local char = World.character()
     if char then
@@ -1625,11 +1630,11 @@ function Move.mountBroom()
     if Move.broomOk == false then return false end -- ja desistiu nesta sessao
     local was = Move.broomState()
     if was == true then Move.broomOn = true; return true end
-    -- tenta apertar F
-    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+    -- tenta apertar R (MEDIDO pelo Pedro: R monta a vassoura)
+    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.R, false, game)
     task.wait(0.05)
-    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
-    task.wait(0.4)
+    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.R, false, game)
+    task.wait(0.6)
     local now = Move.broomState()
     if now == true then
         Move.broomOn, Move.broomOk, Move.broomTried = true, true, 0
@@ -1648,36 +1653,44 @@ end
 function Move.dismountBroom()
     if not Move.broomOn then return end
     if Move.broomState() ~= true then Move.broomOn = false; return end
-    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.R, false, game)
     task.wait(0.05)
-    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
+    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.R, false, game)
     task.wait(0.3)
     Move.broomOn = false
 end
 
 -- Viagem pela vassoura: MoveTo a cada frame direciona a vassoura ate o destino.
+-- MEDIDO pelo Pedro: Q acelera o voo da vassoura.
 -- NAO MEDIDO: se Humanoid:MoveTo funciona na vassoura. Se nao, o personagem nao anda e o hub volta ao CFrame.
 function Move.broomTo(goal, within, alive)
     local _, hum, root = World.character()
     if not root or not hum then return false end
     if not Move.mountBroom() then return false end
+    -- segura Q para acelerar (MEDIDO pelo Pedro)
+    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
+    local function releaseQ()
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+    end
     local start, stuckAt, stuckPos = os.clock(), os.clock(), root.Position
     local limit = flatDist(root.Position, goal) / 60 + 15 -- tempo generoso para a vassoura
     while alive() do
         _, hum, root = World.character()
-        if not root or not hum then Move.broomOn = false; return false end
+        if not root or not hum then releaseQ(); Move.broomOn = false; return false end
         local dist = (root.Position - goal).Magnitude
-        if dist <= within then return true end
-        if os.clock() - start > limit then return false end
+        if dist <= within then releaseQ(); return true end
+        if os.clock() - start > limit then releaseQ(); return false end
         -- verifica se esta andando
         if (root.Position - stuckPos).Magnitude > 3 then
             stuckAt, stuckPos = os.clock(), root.Position
         elseif os.clock() - stuckAt > 4 then
+            releaseQ()
             return false -- vassoura nao esta indo: volta ao CFrame
         end
         hum:MoveTo(goal)
         task.wait(0.1)
     end
+    releaseQ()
     return false
 end
 
