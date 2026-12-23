@@ -1,5 +1,5 @@
 --[[
-    Grimoires Hub v20 - arquivo unico (cole no executor; sem dependencias externas)
+    Grimoires Hub v21 - arquivo unico (cole no executor; sem dependencias externas)
     Jogo: https://www.roblox.com/games/120299741604934  (grupo "Grimoires Era", lancado em out/2026)
 
     MEDIDO no jogo (relatorio da v3 em 22/12/2026, PlaceVersion 2762, "Release V0.4"):
@@ -64,9 +64,10 @@
       Painel Notifications (CanvasGroup DropCard) ignorado — nao e minijogo. Velocidade do voo restaurada ao montar vassoura.
     v19: modo Boss farma mobs do nivel do jogador enquanto o boss esta morto/respawnando. Quando o boss nasce, volta a lutar com ele.
     v20: MEDIDO (v19) MoveTo nao funciona na vassoura. Todo movimento agora usa CFrame, montado ou nao. broomTo so monta a vassoura e devolve false. Combat.hold segue mob via CFrame em vez de MoveTo.
+    v21: MEDIDO (v20 pelo Pedro) vassoura precisa de W+Q para se mover. broomTo segura W+Q durante viagem enquanto CFrame posiciona. Combat.hold solta W+Q ao grudar no mob.
 ]]
 
-local VERSION = 20
+local VERSION = 21
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -1675,16 +1676,61 @@ function Move.dismountBroom()
     Move.broomOn = false
 end
 
--- Viagem pela vassoura: MoveTo a cada frame direciona a vassoura ate o destino.
--- MEDIDO pelo Pedro: Q acelera o voo da vassoura.
--- NAO MEDIDO: se Humanoid:MoveTo funciona na vassoura. Se nao, o personagem nao anda e o hub volta ao CFrame.
--- MEDIDO (relatorio v19): MoveTo nao funciona na vassoura. O voo CFrame funciona montado.
--- broomTo agora so monta a vassoura e devolve false para o CFrame cuidar do movimento.
+-- MEDIDO (v19): MoveTo nao funciona na vassoura.
+-- MEDIDO (v20 pelo Pedro): precisa segurar W (frente) + Q (acelerar) para a vassoura se mover.
+-- broomTo monta a vassoura, segura W+Q, e deixa o CFrame Heartbeat posicionar o personagem.
+-- W+Q diz ao servidor que estamos voando de vassoura; CFrame cuida da posicao real.
 function Move.broomTo(goal, within, alive)
     local _, hum, root = World.character()
     if not root or not hum then return false end
     if not Move.mountBroom() then return false end
-    return false -- CFrame flight cuida do resto (Heartbeat handler)
+    task.wait(0.15)
+    -- segura W + Q (MEDIDO pelo Pedro: a vassoura precisa dos dois)
+    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
+    Move.broomKeys = true -- flag para saber que W+Q estao pressionados
+    -- CFrame Heartbeat handler posiciona o personagem; W+Q mantem o servidor satisfeito.
+    local legs = Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude)
+    for i, leg in ipairs(legs) do
+        local reach = i == #legs and within or 3
+        local stuckAt, stuckPos, lastQ = os.clock(), root.Position, os.clock()
+        local limit = os.clock() + (leg - root.Position).Magnitude / (CONFIG.Move.FlySpeed * Move.slow) * 2 + 6
+        Move.goal, Move.follow = leg, nil
+        while alive() do
+            _, hum, root = World.character()
+            if not root or not hum then Move.broomRelease(); return false end
+            if (root.Position - leg).Magnitude <= reach then break end
+            if os.clock() > limit then Move.broomRelease(); return false end
+            if Move.paused then limit += Move.idle(alive) end
+            -- re-aperta W+Q a cada 2 s (executores podem soltar tecla)
+            if os.clock() - lastQ > 2 then
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+                task.wait(0.03)
+                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
+                lastQ = os.clock()
+            end
+            -- stuck detection
+            if (root.Position - stuckPos).Magnitude > 3 then
+                stuckAt, stuckPos = os.clock(), root.Position
+            elseif os.clock() - stuckAt > 6 then
+                Move.broomRelease()
+                return false -- nao esta andando: cai pro CFrame puro
+            end
+            task.wait(0.05)
+        end
+    end
+    Move.broomRelease()
+    Move.stop()
+    return true
+end
+
+function Move.broomRelease()
+    if not Move.broomKeys then return end
+    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
+    Move.broomKeys = false
 end
 
 -- Solta o personagem para o jogo: em pe e com colisao.
@@ -1701,6 +1747,7 @@ end
 
 function Move.stop()
     Move.goal, Move.follow, Move.broomChase = nil, nil, nil
+    Move.broomRelease()
     Move.release()
 end
 
@@ -4117,9 +4164,9 @@ function Combat.lowHealth(hum) return World.health(hum) * 100 < CONFIG.Safety.Re
 function Combat.hold(target, root)
     Move.combat = true
     local _, st = Combat.parts(Combat.setup())
-    -- MEDIDO (v19): MoveTo nao funciona na vassoura. CFrame gruda no mob montado ou nao.
+    -- MEDIDO (v19/v20): CFrame gruda no mob montado ou nao. Solta W+Q da viagem ao entrar em combate.
     if Move.broomOn and Move.broomChase ~= target.root then
-        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Q, false, game) -- solta Q ao entrar em combate
+        Move.broomRelease()
     end
     Move.broomChase = Move.broomOn and target.root or nil
     if Move.follow ~= target.root then
