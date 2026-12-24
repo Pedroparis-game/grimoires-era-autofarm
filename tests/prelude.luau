@@ -41,6 +41,7 @@ local CFrame = {}
 local CFMT = { __type = "CFrame" }
 CFMT.__index = function(cf, k)
     if k == "RightVector" then local l = cf.LookVector return Vector3.new(-l.Z, 0, l.X) end
+    if k == "UpVector" then return Vector3.new(0, 1, 0) end
     return CFMT[k]
 end
 local function mkCF(pos, look, yaw)

@@ -28,6 +28,7 @@ local W = { mobs = {}, npcs = {}, missions = {}, playerHits = 0, clicksOnHub = 0
 local function newPart(name, pos, parent)
     local p = Instance.new("Part")
     p.Name = name
+    p.Size, p.Anchored = Vector3.new(4, 1.2, 2), false -- o tamanho de uma Part nova no Roblox
     p.Position = pos
     p.Parent = parent
     return p
