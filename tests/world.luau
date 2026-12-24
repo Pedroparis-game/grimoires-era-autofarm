@@ -46,6 +46,7 @@ end
 
 local owners = {}
 INST[Players].extra.GetPlayerFromCharacter = function(_, m) return owners[m] end
+INST[Players].extra.GetPlayers = function() return Players:GetChildren() end
 local function root() return LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") end
 local function human() return LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") end
 

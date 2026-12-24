@@ -16,6 +16,7 @@ LocalPlayer:SetAttribute("PlayerLevel", 2370)
 
 -- salas grandes e longe uma da outra, com pecas em varios andares: foi assim que a v36 juntou 1500 pontos de piso e nao saiu da primeira
 local AT = Vector3.new(5000, 0, 5000)
+local HALL = Vector3.new(300, 0, -300) -- a sala dos baus
 local ROOMS = { Vector3.new(0, 0, 0), Vector3.new(300, 0, 0), Vector3.new(300, 0, 300), Vector3.new(600, 0, 300), Vector3.new(600, 0, 600), Vector3.new(900, 0, 600) }
 local NAMES_ = { "01_Sala3", "02_Sala1", "03_Sala2", "04_Sala1", "05_Sala3", "06_Boss" }
 local screen = Instance.new("ScreenGui")
@@ -24,7 +25,23 @@ local board = ui("Frame", screen, "", false)
 local title = place(ui("TextLabel", board, "ROOMS"), 560, 40, 120, 16)
 title.Name = "Rotulo_Salas"
 local count = place(ui("TextLabel", board, "0/6"), 560, 60, 60, 16)
+local clock = place(ui("TextLabel", board, "TIME LEFT"), 660, 40, 120, 16)
 local D
+-- um bau: model com corpo, letreiro em cima e o prompt medido ('Chest' 'Open'). stay: continua la depois de aberto, e so o premio muda
+local function box(at, parent, label, o)
+    local m = Instance.new("Model")
+    m.Name, m.Parent = "MapChest", parent
+    local body = newPart("Body", at, m)
+    if label then
+        local bill = Instance.new("BillboardGui")
+        bill.Parent = body
+        ui("TextLabel", bill, label)
+    end
+    local prompt = Instance.new("ProximityPrompt")
+    prompt.Name, prompt.ObjectText, prompt.ActionText, prompt.Parent = "MapChest", "Chest", "Open", body
+    D.boxes[prompt] = { label = label or "sem nome", model = m, stay = o and o.stay, open = not (o and o.shut) }
+    return prompt
+end
 local function piece(parent, name, pos, size)
     local p = newPart(name, pos, parent)
     p.Size, p.Anchored = size, true
@@ -35,17 +52,23 @@ local function holder(class, name, parent)
     f.Name, f.Parent = name, parent
     return f
 end
--- o: map (nome), plain (salas sem numero), noBroom, scroll = { room, name, at (salas limpas para ele nascer) }, mob = nome dos NPCs
+local mapChests = holder("Folder", "MapChests", workspace)
+-- o: chests = nomes nos letreiros dos baus do fim, inMap (eles ficam em MapChests), stay, quiet (a tela nao diz que acabou), map (nome), plain (salas sem numero), noBroom, scroll = { room, name, at (salas limpas para ele nascer) }, mob = nome dos NPCs
 local function dungeon(o)
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
     if D and not D.over then D.folder:Destroy() end
     D = { o = o, cleared = 0, loaded = {}, woke = {}, mobs = {}, taken = {}, opened = 0, far = 0, kills = 0, rides = 0, seats = 0, exits = 0, voids = 0, low = 0 }
+    for _, c in ipairs(mapChests:GetChildren()) do c:Destroy() end
     D.folder = holder("Model", o.map or "ManaDungeonMap", workspace)
     D.rooms, D.spawns = holder("Folder", "Map", D.folder), holder("Folder", "DungeonSpawns", D.folder)
     local door = piece(D.folder, "DungeonExit", AT + Vector3.new(-90, 3, 0), Vector3.new(4, 8, 4))
     D.exit = Instance.new("ProximityPrompt")
     D.exit.Name, D.exit.ObjectText, D.exit.ActionText, D.exit.Parent = "LeaveDungeon", "Mana Dungeon", "Leave Dungeon", door
+    -- Tres lugares de bau no fim. INVENTADO: onde fica a sala, o objeto de cada bau e o texto da contagem do tesouro.
+    D.spots = holder("Folder", "Chests", D.folder)
+    for n = -1, 1 do piece(D.spots, "Spot", AT + HALL + Vector3.new(n * 20, 0, 0), Vector3.new(4, 1, 4)) end
     title.Name, count.Text, board.Visible = o.map and "Outro" or "Rotulo_Salas", "0/6", true
+    clock.Text, count.Visible, D.boxes, D.got, D.pressed = "TIME LEFT", true, {}, {}, 0
     LocalPlayer:SetAttribute("DungeonTimer", 1786)
     root().CFrame, W.moveTarget, W.hover = CFrame.new(AT + Vector3.new(0, 3, 0)), nil, true
     root().AssemblyLinearVelocity = Vector3.zero
@@ -67,8 +90,8 @@ local function scroll()
 end
 -- Fisica de la dentro: piso so nas salas (quatro andares, de 31 em 31 studs), nada entre elas, e sem colisao ele atravessa o piso.
 local function floorUnder(at, reach) -- altura do piso mais alto entre at.Y e at.Y - reach
-    for i, r in ipairs(ROOMS) do
-        if D.loaded[i] and math.abs(at.X - AT.X - r.X) <= 100 and math.abs(at.Z - AT.Z - r.Z) <= 100 then
+    for i, r in ipairs({ HALL, table.unpack(ROOMS) }) do
+        if (i == 1 or D.loaded[i - 1]) and math.abs(at.X - AT.X - r.X) <= 100 and math.abs(at.Z - AT.Z - r.Z) <= 100 then
             for y = 93, 0, -31 do if y <= at.Y and y >= at.Y - reach then return y end end
         end
     end
@@ -138,6 +161,11 @@ service("RunService").Heartbeat:Connect(function(dt)
         D.low = math.min(D.low, me.Position.Y)
         if me.Position.Y < -120 and human().Health > 0 then D.voids += 1; human().Health = 0 end
     end
+    if D.cleared == 6 and not D.ended then
+        D.ended = SIM.time
+        if not D.o.quiet then clock.Text = "TREASURE 1:58" end
+        for n, label in ipairs(D.o.chests or {}) do box(AT + HALL + Vector3.new((n - 2) * 20, 2, 0), D.o.inMap and mapChests or D.spots, label, D.o) end
+    end
     local s = D.o.scroll
     if s and not D.prompt and D.loaded[s.room] and D.cleared >= (s.at or 0) then scroll() end
 end)
@@ -162,6 +190,16 @@ answer.Activated:Connect(function() pressed += 1 end)
 SIM.onPrompt = function(p)
     if p.Parent and (p.Parent.Position - root().Position).Magnitude > p.MaxActivationDistance then D.far += 1; return end
     if p == D.exit then D.exits += 1; out(); return end
+    local b = D.boxes[p]
+    if b then
+        D.pressed += 1
+        if not b.open or b.label ~= "sem nome" and b.label ~= LocalPlayer.Name then return end
+        b.open = false
+        table.insert(D.got, { name = b.label, at = SIM.time })
+        LocalPlayer:SetAttribute("Yens", (LocalPlayer:GetAttribute("Yens") or 0) + 1500)
+        if not b.stay then b.model:Destroy() end
+        return
+    end
     if p ~= D.prompt then D.opened += 1; return end
     if D.o.scroll.deaf and D.far + #D.taken < 1 and not D.heard then D.heard = true; return end -- o primeiro pedido se perde
     table.insert(D.taken, p.ObjectText)
@@ -203,23 +241,26 @@ end
 check("vem ligado", C.Farm.Dungeon == true)
 
 -- 1) a dungeon do relatorio: vai de sala em sala na ordem, de vassoura, pega o pergaminho no caminho e volta para a missao no fim
-start({ scroll = { room = 4 } })
-local chest = Instance.new("ProximityPrompt")
-chest.ObjectText, chest.ActionText = "Chest", "Open"
-chest.Parent = newPart("MapChest", AT + Vector3.new(20, 2, 20), D.folder)
+other.Name = "OutroPlayer"
+start({ scroll = { room = 4 }, chests = { "OutroPlayer", "Tester", "OutroPlayer" } })
+box(AT + ROOMS[3] + Vector3.new(60, 2, 60), mapChests)
 T.Farm.set(true)
 local ok, took = until_(240, function() return D.cleared == 6 end)
 check("passa da primeira sala e limpa as seis", ok and D.kills == 18, ("%.0f s | "):format(took) .. log())
 check("de vassoura entre as salas", D.rides > 5 and took < 150, ("%.0f s | "):format(took) .. log())
 check("pega o pergaminho no caminho", D.taken[1] == "Gnome Scroll" and Dg.scrolls == 1, log())
-check("nao mexe em mais nada", D.opened == 0 and D.exits == 0, D.opened .. " " .. D.exits)
+check("abre o bau que estava numa sala, no caminho", #D.got == 1 and D.got[1].name == "sem nome" and Dg.chests == 1, log())
+ok = until_(60, function() return #D.got == 2 end)
+check("acabou: vai a sala dos baus e abre o que tem o nome dele", ok and D.got[2].name == "Tester" and D.got[2].at - D.ended < 40, ("%.0f s | "):format(SIM.time - D.ended) .. log())
+runSim(20)
+check("nao mexe no bau dos outros nem em mais nada", D.pressed == 2 and D.opened == 0 and D.exits == 0, D.pressed .. " " .. D.opened .. " " .. D.exits)
 check("em nenhum momento despenca", D.voids == 0 and D.low > -30, D.low)
 check("le a conta de salas e as salas pelo nome", S.dungeon ~= nil and until_(3, function() return S.dungeon.cur == 6 end) and S.dungeon.max == 6 and S.dungeon.roomCount == 6, log())
 check("na ordem dos numeros", string.find(Dg.trail[1] or "", "01_Sala3", 1, true) == 1 and string.find(Dg.trail[2] or "", "02_Sala1", 1, true) == 1, table.concat(Dg.trail, " // "))
 local text = H.Report()
-check("relatorio: o que tinha la dentro", string.find(text, "pergaminho: Gnome Scroll | 'Take'", 1, true) ~= nil and string.find(text, "npc: Bandit Mage | nivel", 1, true) ~= nil
+check("relatorio: o que tinha la dentro", string.find(text, "pegou: Gnome Scroll | 'Take'", 1, true) ~= nil and string.find(text, "npc: Bandit Mage | nivel", 1, true) ~= nil
     and string.find(text, "prompt: 'Chest' 'Open'", 1, true) ~= nil and string.find(text, "tela: 'ROOMS'", 1, true) ~= nil and string.find(text, "objeto: Model 06_Boss", 1, true) ~= nil
-    and string.find(text, "sala 01_Sala3: ", 1, true) ~= nil, string.match(text, "Mana Dungeon: .-\nMortes"))
+    and string.find(text, "sala 01_Sala3: ", 1, true) ~= nil and string.find(text, "bau: Workspace.MapChests.MapChest.Body.MapChest | sem dono | antes do fim", 1, true) ~= nil, string.match(text, "Mana Dungeon: .-\nMortes"))
 local boar = W.spawnMob("Gale Deserter", Vector3.new(60, 3, 0), 40)
 out()
 W.setQuest("Gale Deserter", "Gale Deserters", 50)
@@ -227,6 +268,18 @@ ok = until_(40, function() return W.mobs[boar] == nil end)
 check("saiu da dungeon: volta para a missao sozinho", ok and S.dungeon == nil and #Dg.log == 1, log())
 W.quest = nil
 show()
+
+-- 1b) o bau continua la depois de aberto, fica em MapChests e o letreiro nao diz de quem e; e a tela nao diz que a dungeon acabou
+for _, o in ipairs({ { inMap = true, stay = true, chests = { "Bau", "sem nome" } }, { quiet = true, chests = { "Tester" } } }) do
+    start(o)
+    if o.quiet then count.Text, title.Name = "", "Outro"; count.Visible = false end
+    T.Farm.set(true)
+    ok = until_(400, function() if o.quiet then count.Text = "" end; return #D.got > 0 end)
+    check(o.quiet and "a tela nao disse que acabou: passa pelas salas e vai aos baus" or "bau que continua la: vale o premio", ok and SIM.time - D.ended < 100, D.ended and SIM.time - D.ended .. " " .. log() or log())
+    local n = D.pressed
+    runSim(30)
+    check("e nao fica apertando bau aberto", #D.got == 1 and D.pressed - n <= 12 and D.voids == 0, D.pressed .. " " .. n .. " " .. log())
+end
 
 -- 2) a vassoura nao monta la dentro: o voo do script faz o caminho todo; e o pergaminho nasce depois, numa sala que ele ja limpou
 start({ noBroom = true, scroll = { room = 1, name = "Undine Scroll", at = 5, deaf = true } })

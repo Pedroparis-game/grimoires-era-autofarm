@@ -135,9 +135,13 @@
       proximo grupo nasce com ele chegando pela parede.
       MEDIDO pelo Pedro na v36: desligou o farm no meio do caminho, caiu no vazio e perdeu a dungeon. Agora desligar, fechar ou acabar o tempo leva o
       boneco ate um piso firme (Move.perch, conferido com raios) antes de soltar, e entre uma acao e outra la dentro ele espera parado no ar.
+    v38: abre os baus da dungeon: o das salas quando nao ha NPC por perto e, no fim, o da sala dos baus. MEDIDO no relatorio da v36: o prompt 'Chest'
+      'Open' em Workspace.MapChests.MapChest.Body, a menos de 1500 studs dele la dentro (o mapa aberto fica a mais de 5000), e a pasta
+      ManaDungeonMap.Chests. DA WIKI grimoires-era.wiki/mana-dungeon: limpa a sexta sala, abre uma contagem "Treasure" de uns 2 minutos, e cada
+      player tem um bau com o nome dele em cima. NAO medido: onde fica esse nome no objeto e o que muda quando o bau abre.
 ]]
 
-local VERSION = 37
+local VERSION = 38
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -7499,17 +7503,18 @@ end
 -- Dungeon.Dungeon.Raiz.Painel, com Rotulo_Salas; e os atributos do jogador DungeonTimer (segundos) e DungeonEnemies.
 ------------------------------------------------------------------------------------------------
 -- cells: pedacos de piso por onde passar, de CELL em CELL studs, so quando nao ha salas para seguir. seen: o que ja foi para o relatorio.
-local Dungeon = { MAP = "ManaDungeonMap", CELL = 40, FLOOR = 30, runs = 0, kills = 0, scrolls = 0, log = {}, takes = {}, trail = {},
-    notes = { tela = {}, npc = {}, objeto = {}, prompt = {} }, seen = {} }
+local Dungeon = { MAP = "ManaDungeonMap", CELL = 40, FLOOR = 30, runs = 0, kills = 0, scrolls = 0, chests = 0, log = {}, takes = {}, trail = {},
+    notes = { tela = {}, npc = {}, objeto = {}, prompt = {}, bau = {} }, seen = {} }
 
 function Dungeon.on(d) return State.dungeon == d and Farm.alive() and CONFIG.Farm.Dungeon end
 
--- O painel da dungeon esta na tela? Devolve true, a conta de salas e se ela acabou. "Rooms Cleared" e "Dungeon Complete" sao da wiki
+-- O painel da dungeon esta na tela? Devolve true, a conta de salas, se ela acabou e se a contagem do tesouro apareceu. "Rooms Cleared" e "Dungeon Complete" sao da wiki
 -- (grimoires-era.wiki/mana-dungeon, 24/12/2026) e nao foram vistos num relatorio.
 function Dungeon.hud()
-    local found, cur, max, done = false, nil, nil, false
+    local found, cur, max, done, loot = false, nil, nil, false, false
     for _, t in ipairs(Screen.scan().texts) do
         local text = string.gsub(Logic.fold(t.Text), "^[^%a]+", "")
+        if (string.sub(text, 1, 8) == "treasure" or string.sub(text, 1, 7) == "tesouro") and string.sub(Screen.path(t), 1, 8) == "Dungeon." and Screen.onScreen(t) then loot = true end
         local room = t.Name == "Rotulo_Salas" or string.find(text, "^rooms? cleared") ~= nil
         if (room or string.sub(text, 1, 16) == "dungeon complete") and Screen.onScreen(t) then
             found = true
@@ -7522,7 +7527,7 @@ function Dungeon.hud()
             end
         end
     end
-    return found, cur, max, done or cur ~= nil and max ~= nil and max > 0 and cur >= max
+    return found, cur, max, done or cur ~= nil and max ~= nil and max > 0 and cur >= max, loot
 end
 
 -- O mapa da dungeon, se ele estiver perto: o portao fica no mundo normal, a mais de 5000 studs dele.
@@ -7578,6 +7583,12 @@ function Dungeon.survey(d, map)
         if p:IsA("BasePart") and p.Parent and (p.Parent.Name == "DungeonSpawns" or p.Parent.Parent and p.Parent.Parent.Name == "DungeonSpawns") then table.insert(spawns, p.Position) end
     end
     d.spots = spawns
+    local chests = map:FindFirstChild("Chests")
+    for _, c in ipairs(chests and chests:GetChildren() or {}) do
+        local at, new = World.partPos(c), true
+        for _, h in ipairs(d.hall) do if at and (h.pos - at).Magnitude < 40 then new = false end end
+        if at and new then table.insert(d.hall, { name = "baús", hall = true, pos = at + Vector3.new(0, 4, 0) }) end
+    end
     local folder = map:FindFirstChild("Map")
     for _, c in ipairs(folder and folder:GetChildren() or {}) do
         local order = tonumber(string.match(c.Name, "^(%d+)_"))
@@ -7655,7 +7666,8 @@ end
 function Dungeon.enter(root, forced)
     local now = os.clock()
     local d = { at = now, from = root.Position, forced = forced, hudAt = forced and -999 or now, inAt = now, scanAt = -99, lookAt = -99, sampleAt = -99, scrollAt = -99,
-        cells = {}, n = 0, passed = 0, rooms = {}, roomCount = 0, known = setmetatable({}, { __mode = "k" }), skip = {}, laps = 0, lapAt = now, kills = 0, took = {} }
+        cells = {}, n = 0, passed = 0, rooms = {}, roomCount = 0, known = setmetatable({}, { __mode = "k" }), skip = {}, laps = 0, lapAt = now, kills = 0, took = {},
+        hall = {}, chests = 0, chestAt = -99, tries = {} }
     State.dungeon, State.hint = d, nil
     Dungeon.runs += 1
     Dungeon.trail = {}
@@ -7665,8 +7677,8 @@ end
 function Dungeon.leave(d, why)
     State.dungeon = nil
     Move.stop()
-    table.insert(Dungeon.log, ("%d min | salas %s | %d NPCs mortos | %s, %d volta(s) | pergaminho: %s | %s"):format((os.clock() - d.at) / 60, Dungeon.count(d), d.kills,
-        Dungeon.path(d), d.laps, #d.took > 0 and table.concat(d.took, ", ") or "nenhum", why))
+    table.insert(Dungeon.log, ("%d min | salas %s | %d NPCs mortos | %s, %d volta(s) | %d bau(s)%s | pergaminho: %s | %s"):format((os.clock() - d.at) / 60, Dungeon.count(d), d.kills,
+        Dungeon.path(d), d.laps, d.chests, d.late and (d.paid and ", o do fim aberto" or ", o do fim nao") or "", #d.took > 0 and table.concat(d.took, ", ") or "nenhum", why))
     if #Dungeon.log > 5 then table.remove(Dungeon.log, 1) end
 end
 function Dungeon.count(d) return d.cur and ("%d/%s"):format(d.cur, d.max or d.roomCount > 0 and d.roomCount or "?") or "nao li" end
@@ -7680,10 +7692,14 @@ end
 -- Continua la dentro? Com o mapa lido, vale estar dentro dele. Sem o mapa, valem o painel e o piso em volta.
 function Dungeon.inside(d, root)
     local now = os.clock()
-    local seen, cur, max, done = Dungeon.hud()
+    local seen, cur, max, done, loot = Dungeon.hud()
     if seen then d.hudAt = now end
     if cur then d.cur, d.max = cur, max end
     if done then d.doneAt = d.doneAt or now end
+    if (done or loot) and not d.late then
+        d.late = true -- os baus que estavam trancados podem abrir agora
+        for inst, till in pairs(d.skip) do if till < math.huge then d.skip[inst] = nil end end
+    end
     if d.lo then
         if Dungeon.near(d, root.Position, 300) then d.inAt = now end
         return now - d.inAt < 3
@@ -7750,6 +7766,82 @@ function Dungeon.findScroll(d)
 end
 
 -- O NPC vivo mais perto que esteja na dungeon. MEDIDO: Bandit, Bandit Mage e Bandit Brute, em Workspace.Npcs.
+-- Baus. O da sala dos baus so conta depois de limpar tudo; o das salas, quando esta perto.
+function Dungeon.chestName(inst)
+    local prompt = inst:IsA("ProximityPrompt")
+    local label = prompt and Logic.trim(inst.ObjectText .. " " .. inst.ActionText) or ""
+    if label ~= "" and not Logic.isSafeButton(label) or Dungeon.scrollName(inst) then return nil end
+    local names, up = { label }, inst
+    for _ = 1, 4 do
+        if not up or up == workspace then break end
+        table.insert(names, up.Name)
+        up = up.Parent
+    end
+    local text = " " .. Logic.fold(table.concat(names, " ")) .. " "
+    for _, w in ipairs({ "chest", "treasure", "tesouro", " bau " }) do
+        if string.find(text, w, 1, true) then return prompt and inst.ObjectText ~= "" and inst.ObjectText or "Chest" end
+    end
+    return nil
+end
+
+-- De quem e o bau, pelo nome ou numero do player em qualquer texto, valor ou atributo dele: "meu", "de outro", ou nil se nao diz. Devolve tambem o que leu.
+function Dungeon.owner(inst)
+    local box = inst.Parent
+    for _ = 1, 4 do
+        local up = box and box.Parent
+        if not up or up == workspace or up.Name == Dungeon.MAP or not (up:IsA("Model") or up:IsA("BasePart")) then break end
+        box = up
+    end
+    if not box then return nil, "" end
+    local words = { box.Name }
+    if inst:IsA("ProximityPrompt") then table.insert(words, inst.ObjectText) end
+    local function values(x) for k, v in pairs(x:GetAttributes()) do table.insert(words, k .. "=" .. tostring(v)) end end
+    values(box)
+    values(inst)
+    for _, t in ipairs(box:GetDescendants()) do
+        if t:IsA("TextLabel") then table.insert(words, t.Text)
+        elseif t:IsA("ValueBase") then table.insert(words, t.Name .. "=" .. tostring(t.Value)) end
+    end
+    local text = table.concat(words, " ; ")
+    local low = string.lower(text)
+    local function named(p)
+        for _, n in ipairs({ p.Name, p.DisplayName, tostring(p.UserId) }) do
+            if type(n) == "string" and #n >= 3 and string.find(low, string.lower(n), 1, true) then return true end
+        end
+        return false
+    end
+    if named(LocalPlayer) then return "meu", text end
+    for _, p in ipairs(Players:GetPlayers()) do if p ~= LocalPlayer and named(p) then return "de outro", text end end
+    return nil, text
+end
+
+function Dungeon.chest(d)
+    if os.clock() - d.chestAt >= 0.4 then d.chestAt, d.box = os.clock(), Dungeon.findChest(d) end
+    return d.box
+end
+function Dungeon.findChest(d)
+    local _, _, root = World.character()
+    local best
+    for _, list in ipairs(root and { World.prompts, World.clicks } or {}) do
+        for inst in pairs(list) do
+            local pos = (list == World.clicks or inst.Enabled) and World.promptPos(inst)
+            local dist = pos and (pos - root.Position).Magnitude
+            local name = dist and (Dungeon.near(d, pos) or d.loose and dist < 300) and Dungeon.chestName(inst)
+            if name then
+                local owner, text = Dungeon.owner(inst)
+                Dungeon.note("bau", ("%s | %s | %s | %s"):format(inst:GetFullName(), owner or "sem dono", d.late and "no fim" or "antes do fim", string.sub(text, 1, 120)), 10)
+                local hall = inst:FindFirstAncestor("Chests") ~= nil
+                local rank = owner == "meu" and dist - 1e5 or dist
+                if (d.skip[inst] or 0) <= os.clock() and owner ~= "de outro" and (d.late or d.hallAt or not hall and dist < 200) and (not best or rank < best.rank) then
+                    best = { inst = inst, name = name, pos = pos, dist = dist, rank = rank, chest = true, owner = owner, click = list == World.clicks }
+                end
+            end
+        end
+        if best then return best end
+    end
+    return nil
+end
+
 function Dungeon.mob(d, root)
     local best
     for hum in pairs(World.humanoids) do
@@ -7791,13 +7883,13 @@ end
 
 function Dungeon.take(d, s)
     local inst = s.inst
-    State.status, State.hint, d.scrollAt = "Mana Dungeon: pegando " .. s.name, nil, -99
-    local function alive() return Dungeon.on(d) and inst.Parent ~= nil end
+    State.status, State.hint, d.scrollAt = "Mana Dungeon: " .. (s.chest and "abrindo o baú" or "pegando " .. s.name), nil, -99
+    local function alive() return Dungeon.on(d) and inst.Parent ~= nil and not (s.chest and Dungeon.scroll(d)) end -- o pergaminho vem antes do bau
     local reach = s.click and 5 or math.clamp(inst.MaxActivationDistance * 0.6, 3, 5)
     local _, _, root = World.character()
     if root and Broom.wants(root.Position, s.pos) then Broom.travel(s.pos, alive) end
     if not Move.fly(s.pos, reach, alive) then
-        d.skip[inst] = os.clock() + 5
+        d.skip[inst], d.chestAt = os.clock() + 5, -99
         return
     end
     Move.stay()
@@ -7805,7 +7897,13 @@ function Dungeon.take(d, s)
     local fired, how, n, path = false, nil, 0, inst:GetFullName()
     local c = not s.click and inst.Triggered:Connect(function() fired = true end)
     local function gone() return not inst.Parent or not inst:IsDescendantOf(workspace) or not s.click and not inst.Enabled end
-    while n < 6 and not gone() and Dungeon.on(d) do
+    local exp, yens = LocalPlayer:GetAttribute("Exp"), LocalPlayer:GetAttribute("Yens")
+    local function paid() -- o bau pode continuar la depois de aberto: ai vale o premio que entrou
+        if not s.chest then return false end
+        local e, y = LocalPlayer:GetAttribute("Exp"), LocalPlayer:GetAttribute("Yens")
+        return type(e) == "number" and type(exp) == "number" and e > exp or type(y) == "number" and type(yens) == "number" and y > yens
+    end
+    while n < (s.chest and 3 or 6) and not gone() and not paid() and Dungeon.on(d) do
         n += 1
         if not s.click then
             how = Input.start(inst, n)
@@ -7814,11 +7912,20 @@ function Dungeon.take(d, s)
             how = "clique no objeto"
         end
         local limit = os.clock() + 1.2
-        while not gone() and os.clock() < limit do task.wait(0.05) end
+        while not gone() and not paid() and os.clock() < limit do task.wait(0.05) end
     end
     if c then c:Disconnect() end
-    local ok = n > 0 and gone()
-    if ok then
+    local ok = n > 0 and (gone() or paid())
+    if ok and s.chest then
+        d.chests += 1
+        Dungeon.chests += 1
+        d.skip[inst] = math.huge
+        if d.late then d.paid = true end
+        notify("Abri um baú da dungeon.")
+    elseif s.chest then
+        d.tries[inst] = (d.tries[inst] or 0) + (d.late and 1 or 0)
+        d.skip[inst] = d.tries[inst] >= 4 and math.huge or os.clock() + (d.late and 6 or 120)
+    elseif ok then
         table.insert(d.took, s.name)
         Dungeon.scrolls += 1
         d.askAt, d.askTill = nil, os.clock() + 8
@@ -7827,8 +7934,9 @@ function Dungeon.take(d, s)
     else
         d.skip[inst] = os.clock() + 15
     end
-    table.insert(Dungeon.takes, ("%s | %s | em %s | apertou %d vez(es), %s | %s"):format(s.name, s.click and "clique" or ("'%s'"):format(inst.ActionText), path, n,
-        how or "nada", ok and (fired and "aceito, e sumiu" or "sumiu") or n == 0 and "sumiu antes de apertar" or "continua la"))
+    d.chestAt = -99
+    table.insert(Dungeon.takes, ("%s%s | %s | em %s | apertou %d vez(es), %s | %s"):format(s.name, s.chest and (" (bau %s)"):format(s.owner or "sem dono") or "", s.click and "clique" or ("'%s'"):format(inst.ActionText), path, n,
+        how or "nada", ok and (not gone() and "o premio entrou" or fired and "aceito, e sumiu" or "sumiu") or n == 0 and "sumiu antes de apertar" or "continua la"))
     if #Dungeon.takes > 8 then table.remove(Dungeon.takes, 1) end
     d.scrollAt = -99
     Move.stop()
@@ -7855,10 +7963,23 @@ end
 -- comeca outra volta: NPC e pergaminho podem ter nascido depois.
 function Dungeon.next(d, root)
     local best, bestD
+    local function hall() -- onde ficam os baus do fim
+        local at, far
+        for _, h in ipairs(d.paid and {} or d.hall) do
+            local dist = not h.seen and (h.pos - root.Position).Magnitude
+            if dist and (not at or dist < far) then at, far = h, dist end
+        end
+        return at
+    end
+    if d.late and hall() then return hall() end -- a contagem do tesouro e curta
     for _, r in pairs(d.rooms) do
         if not r.seen and (not best or r.order < bestD) then best, bestD = r, r.order end
     end
     if best then return best end
+    if d.roomCount > 0 and hall() then -- passou por todas e a tela nao disse que acabou
+        d.hallAt = os.clock()
+        return hall()
+    end
     if d.roomCount == 0 then
         for _, c in pairs(d.cells) do
             local dist = not c.seen and flatDist(c.pos, root.Position) + 2 * math.abs(c.pos.Y - root.Position.Y)
@@ -7870,11 +7991,12 @@ function Dungeon.next(d, root)
     d.laps, d.lapAt, d.passed = d.laps + 1, os.clock(), 0
     for _, c in pairs(d.cells) do c.seen = nil end
     for _, r in pairs(d.rooms) do r.seen = nil end
+    for _, h in ipairs(d.hall) do h.seen = nil end
     return nil
 end
 function Dungeon.explore(d, root)
     local spot = Dungeon.next(d, root)
-    State.status = "Mana Dungeon: " .. (spot and spot.name and "indo para a sala " .. spot.name or "procurando") .. (d.cur and (" (salas %s)"):format(Dungeon.count(d)) or "")
+    State.status = "Mana Dungeon: " .. (spot and spot.name and "indo para a sala " .. (spot.hall and "dos baús" or spot.name) or "procurando") .. (d.cur and (" (salas %s)"):format(Dungeon.count(d)) or "")
     if not spot then
         State.hint = d.n == 0 and d.roomCount == 0 and "Ainda não achei o chão da dungeon. Ande um pouco dentro dela." or nil
         Farm.wait(0.5)
@@ -7890,14 +8012,14 @@ function Dungeon.explore(d, root)
             if not r then return false end
             Dungeon.pass(d, r.Position)
             Dungeon.scan(d, r)
-            stop = Dungeon.scroll(d) ~= nil or Dungeon.mob(d, r) ~= nil or not Dungeon.inside(d, r)
+            stop = Dungeon.scroll(d) ~= nil or Dungeon.chest(d) ~= nil or not d.late and Dungeon.mob(d, r) ~= nil or not Dungeon.inside(d, r)
         end
         return true
     end
     local ok = Move.to(spot.pos, 8, go)
     if spot.name and ok and not stop then -- os NPCs podem nascer so com ele la dentro
-        local limit = os.clock() + 1.5
-        while os.clock() < limit and go() do task.wait(0.1) end
+        local limit = os.clock() + (spot.hall and d.late and 8 or 1.5)
+        while os.clock() < limit and go() and not stop do task.wait(0.1) end
     end
     if stop or not Dungeon.on(d) or spot.seen then return end
     spot.seen = true -- chegou, ou nao deu para chegar: segue para o proximo
@@ -7941,7 +8063,7 @@ function Dungeon.sample(d, root)
         local path = Screen.path(t)
         local panel = string.sub(path, 1, 8) == "Dungeon."
         local text = Logic.fold(t.Text)
-        for _, w in ipairs(panel and { "" } or { "room", "treasure", "tesouro", "dungeon", "scroll", "pergaminho", "corridor", "spirit", "espirito" }) do
+        for _, w in ipairs(panel and { "" } or { "room", "treasure", "tesouro", "dungeon", "scroll", "pergaminho", "corridor", "spirit", "espirito", "chest", "bau", "reward" }) do
             if string.find(text, w, 1, true) and #text < 90 and Screen.onScreen(t) then
                 Dungeon.note("tela", ("'%s' em %s"):format(string.gsub(t.Text, "%d+", "N"), path), 16)
                 break
@@ -7992,7 +8114,8 @@ function Dungeon.step(root)
         return true
     end
     local m = Dungeon.mob(d, root)
-    if m then Dungeon.fight(d, m) elseif not Dungeon.exit(d) then Dungeon.explore(d, root) end
+    local box = (d.late or not m) and Dungeon.chest(d)
+    if box then Dungeon.take(d, box) elseif m then Dungeon.fight(d, m) elseif not Dungeon.exit(d) then Dungeon.explore(d, root) end
     return true
 end
 
@@ -8920,12 +9043,12 @@ function Farm.report()
     if Foe.other then add("  atributos de outro player: %s", Foe.other) end
     if Dungeon.runs > 0 then
         local d = State.dungeon
-        add("Mana Dungeon: entrou %d vez(es) | %d NPCs mortos | %d pergaminho(s)%s", Dungeon.runs, Dungeon.kills, Dungeon.scrolls,
+        add("Mana Dungeon: entrou %d vez(es) | %d NPCs mortos | %d pergaminho(s) | %d bau(s)%s", Dungeon.runs, Dungeon.kills, Dungeon.scrolls, Dungeon.chests,
             d and (" | la dentro agora, salas %s, %s, inimigos %s"):format(Dungeon.count(d), Dungeon.path(d), tostring(LocalPlayer:GetAttribute("DungeonEnemies"))) or "")
         for _, line in ipairs(Dungeon.log) do add("  dungeon: %s", line) end
         for _, line in ipairs(Dungeon.trail) do add("  sala %s", line) end
-        for _, line in ipairs(Dungeon.takes) do add("  pergaminho: %s", line) end
-        for _, kind in ipairs({ "tela", "npc", "prompt", "objeto" }) do
+        for _, line in ipairs(Dungeon.takes) do add("  pegou: %s", line) end
+        for _, kind in ipairs({ "bau", "tela", "npc", "prompt", "objeto" }) do
             for _, line in ipairs(Dungeon.notes[kind]) do add("  %s: %s", kind, line) end
         end
     end
@@ -9628,11 +9751,11 @@ function UI.build()
     note(pickBoss, function() return "Verde: vivo no mapa agora. Boss que o hub vir pela primeira vez entra na lista sozinho." end)
 
     local cave = card(bossTab, "Mana Dungeon")
-    toggle(cave, "Matar os NPCs e pegar o pergaminho", "Começa sozinho quando você entra nela", CONFIG.Farm, "Dungeon")
+    toggle(cave, "Matar os NPCs, pegar o pergaminho e os baús", "Começa sozinho quando você entra nela", CONFIG.Farm, "Dungeon")
     local inCave = action(cave, "Já estou na dungeon", function() task.spawn(Dungeon.toggle) end)
     watch(function() return State.dungeon ~= nil and State.farming end, function(on) inCave.Text = on and "Parar a dungeon" or "Já estou na dungeon" end)
     note(cave, function()
-        return Dungeon.runs > 0 and ("%d NPCs mortos  ·  %d pergaminhos"):format(Dungeon.kills, Dungeon.scrolls) or "Você invoca e entra. Se o hub não começar sozinho, aperte o botão."
+        return Dungeon.runs > 0 and ("%d NPCs mortos  ·  %d pergaminhos  ·  %d baús"):format(Dungeon.kills, Dungeon.scrolls, Dungeon.chests) or "Você invoca e entra. Se o hub não começar sozinho, aperte o botão."
     end, C.gold)
 
     ---------------- Combate ----------------
