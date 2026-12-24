@@ -1,7 +1,7 @@
 ---------------- testes da Mana Dungeon: matar os NPCs e pegar o pergaminho ----------------
 -- MEDIDO no print do Pedro: prompt com "Gnome Scroll", "Take" e a tecla E. MEDIDO nos relatorios: Workspace.ManaDungeon so existe com ela aberta.
--- Da wiki: seis salas, "Rooms Cleared", inimigos Bandit. INVENTADO aqui: tamanho e lugar das salas, os nomes dentro da pasta, quando os NPCs nascem, a
--- vida deles e a tela. Passar aqui nao prova que ele acha o caminho no jogo.
+-- MEDIDO no relatorio da v36: os nomes ManaDungeonMap, Map.<NN_nome>, DungeonSpawns, DungeonExit, LeaveDungeon e Rotulo_Salas, e os atributos DungeonTimer e
+-- DungeonEnemies. MEDIDO pelo Pedro: ela fica no ceu, e solto fora do piso ele cai no vazio e morre. INVENTADO aqui: tamanho e lugar das salas, quando os NPCs nascem, a vida deles, o formato da conta de salas, e a vassoura andar la dentro.
 local passed, failed = 0, 0
 local function check(name, ok, detail)
     if ok then passed += 1 else
@@ -14,61 +14,129 @@ for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
 otherBody:Destroy()
 LocalPlayer:SetAttribute("PlayerLevel", 2370)
 
+-- salas grandes e longe uma da outra, com pecas em varios andares: foi assim que a v36 juntou 1500 pontos de piso e nao saiu da primeira
 local AT = Vector3.new(5000, 0, 5000)
-local ROOMS = { Vector3.new(0, 0, 0), Vector3.new(140, 0, 0), Vector3.new(140, 0, 140), Vector3.new(280, 0, 140), Vector3.new(280, 0, 280), Vector3.new(420, 0, 280) }
-local board = ui("Frame", hud, "", false)
-local title = place(ui("TextLabel", board, "Rooms Cleared"), 560, 40, 120, 16)
+local ROOMS = { Vector3.new(0, 0, 0), Vector3.new(300, 0, 0), Vector3.new(300, 0, 300), Vector3.new(600, 0, 300), Vector3.new(600, 0, 600), Vector3.new(900, 0, 600) }
+local NAMES_ = { "01_Sala3", "02_Sala1", "03_Sala2", "04_Sala1", "05_Sala3", "06_Boss" }
+local screen = Instance.new("ScreenGui")
+screen.Name, screen.Parent = "Dungeon", playerGui
+local board = ui("Frame", screen, "", false)
+local title = place(ui("TextLabel", board, "ROOMS"), 560, 40, 120, 16)
+title.Name = "Rotulo_Salas"
 local count = place(ui("TextLabel", board, "0/6"), 560, 60, 60, 16)
 local D
-local function piece(name, pos, size)
-    local p = newPart(name, pos, D.folder)
+local function piece(parent, name, pos, size)
+    local p = newPart(name, pos, parent)
     p.Size, p.Anchored = size, true
     return p
 end
--- o: name (pasta), scroll = { room, name, at (salas limpas para ele nascer) }, mob = nome dos NPCs, title = texto do contador
+local function holder(class, name, parent)
+    local f = Instance.new(class)
+    f.Name, f.Parent = name, parent
+    return f
+end
+-- o: map (nome), plain (salas sem numero), noBroom, scroll = { room, name, at (salas limpas para ele nascer) }, mob = nome dos NPCs
 local function dungeon(o)
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
-    if D then D.folder:Destroy() end
-    D = { o = o, cleared = 0, loaded = {}, woke = {}, mobs = {}, taken = {}, opened = 0, far = 0, kills = 0 }
-    D.folder = Instance.new("Folder")
-    D.folder.Name, D.folder.Parent = o.name or "ManaDungeon", workspace
-    title.Text, count.Text, board.Visible = o.title or "Rooms Cleared", "0/6", true
-    root().CFrame, W.moveTarget = CFrame.new(AT + Vector3.new(0, 3, 0)), nil
+    if D and not D.over then D.folder:Destroy() end
+    D = { o = o, cleared = 0, loaded = {}, woke = {}, mobs = {}, taken = {}, opened = 0, far = 0, kills = 0, rides = 0, seats = 0, exits = 0, voids = 0, low = 0 }
+    D.folder = holder("Model", o.map or "ManaDungeonMap", workspace)
+    D.rooms, D.spawns = holder("Folder", "Map", D.folder), holder("Folder", "DungeonSpawns", D.folder)
+    local door = piece(D.folder, "DungeonExit", AT + Vector3.new(-90, 3, 0), Vector3.new(4, 8, 4))
+    D.exit = Instance.new("ProximityPrompt")
+    D.exit.Name, D.exit.ObjectText, D.exit.ActionText, D.exit.Parent = "LeaveDungeon", "Mana Dungeon", "Leave Dungeon", door
+    title.Name, count.Text, board.Visible = o.map and "Outro" or "Rotulo_Salas", "0/6", true
+    LocalPlayer:SetAttribute("DungeonTimer", 1786)
+    root().CFrame, W.moveTarget, W.hover = CFrame.new(AT + Vector3.new(0, 3, 0)), nil, true
+    root().AssemblyLinearVelocity = Vector3.zero
 end
 local function out()
     board.Visible = false
+    LocalPlayer:SetAttribute("DungeonTimer", nil)
     D.folder:Destroy()
-    D.over = true
+    D.over, W.hover = true, false
     root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
 end
 local function scroll()
     local s = D.o.scroll
-    local spot = AT + ROOMS[s.room] + Vector3.new(28, 1.5, -25)
-    local p = newPart("Support", spot, D.folder)
+    local p = newPart("Support", AT + ROOMS[s.room] + Vector3.new(70, 1.5, -60), D.folder)
     local prompt = Instance.new("ProximityPrompt")
     prompt.ObjectText, prompt.ActionText, prompt.HoldDuration = s.name or "Gnome Scroll", s.action or "Take", s.hold or 0
     prompt.Parent = p
     D.prompt = prompt
 end
-service("RunService").Heartbeat:Connect(function()
+-- Fisica de la dentro: piso so nas salas (quatro andares, de 31 em 31 studs), nada entre elas, e sem colisao ele atravessa o piso.
+local function floorUnder(at, reach) -- altura do piso mais alto entre at.Y e at.Y - reach
+    for i, r in ipairs(ROOMS) do
+        if D.loaded[i] and math.abs(at.X - AT.X - r.X) <= 100 and math.abs(at.Z - AT.Z - r.Z) <= 100 then
+            for y = 93, 0, -31 do if y <= at.Y and y >= at.Y - reach then return y end end
+        end
+    end
+    return nil
+end
+local plain = INST[workspace].extra.Raycast
+INST[workspace].extra.Raycast = function(self, origin, ray, params)
+    if not D or D.over or ray.X ~= 0 or ray.Z ~= 0 then return plain(self, origin, ray, params) end
+    local y = floorUnder(origin, -ray.Y)
+    return y and { Position = Vector3.new(origin.X, y, origin.Z), Normal = Vector3.new(0, 1, 0), Instance = W.ground } or nil
+end
+local function mounted() return LocalPlayer.Character ~= nil and LocalPlayer.Character:GetAttribute("Broom") == "Fly" end
+W.onKey = function(name)
+    if name ~= "R" then return false end
+    if D and not D.over then
+        D.seats += 1
+        if D.o.noBroom then return true end
+    end
+    local on = not mounted()
+    task.delay(0.3, function() if LocalPlayer.Character then LocalPlayer.Character:SetAttribute("Broom", on and "Fly" or nil); W.hover = on or not D.over end end)
+    return true
+end
+service("RunService").Heartbeat:Connect(function(dt)
     local me = root()
-    if not D or D.over or not me then return end
+    if not me then return end
+    if mounted() and SIM.keysDown.W and SIM.keysDown.Q then -- MEDIDO: segue a camera, uns 100 studs por segundo em viagem curta
+        local new = me.Position + workspace.CurrentCamera.CFrame.LookVector * 100 * dt
+        me.CFrame = CFrame.lookAt(new, new + me.CFrame.LookVector)
+        if D and not D.over then D.rides += dt end
+    end
+    if not D or D.over then return end
     for i, r in ipairs(ROOMS) do
         local d = (AT + r - me.Position).Magnitude
-        if not D.loaded[i] and d < 220 then -- o jogo so carrega o que esta perto
+        if not D.loaded[i] and d < 700 then -- o jogo carrega aos poucos
             D.loaded[i] = true
-            piece("Floor", AT + r + Vector3.new(0, -1, 0), Vector3.new(80, 2, 80))
-            piece("Ceiling", AT + r + Vector3.new(0, 31, 0), Vector3.new(80, 2, 80))
-            piece("Wall", AT + r + Vector3.new(40, 15, 0), Vector3.new(2, 30, 80))
-            if ROOMS[i + 1] then piece("Tunnel", AT + (r + ROOMS[i + 1]) / 2 + Vector3.new(0, -1, 0), Vector3.new(12, 2, 12)) end
+            local room = holder("Model", D.o.plain and "Area" or NAMES_[i], D.rooms)
+            for x = -80, 80, 40 do
+                for z = -80, 80, 40 do
+                    for y = 0, 3 do piece(room, "Tile", AT + r + Vector3.new(x, y * 31 - 1, z), Vector3.new(40, 2, 40)) end
+                end
+            end
+            piece(room, "Wall", AT + r + Vector3.new(100, 45, 0), Vector3.new(2, 90, 200))
+            for n = 1, 3 do piece(D.spawns, "Spawn", AT + r + Vector3.new(n * 9 - 18, 0, 15), Vector3.new(4, 1, 4)) end
         end
-        if not D.woke[i] and d < 45 then
+        if not D.woke[i] and d < 90 and D.cleared >= i - 1 then
             D.woke[i] = 3
             for n = 1, 3 do
                 local m = W.spawnMob(D.o.mob or "Bandit Mage", AT + r + Vector3.new(n * 9 - 18, 3, 15), 40)
                 D.mobs[m] = i
             end
+            LocalPlayer:SetAttribute("DungeonEnemies", 3)
         end
+    end
+    if not mounted() then
+        local y = me.CanCollide and floorUnder(me.Position - Vector3.new(0, 2, 0), 1.5)
+        local v = me.AssemblyLinearVelocity and me.AssemblyLinearVelocity.Y or 0
+        if y and v <= 0 then
+            local at = Vector3.new(me.Position.X, y + 3, me.Position.Z)
+            me.CFrame = CFrame.lookAt(at, at + me.CFrame.LookVector)
+            me.AssemblyLinearVelocity = Vector3.zero
+        else -- o voo do script zera isso a cada quadro
+            v -= 196 * dt
+            local at = me.Position + Vector3.new(0, v * dt, 0)
+            me.CFrame = CFrame.lookAt(at, at + me.CFrame.LookVector)
+            me.AssemblyLinearVelocity = Vector3.new(0, v, 0)
+        end
+        D.low = math.min(D.low, me.Position.Y)
+        if me.Position.Y < -120 and human().Health > 0 then D.voids += 1; human().Health = 0 end
     end
     local s = D.o.scroll
     if s and not D.prompt and D.loaded[s.room] and D.cleared >= (s.at or 0) then scroll() end
@@ -82,6 +150,7 @@ W.damage = function(m)
     D.kills += 1
     if i then
         D.woke[i] -= 1
+        LocalPlayer:SetAttribute("DungeonEnemies", D.woke[i])
         if D.woke[i] == 0 then D.cleared += 1; count.Text = D.cleared .. "/6" end
     end
     task.delay(1, function() m:Destroy() end)
@@ -92,6 +161,7 @@ local pressed = 0
 answer.Activated:Connect(function() pressed += 1 end)
 SIM.onPrompt = function(p)
     if p.Parent and (p.Parent.Position - root().Position).Magnitude > p.MaxActivationDistance then D.far += 1; return end
+    if p == D.exit then D.exits += 1; out(); return end
     if p ~= D.prompt then D.opened += 1; return end
     if D.o.scroll.deaf and D.far + #D.taken < 1 and not D.heard then D.heard = true; return end -- o primeiro pedido se perde
     table.insert(D.taken, p.ObjectText)
@@ -112,39 +182,44 @@ local Dg = T.Dungeon
 C.Safety.AntiAfk, C.Prize.Auto, C.Codes.Auto = false, false, false
 C.Farm.Mode, C.Move.FlySpeed, C.Farm.Stuck = "Current", 60, "Stay"
 W.mobDps = 0
-local function log() return ("%s | salas %d | mortos %d | %s | %s | %d/%d"):format(S.status, D.cleared, D.kills, table.concat(Dg.takes, " // "), table.concat(Dg.log, " // "),
-    S.dungeon and S.dungeon.passed or -1, S.dungeon and S.dungeon.n or -1) end
+local function log() return (D.voids > 0 and "CAIU NO VAZIO | " or "") .. ("%s | salas %d | mortos %d | %s | %s | %s | montou %d vez(es), %.0f s andando"):format(S.status, D.cleared, D.kills, table.concat(Dg.takes, " // "),
+    table.concat(Dg.log, " // "), table.concat(Dg.trail, " // "), D.seats, D.rides) end
 local function start(o)
     T.Farm.set(false)
     T.Move.stop()
     S.dungeon, S.skipMob = nil, {}
+    T.Move.goal, T.Move.landing, T.Move.ground = nil, nil, nil
+    T.Move.release()
+    T.Broom.nextAt, T.Broom.fails = -99, 0
     table.clear(Dg.takes)
     table.clear(Dg.log)
     pressed, asked.Visible = 0, false
     human().Health = 100
+    if LocalPlayer.Character then LocalPlayer.Character:SetAttribute("Broom", nil) end
     dungeon(o)
     runSim(0.5)
 end
 
 check("vem ligado", C.Farm.Dungeon == true)
 
--- 1) pergaminho na sala 4: limpa as salas no caminho, pega e continua ate o fim, e volta para a missao
+-- 1) a dungeon do relatorio: vai de sala em sala na ordem, de vassoura, pega o pergaminho no caminho e volta para a missao no fim
 start({ scroll = { room = 4 } })
 local chest = Instance.new("ProximityPrompt")
-chest.ObjectText, chest.ActionText = "Tester's Chest", "Open"
-chest.Parent = newPart("Chest", AT + Vector3.new(20, 2, 20), D.folder)
-W.keys.R = 0
+chest.ObjectText, chest.ActionText = "Chest", "Open"
+chest.Parent = newPart("MapChest", AT + Vector3.new(20, 2, 20), D.folder)
 T.Farm.set(true)
-local ok, took = until_(300, function() return #D.taken > 0 end)
-check("acha e pega o pergaminho", ok and D.taken[1] == "Gnome Scroll" and Dg.scrolls == 1, ("%.0f s | "):format(took) .. log())
-ok, took = until_(400, function() return D.cleared == 6 end)
-check("mata todos os NPCs das seis salas", ok and D.kills == 18, ("%.0f s | "):format(took) .. log())
-check("nao mexe em mais nada, nao monta na vassoura", D.opened == 0 and W.keys.R == 0, D.opened .. " " .. tostring(W.keys.R))
-check("le a conta de salas e a pasta", S.dungeon ~= nil and until_(3, function() return S.dungeon.cur == 6 end) and not S.dungeon.loose, log())
+local ok, took = until_(240, function() return D.cleared == 6 end)
+check("passa da primeira sala e limpa as seis", ok and D.kills == 18, ("%.0f s | "):format(took) .. log())
+check("de vassoura entre as salas", D.rides > 5 and took < 150, ("%.0f s | "):format(took) .. log())
+check("pega o pergaminho no caminho", D.taken[1] == "Gnome Scroll" and Dg.scrolls == 1, log())
+check("nao mexe em mais nada", D.opened == 0 and D.exits == 0, D.opened .. " " .. D.exits)
+check("em nenhum momento despenca", D.voids == 0 and D.low > -30, D.low)
+check("le a conta de salas e as salas pelo nome", S.dungeon ~= nil and until_(3, function() return S.dungeon.cur == 6 end) and S.dungeon.max == 6 and S.dungeon.roomCount == 6, log())
+check("na ordem dos numeros", string.find(Dg.trail[1] or "", "01_Sala3", 1, true) == 1 and string.find(Dg.trail[2] or "", "02_Sala1", 1, true) == 1, table.concat(Dg.trail, " // "))
 local text = H.Report()
 check("relatorio: o que tinha la dentro", string.find(text, "pergaminho: Gnome Scroll | 'Take'", 1, true) ~= nil and string.find(text, "npc: Bandit Mage | nivel", 1, true) ~= nil
-    and string.find(text, "prompt: 'Tester's Chest' 'Open'", 1, true) ~= nil and string.find(text, "tela: 'Rooms Cleared'", 1, true) ~= nil and string.find(text, "objeto: Part", 1, true) ~= nil,
-    string.match(text, "Mana Dungeon: .-\nMortes"))
+    and string.find(text, "prompt: 'Chest' 'Open'", 1, true) ~= nil and string.find(text, "tela: 'ROOMS'", 1, true) ~= nil and string.find(text, "objeto: Model 06_Boss", 1, true) ~= nil
+    and string.find(text, "sala 01_Sala3: ", 1, true) ~= nil, string.match(text, "Mana Dungeon: .-\nMortes"))
 local boar = W.spawnMob("Gale Deserter", Vector3.new(60, 3, 0), 40)
 out()
 W.setQuest("Gale Deserter", "Gale Deserters", 50)
@@ -153,14 +228,22 @@ check("saiu da dungeon: volta para a missao sozinho", ok and S.dungeon == nil an
 W.quest = nil
 show()
 
--- 2) pergaminho que nasce depois, numa sala que ele ja limpou, e de outro espirito; o primeiro pedido se perde
-start({ scroll = { room = 1, name = "Undine Scroll", at = 5, deaf = true } })
+-- 2) a vassoura nao monta la dentro: o voo do script faz o caminho todo; e o pergaminho nasce depois, numa sala que ele ja limpou
+start({ noBroom = true, scroll = { room = 1, name = "Undine Scroll", at = 5, deaf = true } })
 T.Farm.set(true)
 ok, took = until_(600, function() return #D.taken > 0 end)
-check("nasceu depois numa sala ja vista: volta e pega", ok and D.taken[1] == "Undine Scroll" and D.far == 0, ("%.0f s | "):format(took) .. log())
+check("sem vassoura tambem vai, volta e pega o que nasceu depois", ok and D.taken[1] == "Undine Scroll" and D.rides == 0 and D.voids == 0, ("%.0f s | "):format(took) .. log())
 
--- 3) texto em portugues, segurando o prompt, com o espirito perguntando
-start({ title = "Salas", scroll = { room = 2, name = "Pergaminho do Gnomo", action = "Pegar", asks = true } })
+-- 3) fica mais de 3 minutos la dentro sem o painel na tela: continua valendo
+start({ scroll = { room = 6, name = "Sylph Scroll", at = 99 } })
+T.Farm.set(true)
+until_(5, function() return S.dungeon ~= nil end)
+board.Visible = false
+runSim(240)
+check("sem o painel, estar no mapa dela basta", S.dungeon ~= nil and #Dg.log == 0 and D.cleared == 6, log())
+
+-- 4) texto em portugues, com o espirito perguntando
+start({ scroll = { room = 2, name = "Pergaminho do Gnomo", action = "Pegar", asks = true } })
 T.Farm.set(true)
 ok, took = until_(200, function() return #D.taken > 0 end)
 check("em portugues tambem", ok, ("%.0f s | "):format(took) .. log())
@@ -173,24 +256,84 @@ local before = D.kills
 ok = until_(60, function() return D.kills > before end)
 check("respondida: volta a matar", ok, log())
 
--- 4) a tela e a pasta nao sao reconhecidas: o botao comeca, e o chao em volta serve de caminho
+-- 5) salas sem numero no nome: segue pelo piso
+start({ plain = true, scroll = { room = 2 } })
+T.Farm.set(true)
+ok, took = until_(900, function() return #D.taken > 0 end)
+check("sem numero nas salas: segue pelo piso", ok, ("%.0f s | "):format(took) .. log())
+
+-- 6) o jogo mudou o nome do mapa e do painel: nao comeca sozinho, o botao comeca, e termina quando ele sai dela
 INST[workspace].extra.GetPartBoundsInRadius = function(_, at, r)
     local list = {}
     for _, p in ipairs(workspace:GetDescendants()) do if p:IsA("BasePart") and (p.Position - at).Magnitude < r then table.insert(list, p) end end
     return list
 end
-start({ name = "Instance7", title = "???", mob = "Cave Thing", scroll = { room = 5, name = "Sylph Scroll" } })
+start({ map = "Instance7", mob = "Cave Thing", scroll = { room = 1, name = "Sylph Scroll" } })
 T.Farm.set(true)
 runSim(5)
-check("sem reconhecer a tela nao comeca sozinho", S.dungeon == nil and D.kills == 0, log())
+check("sem reconhecer nao comeca sozinho", S.dungeon == nil and D.kills == 0, log())
 T.Farm.set(false)
-Dg.force()
-ok, took = until_(400, function() return #D.taken > 0 end)
-check("pelo botao: mata e pega", ok and D.kills >= 3 and S.dungeon.loose == true, ("%.0f s | "):format(took) .. log())
+Dg.toggle()
+ok, took = until_(200, function() return #D.taken > 0 and D.kills >= 3 end)
+check("pelo botao: mata e pega", ok and S.dungeon.loose == true, ("%.0f s | "):format(took) .. log())
+out()
+boar = W.spawnMob("Gale Deserter", Vector3.new(600, 3, 0), 40)
+W.setQuest("Gale Deserter", "Gale Deserters", 50)
+ok, took = until_(40, function() return W.mobs[boar] == nil end)
+check("saiu: larga a dungeon e volta a viajar de vassoura", ok and S.dungeon == nil and took < 25, ("%.0f s | "):format(took) .. log())
+W.quest = nil
+show()
 
--- 5) desligada: o hub nao faz nada disso
-ok, took = until_(400, function() return D.cleared == 6 end)
-check("e limpa o resto sem a pasta", ok, ("%.0f s | "):format(took) .. log())
+-- 7) desligar o farm: ele tem que ficar de pe num piso, com colisao, e nunca cair. Foi assim que o Pedro perdeu a dungeon dele com a v36
+local function gap() -- entre duas salas, sem nada embaixo
+    return D.cleared >= 1 and floorUnder(root().Position, 1000) == nil
+end
+local function safe()
+    local t = SIM.time
+    local ok = until_(40, function() return T.Move.landing == nil and T.Move.goal == nil and not T.Move.sunk end)
+    local took = SIM.time - t
+    local at = root() and root().Position
+    runSim(5)
+    local y = at and floorUnder(at, 4)
+    return ok and D.voids == 0 and y ~= nil and math.abs(at.Y - y - 3) < 1 and root().CanCollide and (root().Position - at).Magnitude < 1.5 and not mounted(),
+        ("%.0f s ate soltar em %s, andar %s, menor altura %.0f | "):format(took, at and ("%.0f %.0f %.0f"):format(at.X - AT.X, at.Y, at.Z - AT.Z) or "nada", tostring(y), D.low) .. log()
+end
+for _, by in ipairs({ "voo do script", "vassoura" }) do
+    start({ noBroom = by == "voo do script" })
+    T.Farm.set(true)
+    ok = until_(120, function() return gap() and (by ~= "vassoura" or mounted() and SIM.keysDown.W) end)
+    T.Farm.set(false)
+    local well, d = safe()
+    check("desligou no vazio entre duas salas, de " .. by .. ": para em pe num piso", ok and well, d)
+    T.Farm.set(true)
+    ok, took = until_(200, function() return D.cleared == 6 end)
+    check("e ligando de novo segue de onde estava, de " .. by, ok and D.voids == 0 and #Dg.log == 0, ("%.0f s | "):format(took) .. log())
+end
+start({})
+C.Combat.Best, T.Combat.id = "2/Deep", nil
+T.Farm.set(true)
+ok = until_(60, function() return T.Move.sunk ~= nil and root().Position.Y < -2 end)
+T.Farm.set(false)
+local well, detail = safe()
+check("desligou batendo por baixo do mob: sobe e fica em pe", ok and well, tostring(ok) .. " " .. detail)
+T.Farm.set(true)
+until_(5, function() return S.dungeon ~= nil end)
+Dg.toggle()
+runSim(5)
+check("parada pelo botao: para o farm e nao voa para a missao", not S.farming and S.dungeon ~= nil and D.voids == 0, log())
+Dg.toggle()
+runSim(1)
+check("e o botao liga de novo", S.farming and S.dungeon ~= nil, log())
+T.Farm.set(false)
+out()
+runSim(1)
+S.dungeon = nil
+local giver = newBody("Bandit Quest Giver", Vector3.new(30, 3, 0), givers, 100)
+Dg.toggle()
+check("fora da dungeon o botao nao comeca", S.dungeon == nil and string.find(S.hint or "", "fora da dungeon", 1, true) ~= nil, tostring(S.hint))
+giver:Destroy()
+
+-- 8) desligada: o hub nao faz nada disso
 start({ scroll = { room = 1 } })
 C.Farm.Dungeon = false
 T.Farm.set(true)
@@ -198,21 +341,22 @@ runSim(15)
 check("desligada: nao pega nada", #D.taken == 0 and S.dungeon == nil, log())
 C.Farm.Dungeon = true
 
--- 6) acabou e o jogo nao tirou ele de la: passados os 2 minutos do tesouro, sai pelo botao do jogo
+-- 9) acabou e o jogo nao tirou ele de la: passados os 2 minutos do tesouro, sai pelo prompt da saida
 start({ scroll = { room = 6, name = "Sylph Scroll" } })
-local leave, left = place(ui("TextButton", board, "Leave Dungeon", false), 560, 100, 120, 24), nil
-leave.Activated:Connect(function() left = SIM.time; out() end)
 T.Farm.set(true)
-ok = until_(400, function() return D.cleared == 6 end)
+ok = until_(300, function() return D.cleared == 6 end)
 local doneAt = SIM.time
-leave.Visible = true
-ok = ok and until_(300, function() return left ~= nil end)
-check("fim: pega o pergaminho e so depois do tesouro aperta Leave Dungeon", ok and left - doneAt > 120 and left - doneAt < 200 and #D.taken == 1, tostring(left and left - doneAt) .. " " .. log())
+ok = ok and until_(300, function() return D.exits > 0 end)
+check("fim: pega o pergaminho e so depois do tesouro usa a saida", ok and SIM.time - doneAt > 120 and SIM.time - doneAt < 200 and #D.taken == 1, tostring(SIM.time - doneAt) .. " " .. log())
 
-T.Farm.set(false)
-runSim(2)
-S.unload()
-runSim(1)
+-- 10) fechar o hub no vazio: tambem leva ate um piso antes
+start({ noBroom = true })
+T.Farm.set(true)
+ok = until_(120, gap)
+task.spawn(S.unload)
+ok = ok and until_(40, function() return not S.running end)
+runSim(5)
+check("fechou no vazio: so termina com ele num piso", ok and D.voids == 0 and floorUnder(root().Position, 4) ~= nil and root().CanCollide, tostring(root().Position) .. " " .. log())
 check("nenhum erro de script", #SIM.errors == 0 and #S.faults == 0, SIM.errors[1] or S.faults[1] and S.faults[1].err)
 print(("%d de %d testes passaram"):format(passed, passed + failed))
 if failed > 0 then error("testes falharam") end
