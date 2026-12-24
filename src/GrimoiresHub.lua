@@ -144,9 +144,11 @@
       door!" dizem que o tesouro fica depois da sala 06_Boss: os baus de perto dela vem primeiro. O mapa tem a pasta Map.Tuneis, e agora o hub passa por
       ela tambem procurando o pergaminho. Mob que morre num golpe nao contava acerto para a posicao de combate, e o hub trocava a posicao boa. O
       Bandit Chief de dentro da dungeon nao muda mais o lugar guardado do boss do mapa aberto.
+    v40: modo World boss (Hunt), pedido do Pedro: so os world bosses que dropam algo util. Os drops vem do painel de cada boss no jogo; MEDIDO so o do Elf
+      Leader, que mostra Dungeon Key. NAO medido: se os outros paineis tambem listam os drops, que itens sao e os campos deles nas tabelas do jogo.
 ]]
 
-local VERSION = 39
+local VERSION = 40
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -203,8 +205,10 @@ local EXP_CODES = { ["NewEventSoon??"] = true, XmasExp = true, UPDATE1 = true }
 
 local DEFAULT_CONFIG = {
     Farm = {
-        Mode = "Auto",      -- "Auto" (missao pelo nivel) | "Current" (a missao que esta na tela) | "Mobs" (so mata) | "Boss" (so o boss escolhido)
+        Mode = "Auto",      -- "Auto" (missao pelo nivel) | "Current" (a missao que esta na tela) | "Mobs" (so mata) | "Boss" (so o boss escolhido) | "World" (world bosses)
         Boss = "",          -- modo "Boss": o nome escolhido na aba Boss
+        World = {},         -- modo "World": { ["Elf Leader"] = true ou false } so para quem o jogador marcou ou desmarcou; o resto segue Hunt.useful
+        WorldFill = true,   -- modo "World": sem nenhum vivo, faz a missao atual; false = espera no lugar do proximo
         Mobs = {},          -- modo "Mobs": { ["Bandit"] = true }
         ExtraMobs = "",     -- nomes extras separados por virgula
         LootChests = false,
@@ -874,6 +878,9 @@ end
 
 local function markDirty() Store.dirty = true end
 
+-- Modo que vale para as missoes: o World boss, enquanto nenhum esta vivo, segue a missao atual.
+function State.mode() return CONFIG.Farm.Mode == "World" and "Current" or CONFIG.Farm.Mode end
+
 function Store.place()
     local id = tostring(game.PlaceId)
     local p = CONFIG.Places[id]
@@ -884,6 +891,8 @@ function Store.place()
     if type(p.bosses) ~= "table" then p.bosses = {} end -- nome -> nivel dos bosses vistos vivos
     if type(p.alias) ~= "table" then p.alias = {} end -- texto do objetivo -> nome do mob (aprendido quando o contador sobe)
     if type(p.signs) ~= "table" then p.signs = {} end -- placas dos NPCs de missao ja lidas
+    if type(p.slow) ~= "table" then p.slow = {} end -- bosses que o painel mostrou demorando a voltar: world bosses
+    if type(p.drops) ~= "table" then p.drops = {} end -- nome do painel -> drops que ele lista
     if type(p.back) ~= "table" then p.back = {} end -- segundos que cada boss leva para renascer (p.lastMob e p.lastMax: mob e quantidade da ultima missao comum)
     return p
 end
@@ -2999,8 +3008,9 @@ function Quest.finish()
 end
 
 function Quest.targets()
-    if CONFIG.Farm.Mode == "Mobs" then return Quest.selectedMobs() end
-    if CONFIG.Farm.Mode == "Boss" then return Boss.targets() end
+    if State.world and CONFIG.Farm.Mode == "World" then return State.world end -- cacando um world boss
+    if State.mode() == "Mobs" then return Quest.selectedMobs() end
+    if State.mode() == "Boss" then return Boss.targets() end
     local q = State.quest
     if not q then return {} end
     local list = q.entry and q.entry.mobs or { q.mob }
@@ -3068,7 +3078,7 @@ end
 -- serve e que o hub sabe onde pegar. So no modo Missao atual; o Por nivel ja escolhe assim.
 function Quest.nextUp()
     local s, level = Quest.sub, Quest.level()
-    if CONFIG.Farm.Mode ~= "Current" or not CONFIG.Quest.AutoRepeat or not CONFIG.Quest.NextUp or not s or not level then return nil end
+    if State.mode() ~= "Current" or not CONFIG.Quest.AutoRepeat or not CONFIG.Quest.NextUp or not s or not level then return nil end
     local at, e = Quest.levelOf(s.mob, s.npc)
     local best, wanted = Quest.best(level)
     if at and best and best.level > at and best.model ~= s.npc then return best end
@@ -3153,7 +3163,7 @@ function Quest.readMark()
 end
 function Quest.marker()
     local m = Quest.readMark()
-    if not m or CONFIG.Farm.Mode ~= "Current" or not CONFIG.Quest.NextUp or os.clock() - m.at < 1.5
+    if not m or State.mode() ~= "Current" or not CONFIG.Quest.NextUp or os.clock() - m.at < 1.5
         or (Quest.markBad[m.key] or 0) > os.clock() and not (Quest.menuBad == m.key and Screen.menu() == nil) then return nil end -- fechou o menu: tenta ja
     if (Logic.needLevel(m.name) or 0) > (Quest.level() or math.huge) or Park.on(Logic.key(m.name)) then return nil end -- "Reach level 2200": continua farmando
     local p, s, q = Store.place(), Quest.sub, State.quest
@@ -3182,7 +3192,7 @@ function Quest.goMarked(m)
     for _, id in ipairs(Boss.activeIds()) do before[id] = true end
     local function alive()
         local now = Quest.readMark()
-        return State.running and State.farming and CONFIG.Farm.Mode == "Current" and now ~= nil and now.key == m.key
+        return State.running and State.farming and State.mode() == "Current" and now ~= nil and now.key == m.key
     end
     local function new()
         for _, a in ipairs(Quest.active() or {}) do if type(a) == "table" and type(a.Id) == "string" and not before[a.Id] then return a end end
@@ -3221,7 +3231,7 @@ function Quest.goMarked(m)
         task.wait(0.4)
         World.readRoute()
         State.status = "Falando com " .. prompt.ObjectText
-        talk = Quest.dialog(prompt, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end, function() return new() ~= nil or not alive() end)
+        talk = Quest.dialog(prompt, function() return State.running and State.farming and State.mode() == "Current" end, function() return new() ~= nil or not alive() end)
         if not new() then task.wait(1) end
         why = "conversei, e a missão não entrou"
     end
@@ -3255,7 +3265,7 @@ function Quest.retake()
     task.wait(3)
     local s, q = Quest.sub, State.quest
     if not s or Store.place().swap or q and not q.done or Quest.inActive(s.mob, s.npc) then return end
-    Quest.accept({ model = s.npc, giver = s.npc, mobs = { s.mob }, id = s.mob }, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end)
+    Quest.accept({ model = s.npc, giver = s.npc, mobs = { s.mob }, id = s.mob }, function() return State.running and State.farming and State.mode() == "Current" end)
 end
 
 -- A missao nova que o hub pegou vale mesmo sem ser a rastreada (MEDIDO na v29: pegar uma nao muda a rastreada). Le o andamento em ActiveQuests.
@@ -3265,7 +3275,7 @@ function Quest.followMain()
     local track, a, q = LocalPlayer:GetAttribute("CurrentQuest"), Quest.inActive(m.id, m.npc), State.quest
     local other = type(track) == "string" and track ~= "" and track ~= m.track and not Logic.hasWords(m.id, track) and not Logic.hasWords(track, m.id)
         and string.sub(m.npc, 1, #track) ~= track
-    if CONFIG.Farm.Mode == "Current" and not other then
+    if State.mode() == "Current" and not other then
         if a then
             if not (q and q.main) or q.done and a.cur < a.max then
                 Quest.start(Quest.entryOf(m.id), m.id, a.cur, a.max, "tela")
@@ -3288,7 +3298,7 @@ end
 function Quest.goNext(e)
     local from, p = Quest.sub.mob, Store.place()
     State.hint = ("Nível %d: a de %s já passou. Vou pegar a de %s (nível %d)."):format(Quest.level() or 0, from, e.id, e.level)
-    local ok, err, soft = Quest.accept(e, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end)
+    local ok, err, soft = Quest.accept(e, function() return State.running and State.farming and State.mode() == "Current" end)
     if not ok then task.wait(1) end
     if ok or Quest.inActive(e.id, e.model) then
         p.main, p.swap = { id = e.id, npc = e.model, track = LocalPlayer:GetAttribute("CurrentQuest") }, nil
@@ -3316,7 +3326,7 @@ local NEXT_WORDS = { "next", "continue", "cut", "skip", "pular", "cortar", "prox
 
 -- O aviso de missao completa fica poucos segundos na tela.
 function Quest.tryRepeat()
-    if not State.farming or not CONFIG.Quest.AutoRepeat or CONFIG.Farm.Mode == "Mobs" or CONFIG.Farm.Mode == "Boss" then return end
+    if not State.farming or not CONFIG.Quest.AutoRepeat or State.mode() == "Mobs" or State.mode() == "Boss" then return end
     if Store.place().swap or os.clock() - Boss.swapEnd < 8 then return end -- o aviso e o da missao feita na espera do boss
     local q, since, last = State.quest, os.clock() - State.repeatAt, Quest.repeatBtn
     if not q or since < (last and 1.2 or 3) then return end
@@ -3334,9 +3344,9 @@ function Quest.tryRepeat()
     local a = not q.done and Quest.inActive(q.mob)
     if a and a.cur < a.max then return end -- o aviso e o da missao de antes, nao o desta
     Quest.finish()
-    if CONFIG.Farm.Mode == "Current" and (os.clock() - q.doneAt < 2 or Quest.mark and os.clock() - Quest.mark.at < 1.6 or Quest.marker()) then return end -- o jogo marca a proxima ao completar: Farm.step vai nela
+    if State.mode() == "Current" and (os.clock() - q.doneAt < 2 or Quest.mark and os.clock() - Quest.mark.at < 1.6 or Quest.marker()) then return end -- o jogo marca a proxima ao completar: Farm.step vai nela
     if Quest.sub and Quest.sub.mob == q.mob and Quest.nextUp() then return end -- subiu de nivel: Farm.step vai pegar a proxima
-    if CONFIG.Farm.Mode == "Auto" then
+    if State.mode() == "Auto" then
         local entry = Quest.best((Quest.level()))
         if entry and q.entry and entry.id ~= q.entry.id then return end -- subiu de nivel: troca de missao
     end
@@ -5408,7 +5418,7 @@ end
 function Combat.fight(target, maxTime, alive, probe)
     local started, lastHp, last = os.clock(), target.hum.Health, os.clock()
     local lastHit, nextHit, farSince, attacked, lastLife = os.clock(), 0, os.clock(), false, nil
-    local result, boss = "parado", World.isBoss(target.model) or CONFIG.Farm.Mode == "Boss" and not probe -- mob que so ocupa a espera nao deixa bau
+    local result, boss = "parado", World.isBoss(target.model) or State.mode() == "Boss" and not probe -- mob que so ocupa a espera nao deixa bau
     Combat.mastery = nil
     State.hint = nil
     while alive() do
@@ -5662,7 +5672,7 @@ function Farm.fight(targets, root)
     local list = World.mobs(targets, root.Position, math.huge)
     local mob = list[1]
     if not mob then return end
-    local hunt, mode, name = CONFIG.Farm.Mode == "Boss", CONFIG.Farm.Mode, CONFIG.Farm.Boss
+    local hunt, mode, name = State.mode() == "Boss", State.mode(), CONFIG.Farm.Boss
     local quest = mode ~= "Boss" and mode ~= "Mobs" and State.quest or nil
     local big = hunt or quest ~= nil and Boss.isQuest(quest) -- boss: mais paciencia, e volta logo se ele nao estiver tomando dano
     if hunt then -- havendo copia ou ajudante com o mesmo nome, o que tem a marca de boss
@@ -5676,7 +5686,7 @@ function Farm.fight(targets, root)
         if not final then label = mob.model.Name .. " (forma de " .. label .. ")" end
     end
     if not big then mob = World.calm(list) end
-    local function alive() return Farm.alive() and CONFIG.Farm.Mode == mode and (not hunt or CONFIG.Farm.Boss == name) end -- trocou no meio: larga
+    local function alive() return Farm.alive() and State.mode() == mode and (not hunt or CONFIG.Farm.Boss == name) end -- trocou no meio: larga
     local entry = Quest.entryOf(targets[1])
     State.status = (mob.dist > 60 and "Indo até " or "Lutando com ") .. label
     if mob.dist > 25 and not Move.to(mob.root.Position, 12, alive) then
@@ -5713,7 +5723,7 @@ function Boss.panels(targets)
         if mine then table.insert(list, c) end
     end
     for _, c in ipairs(list) do
-        local up, says, secs = nil, {}, nil
+        local up, says, secs, title = nil, {}, nil, nil
         for k, v in pairs(c:GetAttributes()) do
             local f = string.lower(k)
             table.insert(says, k .. "=" .. string.sub(tostring(v), 1, 40))
@@ -5724,13 +5734,14 @@ function Boss.panels(targets)
         for _, d in ipairs(c:GetDescendants()) do
             if d:IsA("TextLabel") and d.Text ~= "" and not d:FindFirstAncestor("Drops") then
                 local shown, text = Screen.isVisible(d), Logic.fold(d.Text)
+                title = title or string.match(d.Text, "^(.-)%s+is alive") or string.match(d.Text, "^(.-)%s+spawns in")
                 if shown and string.find(text, "is alive", 1, true) then up = true
                 elseif shown and string.find(text, "spawns in", 1, true) then up = false
                 elseif shown and d.Name == "Timer" then secs = Logic.clock(d.Text) end
                 if #says < 10 then table.insert(says, ("%s%s='%s'"):format(d.Name, shown and "" or " (escondido)", string.sub(d.Text, 1, 40))) end
             end
         end
-        table.insert(out, { name = c.Name, up = up, secs = up == false and secs or nil, says = table.concat(says, " ; "), pos = c:IsA("BasePart") and c.Position or nil })
+        table.insert(out, { name = c.Name, inst = c, title = title, up = up, secs = up == false and secs or nil, says = table.concat(says, " ; "), pos = c:IsA("BasePart") and c.Position or nil })
     end
     return out
 end
@@ -5776,7 +5787,7 @@ function Boss.activeIds()
 end
 
 function Boss.swapping()
-    local p, mode = Store.place(), CONFIG.Farm.Mode
+    local p, mode = Store.place(), State.mode()
     local w = p.swap
     if type(w) ~= "table" then return nil end
     local ok = type(w.boss) == "string" and type(w.last) == "string" and type(w.npc) == "string" and type(w.at) == "number" and os.time() - w.at < 2700
@@ -5855,10 +5866,10 @@ end
 
 function Boss.swapStep(root, w)
     Boss.waitAt = os.clock()
-    local mode = CONFIG.Farm.Mode
+    local mode = State.mode()
     local function on()
         Boss.waitAt = os.clock()
-        return Farm.alive() and CONFIG.Farm.Mode == mode and CONFIG.Quest.BossFill and Store.place().swap == w
+        return Farm.alive() and State.mode() == mode and CONFIG.Quest.BossFill and Store.place().swap == w
     end
     local targets = { w.boss }
     for _, form in ipairs(Boss.forms(w.boss)) do table.insert(targets, form) end -- o Elf Leader vivo tambem vale: ele vira o King
@@ -6064,7 +6075,7 @@ function Boss.wait(root, name, targets, on)
             if (root.Position - goal).Magnitude > 12 then Move.to(goal, 5, alive) else Move.stay(); Farm.wait(0.3) end
             return
         end
-        if last and CONFIG.Farm.Mode ~= "Boss" and os.clock() >= Boss.noTake and (Park.bad[last] or 0) <= os.clock() then
+        if last and State.mode() ~= "Boss" and os.clock() >= Boss.noTake and (Park.bad[last] or 0) <= os.clock() then
             if os.clock() - State.repeatAt < 4 then -- acabou de apertar Repetir: a do boss precisa voltar antes de sair
                 State.status = "Esperando " .. name .. " nascer"
                 Move.stay()
@@ -6125,6 +6136,320 @@ function Boss.wait(root, name, targets, on)
     if not place and Farm.fightBack(root) then return end
     Move.stay()
     Farm.wait(0.3)
+end
+
+------------------------------------------------------------------------------------------------
+-- World boss: vai no que estiver vivo, mata, abre o bau e segue para o proximo. Os drops vem do painel de cada boss, no proprio jogo.
+------------------------------------------------------------------------------------------------
+-- WORLD: quem conta como world boss antes de o hub medir. MEDIDO nos relatorios do Pedro, pelo tempo no painel: Galebound Archon 20:43, Shadow
+-- Lord 18:11, Elf Leader 14:45, Demon Bone Boss 06:36 e Valil 04:28; os bosses comuns voltam em menos de 1 minuto. Os outros Archons entram por serem
+-- do mesmo grupo na wiki grimoires-era.wiki/bosses (24/12/2026) ou pelo nome. Boss com contagem acima de SLOW segundos entra sozinho.
+-- WIKI: drops que a mesma pagina da, so para quando o painel ainda nao foi lido. A forma que dropa e a corrompida, o Hollow King.
+local Hunt = { SLOW = 90, rows = {}, rest = {}, bad = {}, kills = {}, log = {}, stats = {}, readAt = -99, scanAt = -math.huge,
+    WORLD = { "Elf Leader", "Galebound Archon", "Stormbound Archon", "Tidebound Archon", "Emberbound Archon", "Stonebound Archon", "Shadow Lord", "Valil", "Demon Bone Boss" },
+    WIKI = { ["Elf Leader"] = { "Dungeon Key", "Relic" } } }
+
+-- Por que um drop e util: a chave da Mana Dungeon, item que da dano nas tabelas do jogo ou, sem elas, peca de equipamento pelo nome. nil: nao e.
+-- A wiki grimoires-era.wiki/armor-and-accessories (24/12/2026) da dano em capa, capuz e colar; o resto da lista e pelo tipo da peca.
+do
+    local GEAR = { cape = true, cloak = true, hood = true, hat = true, helmet = true, helm = true, mask = true, crown = true, necklace = true, amulet = true, pendant = true,
+        ring = true, earring = true, bracelet = true, glove = true, gauntlet = true, boot = true, armor = true, shirt = true, pant = true, robe = true, coat = true,
+        blindfold = true, relic = true, sword = true, blade = true, katana = true, greatsword = true, axe = true, cleaver = true, spear = true, lance = true, scythe = true,
+        dagger = true, bow = true, hammer = true, mace = true, staff = true, wand = true, rifle = true, whip = true, sai = true, grimoire = true }
+    local STUFF = { shard = true, fragment = true, ore = true, ingot = true, bar = true, potion = true, page = true, piece = true, dust = true, essence = true, coal = true }
+    function Hunt.useful(item)
+        local key = Logic.key(item)
+        if Logic.hasWords(item, "Dungeon Key") then return "abre a Mana Dungeon" end
+        local st = Hunt.stats[key]
+        if st and st.damage then return "dá dano (" .. st.damage .. ")" end
+        for w in string.gmatch(key, "%S+") do if STUFF[w] then return nil end end
+        for w in string.gmatch(key, "%S+") do if GEAR[w] then return "equipamento" end end
+        return nil
+    end
+end
+
+-- Campos dos itens nas tabelas que o jogo ja carregou. O formato delas nao foi medido: acha pelo nome do item e guarda todos os campos simples.
+function Hunt.scanItems(names)
+    local want, seen, count = {}, {}, 0
+    for _, n in ipairs(names) do want[Logic.key(n)] = n end
+    local function fields(t, out, prefix, level)
+        for k, v in pairs(t) do
+            local kind = type(v)
+            if kind == "number" or kind == "boolean" or kind == "string" and v ~= "" then table.insert(out, prefix .. tostring(k) .. "=" .. string.sub(tostring(v), 1, 60))
+            elseif kind == "table" and level < 3 and #out < 60 then fields(v, out, prefix .. tostring(k) .. ".", level + 1) end
+        end
+        return out
+    end
+    local function walk(t, level)
+        if seen[t] or level > 6 then return end
+        seen[t] = true
+        for k, v in pairs(t) do
+            count += 1
+            if count % 3000 == 0 then task.wait() end
+            if type(v) == "table" then
+                local name = rawget(v, "Name")
+                local key = type(k) == "string" and want[Logic.key(k)] and Logic.key(k) or type(name) == "string" and want[Logic.key(name)] and Logic.key(name)
+                if key and not (Hunt.stats[key] and Hunt.stats[key].damage) then
+                    local list, damage = fields(v, {}, "", 1), nil
+                    table.sort(list)
+                    for _, f in ipairs(list) do
+                        local low = string.lower(string.match(f, "^(.-)=") or "")
+                        local n = tonumber(string.match(f, "=%D*([%d%.]+)"))
+                        if not damage and n and n > 0 and (string.find(low, "damage", 1, true) or string.find(low, "magic", 1, true) or string.find(low, "strength", 1, true) or string.find(low, "crit", 1, true)) then damage = f end
+                    end
+                    Hunt.stats[key] = { damage = damage, text = string.sub(table.concat(list, " ; "), 1, 240) }
+                end
+                walk(v, level + 1)
+            end
+        end
+    end
+    local ok, list = pcall(function() return getloadedmodules() end)
+    for _, m in ipairs(ok and type(list) == "table" and list or {}) do
+        local n = string.lower(m.Name)
+        for _, w in ipairs({ "item", "weapon", "accessor", "armor", "equip", "gear", "drop", "loot", "relic", "boss" }) do
+            if string.find(n, w, 1, true) then
+                local loaded, value = pcall(require, m)
+                if loaded and type(value) == "table" then walk(value, 1) end
+                break
+            end
+        end
+    end
+end
+
+function Hunt.isWorld(name)
+    if Store.place().slow[name] then return true end
+    for _, w in ipairs(Hunt.WORLD) do if Logic.hasWords(name, w) then return true end end
+    return false
+end
+
+-- Drops que o painel mostra. MEDIDO: Workspace.BossIndicators.Elf Leader.Boss.Frame.Drops tem um Frame por item, com o nome dele ("Dungeon Key").
+function Hunt.drops(panel)
+    local folder, items, says = panel:FindFirstChild("Drops", true), {}, {}
+    for _, f in ipairs(folder and folder:GetChildren() or {}) do
+        if f:IsA("GuiObject") and f.Visible then
+            local name, texts = f.Name, {}
+            for _, t in ipairs(f:GetDescendants()) do if t:IsA("TextLabel") and t.Text ~= "" then table.insert(texts, t.Text) end end
+            if f:IsA("TextLabel") and f.Text ~= "" then table.insert(texts, f.Text) end
+            local generic = string.find(string.lower(name), "^frame%d*$") or string.find(string.lower(name), "^item%d*$") or string.find(string.lower(name), "^drop%d*$") or tonumber(name)
+            if generic then
+                name = nil
+                for _, t in ipairs(texts) do if not name and string.find(t, "%a%a%a") then name = Logic.trim(t) end end
+            end
+            if name and not table.find(items, name) then
+                table.insert(items, name)
+                if #texts > 0 then says[name] = string.sub(table.concat(texts, " "), 1, 40) end
+            end
+        end
+    end
+    return items, says
+end
+
+-- Atualiza a lista a partir dos paineis: quem esta vivo, quanto falta e o que dropa.
+function Hunt.read()
+    if os.clock() - Hunt.readAt < 1 then return Hunt.rows end
+    Hunt.readAt = os.clock()
+    local place, unknown, list = Store.place(), {}, {}
+    local found = {}
+    for _, p in ipairs(Boss.panels()) do
+        found[p.name] = p
+        if p.secs and p.secs > Hunt.SLOW and not place.slow[p.name] then place.slow[p.name] = true; markDirty() end
+    end
+    local names = {}
+    local function add(name) if not table.find(names, name) then table.insert(names, name) end end
+    for name in pairs(found) do if Hunt.isWorld(name) then add(name) end end
+    for name in pairs(place.slow) do if type(name) == "string" then add(name) end end
+    for _, w in ipairs(Hunt.WORLD) do
+        local known = false
+        for _, n in ipairs(names) do known = known or Logic.hasWords(n, w) end
+        if not known then add(w) end
+    end
+    for _, name in ipairs(names) do
+        local r, p = Hunt.rows[name] or { name = name, dropAt = -99 }, found[name]
+        Hunt.rows[name] = r
+        r.seen, r.up, r.secs, r.at = p ~= nil, p and p.up, p and p.secs, os.clock()
+        r.pos, r.title = p and p.pos or r.pos, p and p.title or r.title
+        if p and os.clock() - r.dropAt > 20 then
+            r.dropAt = os.clock()
+            local items, says = Hunt.drops(p.inst)
+            if #items > 0 then
+                r.says = says
+                if table.concat(items, "|") ~= table.concat(place.drops[name] or {}, "|") then place.drops[name] = items; markDirty() end
+            end
+        end
+        r.from = place.drops[name] and "jogo" or "wiki"
+        r.items = place.drops[name] or Hunt.WIKI[name] or {}
+        r.why = {}
+        for _, item in ipairs(r.items) do
+            local why = Hunt.useful(item)
+            if why then table.insert(r.why, item .. ": " .. why) end
+            if Hunt.stats[Logic.key(item)] == nil then table.insert(unknown, item) end
+        end
+        r.on = CONFIG.Farm.World[name]
+        if r.on == nil then r.on = #r.why > 0 end
+        table.insert(list, r)
+    end
+    table.sort(list, function(a, b)
+        if (#a.why > 0) ~= (#b.why > 0) then return #a.why > 0 end
+        return a.name < b.name
+    end)
+    Hunt.list = list
+    if #unknown > 0 and not Hunt.scanning and os.clock() - Hunt.scanAt > 120 and (Hunt.scans or 0) < 4 then
+        Hunt.scanning, Hunt.scanAt, Hunt.scans = true, os.clock(), (Hunt.scans or 0) + 1
+        task.spawn(function()
+            local ok, err = pcall(Hunt.scanItems, unknown)
+            Hunt.scanning = nil
+            if not ok then State.fault("itens do jogo", err) end
+        end)
+    end
+    return Hunt.rows
+end
+
+function Hunt.toggle(name)
+    local r = Hunt.rows[name]
+    CONFIG.Farm.World[name] = not (r and r.on)
+    if r then r.on = CONFIG.Farm.World[name] end
+    Hunt.rest[name], Hunt.bad[name] = nil, nil
+    markDirty()
+end
+
+-- Nomes com que ele aparece no mapa: o do painel, o do titulo ("Valil, The Beast is alive!"), os que o hub ja viu e a outra forma dele.
+function Hunt.targets(r)
+    local list = { r.name }
+    local function add(n) if n and not table.find(list, n) then table.insert(list, n) end end
+    add(r.title)
+    for seen in pairs(Store.place().bosses) do if type(seen) == "string" and Logic.hasWords(seen, r.name) then add(seen) end end
+    for _, form in ipairs(Boss.forms(r.name, true)) do add(form) end
+    return list
+end
+
+-- Uma forma dele acabou de cair e a outra ainda nao apareceu.
+function Hunt.turning(r)
+    local turning, later = false, false
+    for _, form in ipairs(Boss.forms(r.name, true)) do
+        turning = turning or Boss.turning(form)
+        later = later or (Boss.goneAt[Logic.key(form)] or -99) > (Boss.goneAt[Logic.key(Boss.first(form))] or -99)
+    end
+    return turning and not later
+end
+
+function Hunt.left(r) return r.secs and math.max(0, r.secs - (os.clock() - r.at)) end
+function Hunt.spot(r)
+    for _, n in ipairs(Hunt.targets(r)) do
+        local pos = Store.position("mobs", n)
+        if pos then return pos end
+    end
+    return r.pos -- NAO medido: se o painel fica em cima de onde ele nasce
+end
+
+-- O proximo passo: um boss vivo (o que ja estava em andamento, ou o mais perto), ou o lugar do que nasce logo.
+function Hunt.pick(root)
+    Hunt.read()
+    local now, best, wait = os.clock(), nil, nil
+    Hunt.marked = 0
+    for _, r in ipairs(Hunt.list) do
+        if r.on then
+            Hunt.marked += 1
+            if (Hunt.rest[r.name] or -99) <= now then
+                local targets, mob = Hunt.targets(r), nil
+                for _, m in ipairs(World.mobs(targets, root.Position, math.huge)) do
+                    if not mob or m.model:GetAttribute("Boss") == true and mob.model:GetAttribute("Boss") ~= true then mob = m end -- ajudante com o mesmo nome nao conta
+                end
+                local spot = Hunt.spot(r)
+                local dist = mob and mob.dist or spot and (spot - root.Position).Magnitude or 1e6
+                local c = { row = r, targets = targets, mob = mob, spot = spot, dist = dist }
+                c.turning = not mob and dist < 600 and Hunt.turning(r)
+                c.up = not mob and not c.turning and r.up == true and spot ~= nil and (Hunt.bad[r.name] or -99) <= now
+                if mob and (Park.bad[mob.model.Name] or 0) > now then
+                    Hunt.rest[r.name] = Park.bad[mob.model.Name] -- matou o jogador duas vezes
+                elseif mob or c.turning or c.up then
+                    c.rank = c.turning and -2 or Hunt.cur == r.name and -1 or dist
+                    if not best or c.rank < best.rank then best = c end
+                elseif spot and Hunt.left(r) and (not wait or Hunt.left(r) < Hunt.left(wait.row)) then
+                    wait = c
+                end
+            end
+        end
+    end
+    if best then return best end
+    if wait and (not CONFIG.Farm.WorldFill or Hunt.left(wait.row) <= Move.eta(flatDist(wait.spot, root.Position)) + 25) then return wait end
+    return nil
+end
+
+function Hunt.fight(w, on)
+    local r, m = w.row, w.mob
+    local label = m.model.Name
+    local function alive() return on() and m.hum.Health > 0 and m.model.Parent ~= nil end
+    State.status, State.hint = (m.dist > 60 and "World boss: indo até " or "World boss: lutando com ") .. label, nil
+    if m.dist > 25 and not Move.to(m.root.Position, 12, alive) then
+        if alive() then Hunt.rest[r.name] = os.clock() + 10 end
+        return
+    end
+    State.status = "World boss: lutando com " .. label
+    Park.fight = { name = label, at = os.clock() }
+    local started, pos = os.clock(), m.root.Position
+    local result = Combat.fight(m, 300, on)
+    Park.fight.at = os.clock()
+    if result == "abate" then
+        State.kills += 1
+        Hunt.kills[r.name] = (Hunt.kills[r.name] or 0) + 1
+        Farm.loot(pos)
+    elseif result == "tempo" or result == "imune" then
+        Hunt.rest[r.name] = os.clock() + 300 -- nao esta tomando dano
+    end
+    table.insert(Hunt.log, ("%s: %s em %d s"):format(label, result, os.clock() - started))
+    if #Hunt.log > 10 then table.remove(Hunt.log, 1) end
+end
+
+-- Uma volta da caca. Devolve false quando nao ha o que fazer nela e o farm deve seguir com a missao.
+function Hunt.step(root)
+    if CONFIG.Farm.Mode ~= "World" then State.world, Hunt.cur = nil, nil; return false end
+    local w = Hunt.pick(root)
+    if not w then
+        State.world, Hunt.cur = nil, nil
+        if CONFIG.Farm.WorldFill then return false end
+        State.status = "Esperando um world boss nascer"
+        State.hint = Hunt.marked == 0 and "Nenhum world boss marcado. Marque na aba Boss." or nil
+        if not Farm.fightBack(root) then Move.stay(); Farm.wait(0.5) end
+        return true
+    end
+    local r = w.row
+    State.world, Hunt.cur = w.targets, r.name
+    local function on() return Farm.alive() and CONFIG.Farm.Mode == "World" and r.on end
+    if w.mob then Hunt.fight(w, on); return true end
+    State.hint = nil
+    local goal = w.spot and w.spot + Vector3.new(0, 30, 0)
+    if w.turning then
+        State.status = "World boss: esperando a outra forma de " .. r.name
+    else
+        State.status = "World boss: " .. (w.up and "indo até " .. r.name or ("%s nasce em %s"):format(r.name, Logic.formatTime(Hunt.left(r) or 0)))
+        if (root.Position - goal).Magnitude > 12 then
+            Move.to(goal, 8, function() return on() and (Boss.sight(w.targets) or {}).by ~= "mapa" end)
+            return true
+        end
+        if w.up then -- o painel diz vivo e aqui nao tem ninguem
+            r.hereAt = r.hereAt and os.clock() - r.hereAt < 20 and r.hereAt or os.clock()
+            if os.clock() - r.hereAt > 8 then Hunt.bad[r.name], r.hereAt = os.clock() + 120, nil end
+        elseif Hunt.left(r) and Hunt.left(r) <= 0 then -- o tempo acabou e ele nao veio
+            r.zeroAt = r.zeroAt and os.clock() - r.zeroAt < 60 and r.zeroAt or os.clock()
+            if os.clock() - r.zeroAt > 30 then Hunt.rest[r.name], r.zeroAt = os.clock() + 120, nil end
+        end
+    end
+    if not Farm.fightBack(root) then Move.stay(); Farm.wait(0.3) end
+    return true
+end
+
+-- Uma linha para a tela: quem esta vivo dos marcados, ou o proximo a nascer.
+function Hunt.line()
+    local up, soon, n = {}, nil, 0
+    for _, r in ipairs(Hunt.list or {}) do
+        if r.on then
+            n += 1
+            if r.up then table.insert(up, r.name) elseif Hunt.left(r) and (not soon or Hunt.left(r) < Hunt.left(soon)) then soon = r end
+        end
+    end
+    if n == 0 then return "Nenhum marcado ainda." end
+    if #up > 0 then return "Vivo agora: " .. table.concat(up, ", ") end
+    return soon and ("Próximo: %s em %s"):format(soon.name, Logic.formatTime(Hunt.left(soon))) or n .. " marcados, nenhum vivo agora"
 end
 
 ------------------------------------------------------------------------------------------------
@@ -6980,7 +7305,7 @@ Park.HARD = { talk = 400, other = 900, wait = 1200, kill = 1200, defend = 1200 }
 Park.REST = { 300, 600, 1200 }
 
 function Park.enabled()
-    local mode = CONFIG.Farm.Mode
+    local mode = State.mode()
     return CONFIG.Farm.Stuck ~= "Stay" and mode ~= "Mobs" and mode ~= "Boss"
 end
 function Park.on(key)
@@ -6991,7 +7316,7 @@ end
 -- No que o farm esta trabalhando agora: a etapa rastreada ou a missao de matar que o hub le da tela.
 function Park.subject()
     local t, q = State.tracked, State.quest
-    if CONFIG.Farm.Mode == "Current" and t and t.kind ~= "kill" then return t end
+    if State.mode() == "Current" and t and t.kind ~= "kill" then return t end
     if q and not q.done then return { key = "mob " .. Logic.key(q.mob), kind = "kill", text = q.mob, cur = q.cur, max = q.max, mob = q.mob } end
     if t and t.kind == "kill" and t.cur and t.cur >= t.max then return nil end
     return t
@@ -7032,7 +7357,7 @@ function Park.tick()
     local now = os.clock()
     local dt = math.min(now - (Park.at or now), 5)
     Park.at = now
-    local t = State.farming and not State.dungeon and Park.enabled() and Park.subject() or nil
+    local t = State.farming and not State.dungeon and not State.world and Park.enabled() and Park.subject() or nil
     if not t or t.kind == "level" then
         if t or not State.farming then Park.watch = nil end
         return -- painel escondido por uma conversa ou cena
@@ -7128,7 +7453,7 @@ function Park.kill(mob, alive, boss, tail, hint)
 end
 
 function Farm.fill(root, level)
-    local mode, mob, hunt = CONFIG.Farm.Mode, nil, CONFIG.Farm.Stuck == "Boss" and CONFIG.Farm.Boss ~= ""
+    local mode, mob, hunt = State.mode(), nil, CONFIG.Farm.Stuck == "Boss" and CONFIG.Farm.Boss ~= ""
     if hunt then
         for _, m in ipairs(World.mobs(Boss.targets(), root.Position, math.huge)) do
             if not mob or m.model:GetAttribute("Boss") == true and mob.model:GetAttribute("Boss") ~= true then mob = m end
@@ -7146,14 +7471,14 @@ function Farm.fill(root, level)
     local parked = Park.on(key) ~= nil
     local function alive() -- a missao mudou ou voltou a valer: larga o mob
         local t = Park.subject()
-        return Farm.alive() and CONFIG.Farm.Mode == mode and (t == nil or t.key == key) and (boss or not parked or Park.on(key) ~= nil)
+        return Farm.alive() and State.mode() == mode and (t == nil or t.key == key) and (boss or not parked or Park.on(key) ~= nil)
     end
     Park.kill(mob, alive, boss, "")
 end
 
 -- Boss vivo que o jogador aguenta (ate o nivel dele), o de maior nivel primeiro. Cada um so conta de novo depois de Farm.BossEvery minutos.
 function Farm.prey(root, level)
-    local mode, best = CONFIG.Farm.Mode, nil
+    local mode, best = State.mode(), nil
     if not CONFIG.Farm.BossHunt or not level or mode ~= "Auto" and mode ~= "Current" or Quest.escort() then return nil end
     local now, ward = os.clock(), State.ward
     for k, b in pairs(Boss.alive) do
@@ -7168,8 +7493,8 @@ function Farm.prey(root, level)
 end
 
 function Farm.huntBoss(b)
-    local mode = CONFIG.Farm.Mode
-    local function alive() return Farm.alive() and CONFIG.Farm.BossHunt and CONFIG.Farm.Mode == mode end
+    local mode = State.mode()
+    local function alive() return Farm.alive() and CONFIG.Farm.BossHunt and State.mode() == mode end
     State.status, State.hint = "Caçando " .. b.name .. " no caminho", nil
     Boss.rest[b.key] = os.clock() + CONFIG.Farm.BossEvery * 60
     if b.dist > 25 and not Move.to(b.root.Position, 12, alive) then return end
@@ -7224,7 +7549,7 @@ function Farm.search(targets, root)
     end
     State.status = "Procurando " .. id
     local boss = entry and entry.boss
-    local far = CONFIG.Farm.Mode ~= "Mobs" and s.n == 0 and not Store.position("mobs", id) and not World.anchor(id) and Nav.distance()
+    local far = State.mode() ~= "Mobs" and s.n == 0 and not Store.position("mobs", id) and not World.anchor(id) and Nav.distance()
     if far and far > 60 then -- acampamento desconhecido, mas a bussola sabe onde e
         Nav.go(45, function()
             local _, _, r = World.character()
@@ -7470,7 +7795,7 @@ function Foe.fight(alive, foe)
     Foe.list[foe.model] = nil
     if result == "abate" then
         if foe.kind == "mob" then State.kills += 1 end
-        local q = CONFIG.Farm.Mode ~= "Boss" and CONFIG.Farm.Mode ~= "Mobs" and State.quest
+        local q = State.mode() ~= "Boss" and State.mode() ~= "Mobs" and State.quest
         if q and q.source == "contado" and not q.done and World.isNamed(foe.model, { q.mob }) then
             q.cur += 1
             if q.max and q.cur >= q.max then Quest.finish() end
@@ -8201,6 +8526,7 @@ function Farm.step()
     if Foe.due() then Foe.fight(Farm.alive); return end
     if Dungeon.step(root) then return end
     if not Combat.lowHealth(hum) and Farm.bossChest(root) then return end
+    if Hunt.step(root) then return end
     local q = State.quest
     if q and not q.done then -- a missao de NPC em andamento, para saber quando ela ficou para tras
         local a = Quest.inActive(q.mob)
@@ -8241,7 +8567,7 @@ function Farm.step()
     local entry, best = Quest.best(level)
     local subject = Park.subject()
     local action, why = Logic.decide({
-        mode = CONFIG.Farm.Mode, lowHealth = Combat.lowHealth(hum), hasMobs = #targets > 0, quest = State.quest,
+        mode = State.mode(), lowHealth = Combat.lowHealth(hum), hasMobs = #targets > 0, quest = State.quest,
         targetVisible = #targets > 0 and #World.mobs(targets, root.Position, math.huge) > 0,
         bossGone = Boss.gone(State.quest), autoRepeat = CONFIG.Quest.AutoRepeat, now = os.clock(), level = level, entry = entry, best = best, tracked = State.tracked,
         fill = Park.enabled() and level ~= nil, parked = subject ~= nil and Park.on(subject.key) ~= nil, none = Quest.none(),
@@ -8263,11 +8589,11 @@ function Farm.step()
     elseif action == "SEARCH" then
         Farm.search(targets, root)
     elseif action == "WAIT_BOSS" then
-        local q, mode, name = State.quest, CONFIG.Farm.Mode, CONFIG.Farm.Boss
+        local q, mode, name = State.quest, State.mode(), CONFIG.Farm.Boss
         if mode == "Boss" then
             Boss.wait(root, name, targets, function() return Boss.on(name) end)
         else
-            Boss.wait(root, q.mob, targets, function() return State.quest == q and not q.done and CONFIG.Farm.Mode == mode end)
+            Boss.wait(root, q.mob, targets, function() return State.quest == q and not q.done and State.mode() == mode end)
         end
     elseif action == "TRACK" then
         Track.run(State.tracked)
@@ -9095,6 +9421,19 @@ function Farm.report()
             for _, line in ipairs(Dungeon.notes[kind]) do add("  %s: %s", kind, line) end
         end
     end
+    Hunt.readAt = -99
+    Hunt.read()
+    add("World boss: %s | %s | mortos: %s", CONFIG.Farm.Mode == "World" and "ligado" or "desligado", Hunt.line(), next(Hunt.kills) and Logic.dump(Hunt.kills, 2, 200) or "nenhum")
+    for _, r in ipairs(Hunt.list) do
+        local items = {}
+        for _, item in ipairs(r.items) do
+            local st = Hunt.stats[Logic.key(item)]
+            table.insert(items, item .. (r.says and r.says[item] and " '" .. r.says[item] .. "'" or "") .. (st and " {" .. st.text .. "}" or ""))
+        end
+        add("  %s%s | %s | drops (%s): %s | util: %s", r.on and "[x] " or "[ ] ", r.name, not r.seen and "sem painel" or r.up and "vivo" or Hunt.left(r) and "nasce em " .. Logic.formatTime(Hunt.left(r)) or "?",
+            #r.items > 0 and r.from or "nao lidos", string.sub(table.concat(items, ", "), 1, 500), #r.why > 0 and table.concat(r.why, ", ") or "nada")
+    end
+    for _, line in ipairs(Hunt.log) do add("  luta: %s", line) end
     add("Mortes: %d | na posicao atual perde %s da vida por minuto%s", Combat.deaths, sc and (sc.near or 0) > 1 and ("%d%%"):format(Combat.hurt(sc) * 6000) or "?",
         Combat.guard and " | medindo posicoes onde apanhe menos" or "")
     for _, line in ipairs(Combat.deathLog) do add("  morreu: %s", line) end
@@ -9676,11 +10015,12 @@ function UI.build()
     UI.controls.Start = startBtn
 
     local what = card(home, "O que fazer")
-    choice(what, "Modo", { { "Auto", "Por nível" }, { "Current", "Missão atual" }, { "Mobs", "Só mobs" }, { "Boss", "Boss" } }, CONFIG.Farm, "Mode", function() State.quest = nil end)
+    choice(what, "Modo", { { "Auto", "Por nível" }, { "Current", "Missão atual" }, { "Mobs", "Só mobs" }, { "Boss", "Boss" }, { "World", "World boss" } }, CONFIG.Farm, "Mode", function() State.quest = nil end)
     note(what, function()
         return ({ Auto = "Pega a melhor missão para o seu nível, mata os mobs e repete.",
             Current = "Segue a missão rastreada no jogo: conversa, mata, coleta, entrega e faz os minijogos. Se uma etapa travar, farma e volta nela depois.",
             Mobs = "Sem missão: mata os mobs marcados na aba Missões.",
+            World = "Vai nos world bosses marcados na aba Boss." .. (CONFIG.Farm.WorldFill and " Sem nenhum vivo, faz a missão atual." or " Sem nenhum vivo, espera o próximo."),
             Boss = CONFIG.Farm.Boss == "" and "Sem missão: mata só um boss. Escolha qual na aba Boss."
                 or ("Caça %s. Enquanto ele está morto, farma a missão anterior ou mobs do seu nível."):format(CONFIG.Farm.Boss) })[CONFIG.Farm.Mode]
     end)
@@ -9739,6 +10079,50 @@ function UI.build()
 
     ---------------- Boss ----------------
     local bossTab = tab("Boss")
+    local world = card(bossTab, "World boss")
+    note(world, Hunt.line, C.gold)
+    local function raiding() return State.farming and CONFIG.Farm.Mode == "World" end
+    local raid = action(world, "Caçar world boss", function()
+        if raiding() then Farm.set(false); return end
+        CONFIG.Farm.Mode, State.quest = "World", nil
+        markDirty()
+        Farm.set(true)
+    end)
+    watch(raiding, function(on)
+        raid.Text = on and "PARAR" or "CAÇAR WORLD BOSS"
+        anim(raid, { BackgroundColor3 = on and C.danger or C.accent })
+    end)
+    toggle(world, "Fazer a missão na espera", "Sem nenhum vivo: missão atual, e volta quando um nascer", CONFIG.Farm, "WorldFill")
+    for i = 1, 14 do
+        local r = row(world, 40)
+        local b = textButton(r, "", 12, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.item })
+        round(b, 8)
+        local dot = frame(b, { Size = UDim2.fromOffset(8, 8), Position = UDim2.fromOffset(10, 9), BackgroundColor3 = C.dim })
+        round(dot, 4)
+        local name = label(b, "", 12, C.text, MEDIUM, { Size = UDim2.new(0.66, -28, 0, 18), Position = UDim2.fromOffset(28, 3), TextTruncate = Enum.TextTruncate.AtEnd })
+        local info = label(b, "", 11, C.dim, REGULAR, { Size = UDim2.new(0.34, -10, 0, 18), Position = UDim2.new(0.66, 0, 0, 3), TextXAlignment = Enum.TextXAlignment.Right })
+        local drops = label(b, "", 11, C.dim, REGULAR, { Size = UDim2.new(1, -38, 0, 14), Position = UDim2.fromOffset(28, 22), TextTruncate = Enum.TextTruncate.AtEnd })
+        local function it() return Hunt.list and Hunt.list[i] end
+        connect(b.MouseButton1Click, function() if it() then Hunt.toggle(it().name) end end)
+        watch(function() return it() ~= nil end, function(on) r.Visible = on end)
+        watch(function() return it() and it().name or "" end, function(v) name.Text = v end)
+        watch(function() return it() ~= nil and it().up == true end, function(on) dot.BackgroundColor3 = on and C.good or C.dim end)
+        watch(function()
+            local x = it()
+            return not x and "" or x.up and "vivo" or Hunt.left(x) and Logic.formatTime(Hunt.left(x)) or "-"
+        end, function(v) info.Text = v end)
+        watch(function()
+            local x = it()
+            if not x then return "" end
+            return #x.items == 0 and "drops ainda não lidos" or table.concat(x.items, ", ") .. (x.from == "wiki" and "  (wiki)" or "")
+        end, function(v) drops.Text = v end)
+        watch(function() return it() ~= nil and it().on end, function(on)
+            anim(b, { BackgroundColor3 = on and C.accent or C.item })
+            info.TextColor3, drops.TextColor3 = on and WHITE or C.dim, on and WHITE or C.dim
+        end)
+        UI.controls["world/" .. i] = b
+    end
+    note(world, function() return "Roxo: marcado. Já vem marcado quem dropa a chave da dungeon ou equipamento. Toque para mudar. Os drops saem do painel do jogo." end)
     local hunt = card(bossTab, "Matar só um boss")
     note(hunt, function()
         local name = CONFIG.Farm.Boss
@@ -9950,6 +10334,11 @@ function UI.build()
     watch(function() return State.status end, function(v) statusText.Text = v end)
     watch(function() return Logic.formatTime(Farm.elapsed()) end, function(v) timeText.Text = v end)
     local function missionLine()
+        if CONFIG.Farm.Mode == "World" and (Hunt.cur or not CONFIG.Farm.WorldFill or not State.farming) then
+            local n = 0
+            for _, k in pairs(Hunt.kills) do n += k end
+            return Hunt.line(), "×" .. n, 0
+        end
         if CONFIG.Farm.Mode == "Boss" then
             local name = CONFIG.Farm.Boss
             if name == "" then return "Nenhum boss escolhido", "", 0 end
@@ -10034,6 +10423,7 @@ every(0.15, "minijogo", Act.tick)
 every(1, "etapa", Park.tick)
 every(0.5, "mapa", World.learn)
 every(1, "boss", Boss.learn)
+every(1, "world boss", Hunt.read)
 every(0.5, "vida", Combat.watch)
 every(0.15, "revide", Foe.poll)
 every(0.5, "esp", Esp.tick)
@@ -10080,7 +10470,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, ROUTE = ROUTE },
+    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end
