@@ -154,9 +154,11 @@
       aberto, e o hub ainda voou para a dungeon por 4 segundos. O jogador tem DungeonPhase ("Treasure" no fim) e DungeonWave (6). Drops: os paineis trazem a
       chance e o nome ("1% Rose"), e as tabelas do jogo dao Stats.Damage, Stats.Magic e Stats.SkillDamage nos acessorios, Damage e Strength nas roupas e
       Type=Material nos materiais. A v41 marcava quase todo boss: contava o icone MagicIcon como dano e material como equipamento.
+    v43: o relatorio mostra os itens do jogador (Farm.bag), so leitura. MEDIDO: o atributo Inventory do jogador e uma lista de tabelas com Amount e HotbarSlot. NAO medido:
+      o campo que da o nome do item, o que marca o equipado, e os atributos de raca, linhagem e grimorio; o relatorio traz um item cru para acertar isso.
 ]]
 
-local VERSION = 42
+local VERSION = 43
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -6169,19 +6171,34 @@ function Hunt.useful(item)
     return st and st.power
 end
 
--- Junta o que as tabelas dizem do item: o que ele da acima do corte (power) e um resumo para o relatorio (text).
-function Hunt.weigh(st)
-    local gives, short, material = {}, {}, st.has["Type=Material"] or st.has["NonEquippable=true"]
+-- Atributos que um item da. MEDIDO na v41: acessorio traz em Stats; roupa traz soltos (Damage, Strength, Health, Mana, HealthRegen, ManaRegen, LifeSteal).
+Hunt.GIVES = { "Damage", "Magic", "SkillDamage", "MagicDamage", "CritDamage", "CritChance", "Strength", "Health", "Mana", "LifeSteal", "HealthRegen", "ManaRegen", "Defense", "Agility" }
+
+-- Junta o que as tabelas dizem do item: cada atributo (nums), o espaco em que se veste (slot), o que passa do corte (power) e um resumo para o relatorio (text).
+function Hunt.weigh(st, item)
+    local gives, short, info, material = {}, {}, {}, st.has["Type=Material"] or st.has["NonEquippable=true"]
+    st.nums = {}
     for f in pairs(st.has) do
         local path, value = string.match(f, "^(.-)=(.*)$")
-        local name = string.match(path or "", "([^%.]+)$") or ""
-        local p, n = Hunt.POWER[string.lower(name)], tonumber(value)
-        if p and n and n >= p[1] and not material then table.insert(gives, ("+%s de %s"):format(value, p[2])) end
-        if n and (p or string.sub(path, 1, 6) == "Stats." or name == "Strength") or name == "Rarity" or name == "Type" or name == "AccessoryType" then table.insert(short, name .. "=" .. value) end
+        local name, n = string.match(path or "", "^Stats%.([^%.]+)$"), tonumber(value)
+        if not name and table.find(Hunt.GIVES, path) then name = path end
+        if name and n and n ~= 0 then st.nums[name] = n end
+        if path == "Rarity" or path == "Type" or path == "AccessoryType" then info[path] = value end
     end
+    for name, n in pairs(st.nums) do
+        local p = Hunt.POWER[string.lower(name)]
+        if p and n >= p[1] and not material then table.insert(gives, ("+%s de %s"):format(tostring(n), p[2])) end
+        table.insert(short, name .. "=" .. tostring(n))
+    end
+    for name, value in pairs(info) do table.insert(short, name .. "=" .. value) end
     table.sort(gives)
     table.sort(short)
-    st.power, st.text = #gives > 0 and table.concat(gives, " e ") or nil, string.sub(table.concat(short, " "), 1, 110)
+    st.power, st.text = #gives > 0 and table.concat(gives, " e ") or nil, string.sub(table.concat(short, " "), 1, 130)
+    st.slot = info.AccessoryType
+    if not st.slot and next(st.nums) and not material then -- roupa nao traz o espaco nas tabelas vistas: vale a ultima palavra do nome
+        local last = string.match(Logic.key(item), "(%S+)$")
+        st.slot = (last == "pants" and "Calça") or (last == "shirt" or last == "vest" or last == "coat") and "Camisa" or info.Type or "sem espaço nas tabelas"
+    end
 end
 
 -- Campos dos itens nas tabelas que o jogo ja carregou. O formato delas nao foi medido: acha pelo nome do item e guarda todos os campos simples.
@@ -6209,7 +6226,7 @@ function Hunt.scanItems(names)
                     local st = Hunt.stats[key] or { has = {} } -- o mesmo item pode estar em mais de uma tabela
                     Hunt.stats[key] = st
                     for _, f in ipairs(fields(v, {}, "", 1)) do st.has[f] = true end
-                    Hunt.weigh(st)
+                    Hunt.weigh(st, want[key])
                 end
                 walk(v, level + 1)
             end
@@ -9474,6 +9491,115 @@ end
 
 -- Tudo que falta medir no jogo, em texto. O mais importante vem primeiro, porque o chat corta mensagens longas: a area de
 -- transferencia leva ate 12 mil letras e o arquivo leva tudo.
+-- Os itens do jogador, para o relatorio. Devolve a lista de linhas. O nome do campo de cada coisa nao foi medido, entao procura os provaveis e mostra o resto como veio.
+function Farm.bag()
+    local out, raw = {}, LocalPlayer:GetAttribute("Inventory")
+    local me, worn = {}, {}
+    local function wears(v) -- todo texto dentro de um atributo de equipado
+        if type(v) == "table" then for _, x in pairs(v) do wears(x) end elseif type(v) == "string" and #v > 2 then worn[v] = true end
+    end
+    for k, v in pairs(LocalPlayer:GetAttributes()) do
+        local low = string.lower(k)
+        if v ~= false and v ~= 0 and v ~= "" and not string.find(low, "spin", 1, true) and not string.find(low, "enabled", 1, true) then
+            for _, w in ipairs({ "race", "lineage", "grimoire", "clan", "spirit", "demon", "equip", "accessor", "weapon", "armor", "outfit" }) do
+                if string.find(low, w, 1, true) then
+                    local t = Logic.unpack(v)
+                    if w ~= "race" and w ~= "lineage" and w ~= "clan" and not string.find(low, "title", 1, true) then wears(t ~= nil and t or v) end
+                    table.insert(me, k .. "=" .. string.sub(type(t) == "table" and Logic.dump(t, 3, 160) or tostring(t ~= nil and t or v), 1, 160))
+                    break
+                end
+            end
+        end
+    end
+    table.sort(me)
+    table.insert(out, "  personagem: " .. (#me > 0 and string.sub(table.concat(me, " | "), 1, 1400) or "nenhum atributo com raca, linhagem, grimorio ou equipado no nome"))
+    local list = Logic.unpack(raw or "")
+    if type(list) ~= "table" then
+        table.insert(out, "  nao li a mochila: " .. string.sub(tostring(raw), 1, 300))
+        return out
+    end
+    local items, missing, sample = {}, {}, nil
+    for k, v in pairs(list) do
+        local it = { n = 1, more = {} }
+        if type(v) == "table" then
+            sample = sample or v
+            for _, f in ipairs({ "Name", "ItemName", "Item", "Id", "ID", "ItemId", "DisplayName", "Key" }) do it.name = it.name or type(v[f]) == "string" and v[f] ~= "" and v[f] or nil end
+            for f, x in pairs(v) do
+                if f == "Amount" then it.n = x
+                elseif x == true and string.find(string.lower(tostring(f)), "equip", 1, true) then it.on = true
+                elseif x ~= it.name and x ~= false and x ~= "" then table.insert(it.more, tostring(f) .. "=" .. (type(x) == "table" and Logic.dump(x, 2, 60) or string.sub(tostring(x), 1, 40))) end
+            end
+            table.sort(it.more)
+        elseif type(k) == "string" then
+            it.n = v
+        end
+        it.name = it.name or type(k) == "string" and k or "(sem nome)"
+        if worn[it.name] then it.on, worn[it.name] = true, nil end
+        if Hunt.stats[Logic.key(it.name)] == nil and not table.find(missing, it.name) then table.insert(missing, it.name) end
+        table.insert(items, it)
+    end
+    local count = #items
+    for n in pairs(worn) do if Hunt.stats[Logic.key(n)] == nil then table.insert(missing, n) end end
+    if #missing > 0 and not Hunt.scanning then
+        local ok, err = pcall(Hunt.scanItems, missing)
+        if not ok then State.fault("itens da mochila", err) end
+        for _, n in ipairs(missing) do Hunt.stats[Logic.key(n)] = Hunt.stats[Logic.key(n)] or { has = {}, nums = {}, text = "" } end
+    end
+    for n in pairs(worn) do -- equipado que nao esta na lista da mochila
+        local st = Hunt.stats[Logic.key(n)]
+        if st and next(st.has) then table.insert(items, { name = n, n = 1, more = {}, on = true }) end
+    end
+    -- primeiro o equipado, depois o que da atributo, depois o resto
+    local function gives(it)
+        local st = Hunt.stats[Logic.key(it.name)]
+        return st ~= nil and st.nums ~= nil and next(st.nums) ~= nil
+    end
+    table.sort(items, function(a, b)
+        if (a.on == true) ~= (b.on == true) then return a.on == true end
+        if gives(a) ~= gives(b) then return gives(a) == true end
+        return a.name < b.name
+    end)
+    table.insert(out, ("  mochila: %d item(ns) diferentes"):format(count))
+    -- por espaco, o maior de cada atributo. Sem nota unica: NAO foi medido se Damage e porcentagem ou valor fixo, nem quanto Magic vale perto dele
+    local slots, order = {}, {}
+    for _, it in ipairs(items) do
+        local st = gives(it) and Hunt.stats[Logic.key(it.name)]
+        if st and st.slot then
+            if not slots[st.slot] then slots[st.slot] = { best = {} }; table.insert(order, st.slot) end
+            local s = slots[st.slot]
+            if it.on then s.on = (s.on and s.on .. " + " or "") .. it.name .. " {" .. st.text .. "}" end
+            for name, n in pairs(st.nums) do if not s.best[name] or n > s.best[name].n or n == s.best[name].n and it.on then s.best[name] = { n = n, item = it.name, on = it.on } end end
+        end
+    end
+    table.sort(order)
+    table.insert(out, "  melhor por espaco:" .. (#order == 0 and " nenhum item com numero nas tabelas" or ""))
+    for _, slot in ipairs(order) do
+        local s, parts = slots[slot], {}
+        for _, name in ipairs(Hunt.GIVES) do
+            local b = s.best[name]
+            if b and #parts < 7 then table.insert(parts, ("mais %s: %s (%s)%s"):format(name, b.item, tostring(b.n), b.on and " ja equipado" or "")) end
+        end
+        table.insert(out, ("    %s | equipado: %s | %s"):format(slot, s.on or "nao identificado", table.concat(parts, " ; ")))
+    end
+    if sample then table.insert(out, "  um item cru: " .. Logic.dump(sample, 3, 260)) end
+    local rest, size = {}, 0
+    for _, it in ipairs(items) do
+        local st = Hunt.stats[Logic.key(it.name)]
+        local text = it.name .. (tonumber(it.n) ~= 1 and " x" .. tostring(it.n) or "")
+        if it.on or gives(it) then
+            local line = ("  %s%s%s%s"):format(it.on and "[equipado] " or "", text, st and st.text ~= "" and " {" .. st.text .. "}" or "", #it.more > 0 and " " .. string.sub(table.concat(it.more, " "), 1, 90) or "")
+            size += #line
+            if size < 2600 then table.insert(out, line) end
+        else
+            table.insert(rest, text)
+        end
+    end
+    if size >= 2600 then table.insert(out, "  (a lista continua em GrimoiresHub/mochila.txt)") end
+    if #rest > 0 then table.insert(out, "  outros: " .. string.sub(table.concat(rest, ", "), 1, 1500)) end
+    if Store.available then pcall(writefile, Store.dir .. "/mochila.txt", Logic.dump(list, 6, 200000)) end
+    return out
+end
+
 function Farm.report()
     local out = {}
     local function add(...) table.insert(out, string.format(...)) end
@@ -9508,6 +9634,9 @@ function Farm.report()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
     add("Nivel: %s (%s) | modo %s | voo %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
+    table.insert(out, "Seus itens:")
+    local ok, bag = pcall(Farm.bag)
+    for _, line in ipairs(ok and bag or { "  erro ao ler: " .. tostring(bag) }) do table.insert(out, line) end
     add("Voo: vassoura %s | ja montou %s | montada agora %s | velocidade script %d | puxoes %d (%d em luta) | saltos de skill %d",
         CONFIG.Move.UseBroom and "ligada" or "desligada", Broom.ok == true and "sim" or Broom.ok == false and "nao" or "?",
         Broom.state() == true and "sim" or "nao", CONFIG.Move.FlySpeed * Move.slow, Move.pullCount, Move.pullFight, Move.dashes)
@@ -9595,7 +9724,7 @@ function Farm.report()
         tostring(CONFIG.Prize.Auto), Prize.number("SeasonClaimable"), Prize.number("AchievementsReady"), Prize.got, Prize.number("DoubleExp"), Prize.number("Points"),
         tostring(LocalPlayer:GetAttribute("AutoPassOn")), tostring(LocalPlayer:GetAttribute("AutoPassSplit")))
     section("Recompensas: o que o hub apertou", Prize.log, 10)
-    section("Botoes de pegar recompensa", Prize.describe(), 12)
+    section("Botoes de pegar recompensa", Prize.describe(), 5)
     add("Missoes diarias e semanais: %s", Logic.dump(Logic.unpack(LocalPlayer:GetAttribute("Missions") or ""), 5, 900))
     section("Pedidos do jogo com nome de recompensa, ponto, titulo ou masmorra", Prize.remotes(), 30)
     section("Objetos com Dungeon no nome", Prize.dungeons(), 10)
@@ -9716,7 +9845,7 @@ function Farm.report()
             table.insert(levels, ("%s = %s"):format(d:GetFullName(), tostring(d.Value)))
         end
     end
-    section("Itens na mochila", tools, 40)
+    section("Ferramentas (Tool) com o jogador", tools, 40)
     section("Escolhas do dialogo", choices, 20)
     section("Missoes, contadores e niveis na tela", texts, 40)
     section("Prompts a menos de 300 st", prompts, 40)

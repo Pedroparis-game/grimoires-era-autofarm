@@ -115,6 +115,26 @@ moduleData[items] = { ["Torn Black Cloak"] = { AccessoryType = "Back", Rarity = 
 moduleData[clothes] = { Felis = { HealthRegen = 48, Mana = 190 }, ["Drifter Ice Pants"] = { Damage = 1, Health = 260 }, ["Furtrim Crimson Vest"] = { Damage = 3, Health = 160, Strength = 35 } }
 moduleData[recipes] = { GrimoireTorn_Fire = { Key = "Fire", MagicIcon = "rbxassetid://96676941555314" }, GrimoireTorn_Blade = { Key = "Blade", MagicIcon = "rbxassetid://94744051253919" }, Rose = { Chance = 1 } }
 
+-- a mochila: Amount e HotbarSlot MEDIDOS; Name, o atributo de equipado e o de raca sao inventados
+moduleData[items]["Thief Mask"] = { AccessoryType = "Hat", Rarity = "Mythic", SellValue = 150, Stats = { Damage = 6 } }
+moduleData[items]["Iron Ore"] = { Type = "Material", Rarity = "Common" }
+local function pack(v)
+    local function esc(x) return (string.gsub(x, "[\\:|;=]", "\\%0")) end
+    if type(v) ~= "table" then return (type(v) == "number" and "N:" or type(v) == "boolean" and "B:" or "S:") .. tostring(v) end
+    local out = {}
+    if #v > 0 then
+        for _, x in ipairs(v) do table.insert(out, esc(pack(x))) end
+        return "A:" .. table.concat(out, "|")
+    end
+    for k, x in pairs(v) do table.insert(out, esc(pack(k)) .. "=" .. esc(pack(x))) end
+    return "T:" .. table.concat(out, ";")
+end
+LocalPlayer:SetAttribute("Inventory", pack({ { Name = "Iron Ore", Amount = 825, HotbarSlot = 4 }, { Name = "Rose", Amount = 1 }, { Name = "Torn Black Cloak", Amount = 1, Level = 3 },
+    { Name = "Furtrim Crimson Vest", Amount = 2 }, { Name = "Mystery Thing", Amount = 1 } }))
+LocalPlayer:SetAttribute("EquippedAccessories", pack({ Hat = "Thief Mask" }))
+LocalPlayer:SetAttribute("Race", "Elf")
+LocalPlayer:SetAttribute("RaceSpins", 12)
+
 SCRIPT()
 runSim(4)
 local H = genv.__GrimoiresHub
@@ -242,6 +262,15 @@ check("nenhum marcado: avisa", string.find(tostring(S.hint), "Nenhum world boss 
 -- 10) relatorio, parar e trocar de modo
 local rep = H.Report()
 check("relatorio lista os drops", string.find(rep, "Shadow Lord", 1, true) ~= nil and string.find(rep, "1.5% Torn Black Cloak {AccessoryType=Back Damage=7 Rarity=Mythic}", 1, true) ~= nil and string.find(rep, "drops (jogo)", 1, true) ~= nil, string.sub(rep, 1, 200))
+local bag = string.match(rep, "Seus itens:.-\nVoo") or ""
+local function has(t) return string.find(bag, t, 1, true) ~= nil end
+check("relatorio: os itens, quantos e o que cada um da", has("5 item(ns)") and has("Furtrim Crimson Vest x2 {Damage=3 Health=160 Strength=35}") and has("Torn Black Cloak {AccessoryType=Back Damage=7 Rarity=Mythic} Level=3")
+    and has("Iron Ore x825") and has("Mystery Thing"), bag)
+check("o equipado e o melhor de cada espaco, sem juntar atributos", has("Hat | equipado: Thief Mask {AccessoryType=Hat Damage=6 Rarity=Mythic} | mais Damage: Thief Mask (6) ja equipado ; mais Magic: Rose (90)")
+    and has("Camisa | equipado: nao identificado | mais Damage: Furtrim Crimson Vest (3)"), bag)
+check("raca aparece e giro nao", has("Race=Elf") and not has("RaceSpins"), bag)
+LocalPlayer:SetAttribute("Inventory", "X:estranho")
+check("mochila em outro formato: mostra o texto cru", string.find(H.Report(), "nao li a mochila: X:estranho", 1, true) ~= nil)
 press(U.controls["Caçar world boss"])
 check("botao para o farm", not S.farming and U.controls["Caçar world boss"].Text == "CAÇAR WORLD BOSS")
 C.Farm.Mode = "Current"
