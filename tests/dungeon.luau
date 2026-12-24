@@ -16,7 +16,8 @@ LocalPlayer:SetAttribute("PlayerLevel", 2370)
 
 -- salas grandes e longe uma da outra, com pecas em varios andares: foi assim que a v36 juntou 1500 pontos de piso e nao saiu da primeira
 local AT = Vector3.new(5000, 0, 5000)
-local HALL = Vector3.new(300, 0, -300) -- a sala dos baus
+local HALL = Vector3.new(1200, 0, 600) -- a sala dos baus, depois da do boss
+local SIDE = Vector3.new(600, 40, -250) -- um corredor fora do caminho
 local ROOMS = { Vector3.new(0, 0, 0), Vector3.new(300, 0, 0), Vector3.new(300, 0, 300), Vector3.new(600, 0, 300), Vector3.new(600, 0, 600), Vector3.new(900, 0, 600) }
 local NAMES_ = { "01_Sala3", "02_Sala1", "03_Sala2", "04_Sala1", "05_Sala3", "06_Boss" }
 local screen = Instance.new("ScreenGui")
@@ -67,6 +68,9 @@ local function dungeon(o)
     -- Tres lugares de bau no fim. INVENTADO: onde fica a sala, o objeto de cada bau e o texto da contagem do tesouro.
     D.spots = holder("Folder", "Chests", D.folder)
     for n = -1, 1 do piece(D.spots, "Spot", AT + HALL + Vector3.new(n * 20, 0, 0), Vector3.new(4, 1, 4)) end
+    for i = 1, 3 do piece(D.spots, "Spot", AT + ROOMS[i] + Vector3.new(-50, 0, -50), Vector3.new(4, 1, 4)) end -- lugares de bau nas salas
+    D.side = holder("Folder", "Tuneis", D.rooms)
+    for x = 0, 600, 60 do piece(D.side, "Chao", AT + Vector3.new(x, 40, -250), Vector3.new(60, 2, 12)) end
     title.Name, count.Text, board.Visible = o.map and "Outro" or "Rotulo_Salas", "0/6", true
     clock.Text, count.Visible, D.boxes, D.got, D.pressed = "TIME LEFT", true, {}, {}, 0
     LocalPlayer:SetAttribute("DungeonTimer", 1786)
@@ -82,7 +86,7 @@ local function out()
 end
 local function scroll()
     local s = D.o.scroll
-    local p = newPart("Support", AT + ROOMS[s.room] + Vector3.new(70, 1.5, -60), D.folder)
+    local p = newPart("Support", AT + (s.side and SIDE or ROOMS[s.room] + Vector3.new(70, 1.5, -60)), D.folder)
     local prompt = Instance.new("ProximityPrompt")
     prompt.ObjectText, prompt.ActionText, prompt.HoldDuration = s.name or "Gnome Scroll", s.action or "Take", s.hold or 0
     prompt.Parent = p
@@ -139,7 +143,8 @@ service("RunService").Heartbeat:Connect(function(dt)
         if not D.woke[i] and d < 90 and D.cleared >= i - 1 then
             D.woke[i] = 3
             for n = 1, 3 do
-                local m = W.spawnMob(D.o.mob or "Bandit Mage", AT + r + Vector3.new(n * 9 - 18, 3, 15), 40)
+                local m = W.spawnMob(i == 6 and n == 3 and "Bandit Chief" or D.o.mob or "Bandit Mage", AT + r + Vector3.new(n * 9 - 18, 3, 15), D.o.weak and 10 or 40)
+                if i == 6 and n == 3 then m:SetAttribute("Boss", true) end
                 D.mobs[m] = i
             end
             LocalPlayer:SetAttribute("DungeonEnemies", 3)
@@ -167,7 +172,8 @@ service("RunService").Heartbeat:Connect(function(dt)
         for n, label in ipairs(D.o.chests or {}) do box(AT + HALL + Vector3.new((n - 2) * 20, 2, 0), D.o.inMap and mapChests or D.spots, label, D.o) end
     end
     local s = D.o.scroll
-    if s and not D.prompt and D.loaded[s.room] and D.cleared >= (s.at or 0) then scroll() end
+    if s and s.side and not D.prompt and (AT + SIDE - me.Position).Magnitude < 160 then scroll() end -- so carrega de perto
+    if s and not s.side and not D.prompt and D.loaded[s.room] and D.cleared >= (s.at or 0) then scroll() end
 end)
 W.damage = function(m)
     local d = W.mobs[m]
@@ -280,6 +286,17 @@ for _, o in ipairs({ { inMap = true, stay = true, chests = { "Bau", "sem nome" }
     runSim(30)
     check("e nao fica apertando bau aberto", #D.got == 1 and D.pressed - n <= 12 and D.voids == 0, D.pressed .. " " .. n .. " " .. log())
 end
+
+-- 1c) o pergaminho num corredor que so carrega de perto; NPCs que morrem num golpe, sem posicao de combate escolhida ainda
+C.Combat.Best, T.Combat.id = "", nil
+table.clear(T.Combat.log)
+start({ weak = true, chests = { "Tester" }, scroll = { side = true, name = "Salamander Scroll" } })
+T.Farm.set(true)
+ok, took = until_(400, function() return #D.taken > 0 end)
+check("procura o pergaminho nos corredores depois das salas", ok and D.cleared == 6 and SIM.time - D.ended < 140, ("%.0f s | "):format(took) .. log())
+check("e ja tinha aberto o bau dele", #D.got == 1 and D.got[1].name == "Tester", log())
+check("golpe que mata conta para a posicao", string.find(table.concat(T.Combat.log, " ; "), " 0 acertos", 1, true) == nil, table.concat(T.Combat.log, " ; "))
+check("o boss de la nao muda o lugar do boss do mapa", T.Store.position("mobs", "Bandit Chief") == nil, tostring(T.Store.position("mobs", "Bandit Chief")))
 
 -- 2) a vassoura nao monta la dentro: o voo do script faz o caminho todo; e o pergaminho nasce depois, numa sala que ele ja limpou
 start({ noBroom = true, scroll = { room = 1, name = "Undine Scroll", at = 5, deaf = true } })
