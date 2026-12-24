@@ -320,6 +320,19 @@ ok = until_(300, function() return D.cleared == 6 end)
 check("e limpa as seis", ok and D.voids == 0, log())
 text = H.Report()
 check("relatorio: o que a procura achou", string.find(text, "procura: terminou | passada: StreamingEnabled nil, ", 1, true) ~= nil, string.match(text, "Mana Dungeon: .-\nMortes"))
+-- 1e) relatorio da v41: farm desligado, ele aperta "Ja estou na dungeon"; e, aberto o bau dele, o jogo leva ele para fora
+start({ scroll = { room = 5 }, chests = { "Tester" } })
+Dg.toggle()
+ok, took = until_(150, function() return #D.taken > 0 end)
+check("comecou pelo botao: tambem procura antes de lutar", ok and D.kills == 0, ("%.0f s | "):format(took) .. log())
+ok = until_(300, function() return #D.got > 0 end)
+D.folder.Name = "Longe"
+root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
+W.hover = false
+D.over = true
+runSim(1.5)
+check("levado para fora: larga a dungeon na hora e nao voa de volta", ok and S.dungeon == nil and root().Position.Magnitude < 60 and string.find(Dg.log[1] or "", "depois do bau do fim", 1, true) ~= nil, tostring(root().Position) .. " " .. log())
+D.folder:Destroy()
 workspace.StreamingEnabled = false
 start({ scroll = { room = 3, at = 2 } })
 T.Farm.set(true)

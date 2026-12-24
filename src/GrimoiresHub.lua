@@ -149,9 +149,14 @@
     v41: pedido do Pedro: na Mana Dungeon, ver se tem o pergaminho antes de matar os NPCs e ir direto nele. O hub passa por todas as salas e corredores sem lutar;
       achou, pega; nao achou, volta para a primeira sala e segue como antes, ainda de olho. NAO medido: se o jogo carrega as salas todas na entrada, se o
       pergaminho ja existe nessa hora ou nasce depois, e se os NPCs das salas acordam com essa passada. O relatorio diz os tres (linha "procura").
+    v42: MEDIDO no relatorio da v41 (24/12/2026): 6/6 salas, 37 NPCs e 3 baus, com o TreasureChest dele (atributo Owner com o numero do jogador). A procura antes da
+      luta nao rodou: ela ficava desligada quando a dungeon comecava pelo botao. Depois de abrir o bau dele nenhum corredor foi visitado e ele ja estava no mapa
+      aberto, e o hub ainda voou para a dungeon por 4 segundos. O jogador tem DungeonPhase ("Treasure" no fim) e DungeonWave (6). Drops: os paineis trazem a
+      chance e o nome ("1% Rose"), e as tabelas do jogo dao Stats.Damage, Stats.Magic e Stats.SkillDamage nos acessorios, Damage e Strength nas roupas e
+      Type=Material nos materiais. A v41 marcava quase todo boss: contava o icone MagicIcon como dano e material como equipamento.
 ]]
 
-local VERSION = 41
+local VERSION = 42
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -6153,23 +6158,30 @@ local Hunt = { SLOW = 90, rows = {}, rest = {}, bad = {}, kills = {}, log = {}, 
     WORLD = { "Elf Leader", "Galebound Archon", "Stormbound Archon", "Tidebound Archon", "Emberbound Archon", "Stonebound Archon", "Shadow Lord", "Valil", "Demon Bone Boss" },
     WIKI = { ["Elf Leader"] = { "Dungeon Key", "Relic" } } }
 
--- Por que um drop e util: a chave da Mana Dungeon, item que da dano nas tabelas do jogo ou, sem elas, peca de equipamento pelo nome. nil: nao e.
--- A wiki grimoires-era.wiki/armor-and-accessories (24/12/2026) da dano em capa, capuz e colar; o resto da lista e pelo tipo da peca.
-do
-    local GEAR = { cape = true, cloak = true, hood = true, hat = true, helmet = true, helm = true, mask = true, crown = true, necklace = true, amulet = true, pendant = true,
-        ring = true, earring = true, bracelet = true, glove = true, gauntlet = true, boot = true, armor = true, shirt = true, pant = true, robe = true, coat = true,
-        blindfold = true, relic = true, sword = true, blade = true, katana = true, greatsword = true, axe = true, cleaver = true, spear = true, lance = true, scythe = true,
-        dagger = true, bow = true, hammer = true, mace = true, staff = true, wand = true, rifle = true, whip = true, sai = true, grimoire = true }
-    local STUFF = { shard = true, fragment = true, ore = true, ingot = true, bar = true, potion = true, page = true, piece = true, dust = true, essence = true, coal = true }
-    function Hunt.useful(item)
-        local key = Logic.key(item)
-        if Logic.hasWords(item, "Dungeon Key") then return "abre a Mana Dungeon" end
-        local st = Hunt.stats[key]
-        if st and st.damage then return "dá dano (" .. st.damage .. ")" end
-        for w in string.gmatch(key, "%S+") do if STUFF[w] then return nil end end
-        for w in string.gmatch(key, "%S+") do if GEAR[w] then return "equipamento" end end
-        return nil
+-- Quanto um item tem que dar para o boss ja vir marcado, por campo. MEDIDO na v41: Rose Magic=90, Torn Black Cloak Damage=7, Thief Mask Damage=6 e Cursed Skull
+-- SkillDamage=2.5; as roupas dos Archons dao Damage de 1 a 3 e a Wrist Chains 2, e ficam de fora. Os cortes sao escolha do hub, e os campos de critico nao foram vistos.
+Hunt.POWER = { damage = { 4, "dano" }, magicdamage = { 4, "dano mágico" }, skilldamage = { 2, "dano de skill" }, magic = { 50, "magia" }, critdamage = { 4, "dano crítico" }, critchance = { 4, "chance crítica" } }
+
+-- Por que um drop e util: a chave da Mana Dungeon, ou item de vestir que da dano ou magia nas tabelas do jogo. nil: nao e, ou o hub ainda nao achou o item nelas.
+function Hunt.useful(item)
+    if Logic.hasWords(item, "Dungeon Key") then return "abre a Mana Dungeon" end
+    local st = Hunt.stats[Logic.key(item)]
+    return st and st.power
+end
+
+-- Junta o que as tabelas dizem do item: o que ele da acima do corte (power) e um resumo para o relatorio (text).
+function Hunt.weigh(st)
+    local gives, short, material = {}, {}, st.has["Type=Material"] or st.has["NonEquippable=true"]
+    for f in pairs(st.has) do
+        local path, value = string.match(f, "^(.-)=(.*)$")
+        local name = string.match(path or "", "([^%.]+)$") or ""
+        local p, n = Hunt.POWER[string.lower(name)], tonumber(value)
+        if p and n and n >= p[1] and not material then table.insert(gives, ("+%s de %s"):format(value, p[2])) end
+        if n and (p or string.sub(path, 1, 6) == "Stats." or name == "Strength") or name == "Rarity" or name == "Type" or name == "AccessoryType" then table.insert(short, name .. "=" .. value) end
     end
+    table.sort(gives)
+    table.sort(short)
+    st.power, st.text = #gives > 0 and table.concat(gives, " e ") or nil, string.sub(table.concat(short, " "), 1, 110)
 end
 
 -- Campos dos itens nas tabelas que o jogo ja carregou. O formato delas nao foi medido: acha pelo nome do item e guarda todos os campos simples.
@@ -6193,15 +6205,11 @@ function Hunt.scanItems(names)
             if type(v) == "table" then
                 local name = rawget(v, "Name")
                 local key = type(k) == "string" and want[Logic.key(k)] and Logic.key(k) or type(name) == "string" and want[Logic.key(name)] and Logic.key(name)
-                if key and not (Hunt.stats[key] and Hunt.stats[key].damage) then
-                    local list, damage = fields(v, {}, "", 1), nil
-                    table.sort(list)
-                    for _, f in ipairs(list) do
-                        local low = string.lower(string.match(f, "^(.-)=") or "")
-                        local n = tonumber(string.match(f, "=%D*([%d%.]+)"))
-                        if not damage and n and n > 0 and (string.find(low, "damage", 1, true) or string.find(low, "magic", 1, true) or string.find(low, "strength", 1, true) or string.find(low, "crit", 1, true)) then damage = f end
-                    end
-                    Hunt.stats[key] = { damage = damage, text = string.sub(table.concat(list, " ; "), 1, 240) }
+                if key then
+                    local st = Hunt.stats[key] or { has = {} } -- o mesmo item pode estar em mais de uma tabela
+                    Hunt.stats[key] = st
+                    for _, f in ipairs(fields(v, {}, "", 1)) do st.has[f] = true end
+                    Hunt.weigh(st)
                 end
                 walk(v, level + 1)
             end
@@ -6282,10 +6290,16 @@ function Hunt.read()
         end
         r.from = place.drops[name] and "jogo" or "wiki"
         r.items = place.drops[name] or Hunt.WIKI[name] or {}
-        r.why = {}
+        r.why, r.show = {}, {}
         for _, item in ipairs(r.items) do
             local why = Hunt.useful(item)
-            if why then table.insert(r.why, item .. ": " .. why) end
+            local label = r.says and string.match(r.says[item] or "", "^[%d%.]+%%.+") or item -- MEDIDO: "1% Rose", "3% Torn Grimoire (Blade)"
+            if why then
+                table.insert(r.why, item .. ": " .. why)
+                table.insert(r.show, #r.why, label .. " (" .. why .. ")") -- os uteis primeiro
+            else
+                table.insert(r.show, label)
+            end
             if Hunt.stats[Logic.key(item)] == nil then table.insert(unknown, item) end
         end
         r.on = CONFIG.Farm.World[name]
@@ -8036,7 +8050,7 @@ function Dungeon.enter(root, forced)
     local now = os.clock()
     local d = { at = now, from = root.Position, forced = forced, hudAt = forced and -999 or now, inAt = now, scanAt = -99, lookAt = -99, sampleAt = -99, scrollAt = -99,
         cells = {}, n = 0, passed = 0, rooms = {}, roomCount = 0, known = setmetatable({}, { __mode = "k" }), skip = {}, laps = 0, lapAt = now, kills = 0, took = {},
-        hall = {}, tunnels = {}, tunnelParts = 0, chests = 0, chestAt = -99, tries = {}, traces = {}, sweep = CONFIG.Farm.ScrollFirst and not forced and {} or nil }
+        hall = {}, tunnels = {}, tunnelParts = 0, chests = 0, chestAt = -99, tries = {}, traces = {}, sweep = CONFIG.Farm.ScrollFirst and {} or nil }
     State.dungeon, State.hint = d, nil
     Dungeon.runs += 1
     Dungeon.trail = {}
@@ -8045,6 +8059,7 @@ function Dungeon.enter(root, forced)
 end
 function Dungeon.leave(d, why)
     State.dungeon = nil
+    if d.paidAt then why ..= (" %d s depois do bau do fim"):format(os.clock() - d.paidAt) end
     Move.stop()
     table.insert(Dungeon.log, ("%d min | salas %s | %d NPCs mortos | %s, %d volta(s) | %d bau(s)%s | pergaminho: %s | %s"):format((os.clock() - d.at) / 60, Dungeon.count(d), d.kills,
         Dungeon.path(d), d.laps, d.chests, d.late and (d.paid and ", o do fim aberto" or ", o do fim nao") or "", #d.took > 0 and table.concat(d.took, ", ") or "nenhum", why) .. Dungeon.hunted(d))
@@ -8067,12 +8082,14 @@ function Dungeon.inside(d, root)
     if seen then d.hudAt = now end
     if cur then d.cur, d.max = cur, max end
     if done then d.doneAt = d.doneAt or now end
+    if LocalPlayer:GetAttribute("DungeonPhase") == "Treasure" and (d.cur and d.max and d.cur >= d.max or not d.cur and now - d.at > 20) then loot = true end -- o atributo pode ter sobrado da anterior
     if (done or loot) and not d.late then
         d.late = true -- os baus que estavam trancados podem abrir agora
         for inst, till in pairs(d.skip) do if till < math.huge then d.skip[inst] = nil end end
     end
     if d.lo then
-        if Dungeon.near(d, root.Position, 300) then d.inAt = now end
+        if Dungeon.near(d, root.Position, 300) then d.inAt = now
+        elseif not Dungeon.near(d, root.Position, 1500) then return false end -- levado para fora: MEDIDO na v41, logo depois do bau do fim
         return now - d.inAt < 3
     end
     if Move.warpAt and Move.warpAt > math.max(d.at, d.hudAt) and now - Move.warpAt > 2 then return false end -- foi levado embora e o painel nao voltou
@@ -8267,6 +8284,11 @@ function Dungeon.take(d, s)
         return
     end
     Move.stay()
+    if s.chest and d.late and s.owner == "meu" then -- MEDIDO na v41: logo depois deste bau ele ja estava fora. Ultima olhada na sala do tesouro
+        local limit = os.clock() + 1.5
+        while alive() and os.clock() < limit do task.wait(0.1) end
+        if not alive() then return end
+    end
     d.asked = Dungeon.questions()
     local fired, how, n, path = false, nil, 0, inst:GetFullName()
     local c = not s.click and inst.Triggered:Connect(function() fired = true end)
@@ -8294,7 +8316,7 @@ function Dungeon.take(d, s)
         d.chests += 1
         Dungeon.chests += 1
         d.skip[inst] = math.huge
-        if d.late then d.paid = true end
+        if d.late then d.paid, d.paidAt = true, os.clock() end
         notify("Abri um baú da dungeon.")
     elseif s.chest then
         d.tries[inst] = (d.tries[inst] or 0) + (d.late and 1 or 0)
@@ -8371,7 +8393,7 @@ function Dungeon.search(d, root)
         spot = Dungeon.unswept(d, root)
     end
     local whole = w.stream == "false" and now - w.at > 3 -- o jogo manda tudo de uma vez: ja olhou a dungeon inteira
-    if #d.took > 0 or d.late or whole or now - w.at > Dungeon.SWEEP or not spot and (d.roomCount > 0 or now - w.at > 5) then
+    if #d.took > 0 or d.late or d.loose or whole or now - w.at > Dungeon.SWEEP or not spot and (d.roomCount > 0 or now - w.at > 5) then
         w.npcs = 0
         for hum in pairs(World.humanoids) do
             local r = hum.Health > 0 and hum.Parent and not World.isPlayer(hum.Parent) and World.rootOf(hum.Parent)
@@ -9510,7 +9532,8 @@ function Farm.report()
         local d = State.dungeon
         add("Mana Dungeon: entrou %d vez(es) | %d NPCs mortos | %d pergaminho(s) | %d bau(s)%s", Dungeon.runs, Dungeon.kills, Dungeon.scrolls, Dungeon.chests,
             d and (" | la dentro agora, salas %s, %s, inimigos %s"):format(Dungeon.count(d), Dungeon.path(d), tostring(LocalPlayer:GetAttribute("DungeonEnemies"))) or "")
-        if d then add("  procura: %s%s", d.sweep and "em andamento" or d.swept and "terminou" or "nao fez", Dungeon.hunted(d)) end
+        if d and d.forced then add("  comecou pelo botao") end
+        if d then add("  procura: %s%s", d.sweep and "em andamento" or d.swept and "terminou" or "desligada no hub", Dungeon.hunted(d)) end
         for _, line in ipairs(Dungeon.log) do add("  dungeon: %s", line) end
         for _, line in ipairs(Dungeon.trail) do add("  sala %s", line) end
         for _, line in ipairs(Dungeon.takes) do add("  pegou: %s", line) end
@@ -9525,7 +9548,7 @@ function Farm.report()
         local items = {}
         for _, item in ipairs(r.items) do
             local st = Hunt.stats[Logic.key(item)]
-            table.insert(items, item .. (r.says and r.says[item] and " '" .. r.says[item] .. "'" or "") .. (st and " {" .. st.text .. "}" or ""))
+            table.insert(items, (r.says and r.says[item] or item) .. (st and " {" .. st.text .. "}" or " {nao achei nas tabelas}"))
         end
         add("  %s%s | %s | drops (%s): %s | util: %s", r.on and "[x] " or "[ ] ", r.name, not r.seen and "sem painel" or r.up and "vivo" or Hunt.left(r) and "nasce em " .. Logic.formatTime(Hunt.left(r)) or "?",
             #r.items > 0 and r.from or "nao lidos", string.sub(table.concat(items, ", "), 1, 500), #r.why > 0 and table.concat(r.why, ", ") or "nada")
@@ -10190,7 +10213,7 @@ function UI.build()
         anim(raid, { BackgroundColor3 = on and C.danger or C.accent })
     end)
     toggle(world, "Fazer a missão na espera", "Sem nenhum vivo: missão atual, e volta quando um nascer", CONFIG.Farm, "WorldFill")
-    for i = 1, 14 do
+    for i = 1, 24 do
         local r = row(world, 40)
         local b = textButton(r, "", 12, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.item })
         round(b, 8)
@@ -10211,7 +10234,7 @@ function UI.build()
         watch(function()
             local x = it()
             if not x then return "" end
-            return #x.items == 0 and "drops ainda não lidos" or table.concat(x.items, ", ") .. (x.from == "wiki" and "  (wiki)" or "")
+            return #x.items == 0 and "drops ainda não lidos" or table.concat(x.show, "  ·  ") .. (x.from == "wiki" and "  (wiki)" or "")
         end, function(v) drops.Text = v end)
         watch(function() return it() ~= nil and it().on end, function(on)
             anim(b, { BackgroundColor3 = on and C.accent or C.item })
@@ -10219,7 +10242,7 @@ function UI.build()
         end)
         UI.controls["world/" .. i] = b
     end
-    note(world, function() return "Roxo: marcado. Já vem marcado quem dropa a chave da dungeon ou equipamento. Toque para mudar. Os drops saem do painel do jogo." end)
+    note(world, function() return "Roxo: marcado. Já vem marcado quem dropa a Dungeon Key ou um item com bom dano ou magia. Toque para mudar. Os drops saem do painel do jogo." end)
     local hunt = card(bossTab, "Matar só um boss")
     note(hunt, function()
         local name = CONFIG.Farm.Boss

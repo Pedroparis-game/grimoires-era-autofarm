@@ -1,7 +1,8 @@
 
 ---------------- testes do modo World boss ----------------
 -- MEDIDO nos relatorios: Workspace.BossIndicators.<boss>.Boss.Frame, com "<nome> is alive!" ou "<nome> spawns in..." e Timer visivel; o do Elf Leader tem
--- Drops com um Frame chamado "Dungeon Key"; o Elf Leader vira o Hollow King. Os outros drops, vidas, distancias e tempos daqui sao inventados.
+-- Drops com um Frame por item, e o texto dele e "1% Rose"; as tabelas dao Stats.Damage, Stats.Magic, Stats.SkillDamage, Damage, Strength, Type e NonEquippable; o
+-- Elf Leader vira o Hollow King. Vidas, distancias, tempos e quem dropa o que daqui sao inventados.
 local passed, failed = 0, 0
 local function check(name, ok, detail)
     if ok then passed += 1 else
@@ -101,16 +102,18 @@ local function until_(limit, fn)
 end
 local function k(kind) return B.killed[kind] or 0 end
 
-panel("Elf Leader", "Elf Leader", { { "Dungeon Key", "50%" } })
-panel("Shadow Lord", "Shadow Lord", { { "Night Orb", "3%" }, { "Iron Ore", "80%" } })
-panel("Galebound Archon", "Galebound Archon", { { "Gale Cape", "5%" }, { "Gale Shard", "60%" } })
-panel("Valil", "Valil, The Beast", { { "Wolf Pelt", "70%" } })
+panel("Elf Leader", "Elf Leader", { { "Unknown Relic", "1% Unknown Relic" }, { "GrimoireTorn_Blade", "3% Torn Grimoire (Blade)" }, { "Dungeon Key", "50% Dungeon Key" } })
+panel("Shadow Lord", "Shadow Lord", { { "Felis", "1.5% Felis" }, { "Torn Black Cloak", "1.5% Torn Black Cloak" } })
+panel("Galebound Archon", "Galebound Archon", { { "Rose", "1% Rose" }, { "Drifter Ice Pants", "1.5% Drifter Ice Pants" } })
+panel("Valil", "Valil, The Beast", { { "Ossian Relic", "1% Ossian Relic" }, { "Furtrim Crimson Vest", "1.5% Furtrim Crimson Vest" }, { "GrimoireTorn_Fire", "6% Torn Grimoire (Fire)" } })
 panel("Demon Bone Boss", "Demon Bone Boss")
 panel("Boar Boss", "Boar Boss", { { "Boar Hood", "2%" } }, 40)
--- tabela de itens do jogo: formato inventado, para conferir que o hub acha o item pelo nome
-local items = Instance.new("ModuleScript")
-items.Name = "ItemData"
-moduleData[items] = { ["Night Orb"] = { Rarity = "Mythic", Stats = { MagicDamage = 12 } }, ["Wolf Pelt"] = { Sell = 50 } }
+local items, clothes, recipes = Instance.new("ModuleScript"), Instance.new("ModuleScript"), Instance.new("ModuleScript")
+items.Name, clothes.Name, recipes.Name = "Items", "ArmorData", "ItemRecipes"
+moduleData[items] = { ["Torn Black Cloak"] = { AccessoryType = "Back", Rarity = "Mythic", Stats = { Damage = 7 } }, Rose = { AccessoryType = "Hat", Stats = { Magic = 90 } },
+    ["Ossian Relic"] = { Type = "Material", NonEquippable = true, Rarity = "Mythic", Damage = 50 }, ["Unknown Relic"] = { Type = "Material", NonEquippable = true } }
+moduleData[clothes] = { Felis = { HealthRegen = 48, Mana = 190 }, ["Drifter Ice Pants"] = { Damage = 1, Health = 260 }, ["Furtrim Crimson Vest"] = { Damage = 3, Health = 160, Strength = 35 } }
+moduleData[recipes] = { GrimoireTorn_Fire = { Key = "Fire", MagicIcon = "rbxassetid://96676941555314" }, GrimoireTorn_Blade = { Key = "Blade", MagicIcon = "rbxassetid://94744051253919" }, Rose = { Chance = 1 } }
 
 SCRIPT()
 runSim(4)
@@ -124,10 +127,11 @@ local function texts(b) local out = {}; for _, d in ipairs(b:GetDescendants()) d
 
 -- 1) lista, drops e marcados
 check("ja vem marcado so quem dropa algo util", on() == "Elf Leader, Galebound Archon, Shadow Lord", on())
-check("item pelo dano na tabela do jogo", string.find(table.concat(Hunt.rows["Shadow Lord"].why, ", "), "Night Orb: dá dano (Stats.MagicDamage=12)", 1, true) ~= nil, table.concat(Hunt.rows["Shadow Lord"].why, ", "))
-check("material nao conta como util", #Hunt.rows["Galebound Archon"].why == 1 and #Hunt.rows["Valil"].why == 0, table.concat(Hunt.rows["Galebound Archon"].why, ", "))
+check("pelo dano ou pela magia nas tabelas do jogo", Hunt.rows["Shadow Lord"].why[1] == "Torn Black Cloak: +7 de dano" and Hunt.rows["Galebound Archon"].why[1] == "Rose: +90 de magia", table.concat(Hunt.rows["Shadow Lord"].why, ", "))
+check("icone, material e roupa fraca nao contam", #Hunt.rows["Valil"].why == 0 and #Hunt.rows["Galebound Archon"].why == 1 and #Hunt.rows["Elf Leader"].why == 1,
+    table.concat(Hunt.rows["Valil"].why, ", ") .. " | " .. table.concat(Hunt.rows["Elf Leader"].why, ", "))
 check("boss comum fica fora da lista", Hunt.rows["Boar Boss"] == nil)
-check("os drops aparecem ao lado de cada boss", string.find(texts(rowOf("Elf Leader")), "Dungeon Key", 1, true) ~= nil and string.find(texts(rowOf("Demon Bone Boss")), "drops ainda não lidos", 1, true) ~= nil,
+check("os drops aparecem ao lado de cada boss", string.find(texts(rowOf("Elf Leader")), "50% Dungeon Key (abre a Mana Dungeon)  ·  1% Unknown Relic", 1, true) ~= nil and string.find(texts(rowOf("Demon Bone Boss")), "drops ainda não lidos", 1, true) ~= nil,
     texts(rowOf("Elf Leader")) .. " | " .. texts(rowOf("Demon Bone Boss")))
 check("e o tempo que falta", string.find(texts(rowOf("Valil")), "19m", 1, true) ~= nil, texts(rowOf("Valil")))
 check("de onde veio: jogo ou wiki", Hunt.rows["Elf Leader"].from == "jogo" and #Hunt.rows["Demon Bone Boss"].items == 0, Hunt.rows["Elf Leader"].from)
@@ -237,7 +241,7 @@ check("nenhum marcado: avisa", string.find(tostring(S.hint), "Nenhum world boss 
 
 -- 10) relatorio, parar e trocar de modo
 local rep = H.Report()
-check("relatorio lista os drops", string.find(rep, "Shadow Lord", 1, true) ~= nil and string.find(rep, "Stats.MagicDamage=12", 1, true) ~= nil and string.find(rep, "drops (jogo)", 1, true) ~= nil, string.sub(rep, 1, 200))
+check("relatorio lista os drops", string.find(rep, "Shadow Lord", 1, true) ~= nil and string.find(rep, "1.5% Torn Black Cloak {AccessoryType=Back Damage=7 Rarity=Mythic}", 1, true) ~= nil and string.find(rep, "drops (jogo)", 1, true) ~= nil, string.sub(rep, 1, 200))
 press(U.controls["Caçar world boss"])
 check("botao para o farm", not S.farming and U.controls["Caçar world boss"].Text == "CAÇAR WORLD BOSS")
 C.Farm.Mode = "Current"
