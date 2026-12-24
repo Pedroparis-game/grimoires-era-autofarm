@@ -79,7 +79,7 @@ local function front(from, ray, params, block)
     for _, w in ipairs(B.walls) do
         local seen = not table.find(params.FilterDescendantsInstances, w.part) and (params.RespectCanCollide and w.part.CanCollide or not params.RespectCanCollide and w.part.CanQuery)
         if only then seen = w.terrain end
-        if seen and ray.X > 0 and from.X < w.x and from.X + ray.X >= w.x and from.Y < w.top and not (w.hidden and not block) and (not best or w.x < best.x) then best = w end
+        if seen and ray.X > 0 and from.X < w.x and from.X + ray.X >= w.x and from.Y + ray.Y * (w.x - from.X) / ray.X < w.top and not (w.hidden and not block) and (not best or w.x < best.x) then best = w end
     end
     return best and { Position = Vector3.new(best.x, from.Y, from.Z), Normal = Vector3.new(-1, 0, 0), Instance = best.terrain and terrain or best.part }
 end
@@ -221,6 +221,11 @@ B.w = wall(900, 160, { terrain = true })
 wall(1800, 300, { terrain = true })
 t = trip(Vector3.new(3000, 3, 0), 7)
 check("morro de Terrain: passa por cima sem encostar", finish(t, 60) and t.ok and B.w.hits == 0 and B.walls[2].hits == 0 and B.presses == 2, B.w.hits .. " " .. B.walls[2].hits .. " " .. tostring(t.took))
+-- saindo do alto, com o morro na linha da descida
+reset(Vector3.new(0, 600, 0))
+B.w = wall(1500, 420, { terrain = true, wide = 200 })
+t = trip(Vector3.new(2400, 3, 0), 7)
+check("morro de Terrain na descida: so desce depois dele", finish(t, 60) and t.ok and B.w.hits == 0, B.w.hits .. " " .. tostring(t.took))
 reset(Vector3.new(0, 3, 0))
 B.mode = "reto"
 B.w = wall(900, 160, { stubborn = true })
@@ -423,6 +428,26 @@ runSim(3)
 root().CFrame = CFrame.new(Vector3.new(60, 3, 0))
 runSim(0.2)
 check("puxao de verdade conta", Move.pullCount == 1, Move.pullCount)
+check("e o relatorio diz de quanto foi", string.find(H.Report(), "puxao: 3%d studs") ~= nil or string.find(H.Report(), "puxao: ", 1, true) ~= nil, table.concat(Move.log, " / "))
+-- skill que anda com o personagem por meio segundo: o hub nao escreve por cima e so depois volta ao mob
+local ogre = W.spawnMob("Ogre", Vector3.new(60, 3, 20), 1e6)
+Move.follow, Move.pullCount, Move.dashes = ogre.PrimaryPart, 0, 0
+runSim(2)
+Move.castAt = SIM.time
+Move.giveWay(root().Position, "skill")
+local from, fought = root().Position, 0
+for i = 1, 15 do
+    local want = from + Vector3.new(i * 2, 0, 0)
+    root().CFrame = CFrame.new(want)
+    runSim(1 / 30)
+    if (root().Position - want).Magnitude > 1 then fought += 1 end
+end
+check("skill andando com o personagem: o hub da a vez", fought == 0 and Move.pullCount == 0, fought .. " " .. Move.pullCount)
+runSim(3)
+check("e volta ao mob quando ela acaba", (root().Position - ogre.PrimaryPart.Position).Magnitude < 12 and Move.dashes == 1 and Move.pullCount == 0, (root().Position - ogre.PrimaryPart.Position).Magnitude .. " " .. Move.dashes)
+Move.follow = nil
+ogre:Destroy()
+W.mobs[ogre] = nil
 
 -- relatorio
 seat(true)

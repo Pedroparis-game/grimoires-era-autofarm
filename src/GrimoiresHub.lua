@@ -89,9 +89,16 @@
     v29: pedido do Pedro: fica repetindo a ultima missao e so volta quando o boss estiver VIVO, nunca por tempo nem por ter completado uma. Vivo e o
       modelo dele no mapa com vida (nos relatorios varios bosses aparecem de longe; do Elf Leader NAO foi medido) ou um sinal claro no painel
       dele em Workspace.BossIndicators, cujo conteudo NAO foi medido: o relatorio passa a mostrar. QuestMax e a meta da missao, nao um limite.
+    v30: MEDIDO no relatorio da v29: 10 puxoes, todos em luta, com 563 skills; nenhum na vassoura. O hub escrevia a posicao a cada quadro tambem
+      enquanto a skill andava com o personagem. Agora ele da a vez ao jogo ate o personagem parar e so depois volta ao mob. MEDIDO: o jogo aceita
+      duas missoes; o Elf Leader aparece vivo a 12.196 studs, vira o King em 2 s (3% de vida na ultima leitura), em outro modelo; e renasce em 20 minutos. Os paineis de
+      BossIndicators dizem "is alive!" ou "spawns in..." com o tempo: o hub sai da ultima missao a tempo de chegar com o boss. Terrain visto de
+      mais longe, na subida e na descida. Missao que voce pega ou rastreia no meio da espera vale mais que a troca do hub.
+      Subiu de nivel: terminada a missao, vai para a de maior nivel que ja serve (as placas dos NPCs lidas de perto ficam salvas). Qual vem depois
+      do Hollow King (2000) NAO foi medido.
 ]]
 
-local VERSION = 29
+local VERSION = 30
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -162,7 +169,8 @@ local DEFAULT_CONFIG = {
         BossEvery = 10,     -- minutos ate cacar o mesmo boss de novo
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true, -- Level 0 = ler do jogo
-        BossFill = true }, -- missao de boss com ele morto: faz a ultima missao comum ate ele nascer
+        BossFill = true, -- missao de boss com ele morto: faz a ultima missao comum ate ele nascer
+        NextUp = true }, -- modo "Current": terminou a missao e o nivel ja serve para uma maior que o hub conhece: vai para ela
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5,
         UseBroom = true }, -- vassoura para viagem (W+Q + camera); CFrame so como fallback e combate (desmontado)
     Combat = {
@@ -557,6 +565,15 @@ function Logic.questSign(text)
 end
 
 -- "20 / 1.7k" -> 20, 1700.
+-- Relogio do jogo em segundos: '14:45', '1:02:03' ou '50s'.
+function Logic.clock(text)
+    local h, m, sec = string.match(text, "^%s*(%d+):(%d+):(%d+)%s*$")
+    if h then return h * 3600 + m * 60 + sec end
+    m, sec = string.match(text, "^%s*(%d+):(%d+)%s*$")
+    if m then return m * 60 + sec end
+    return tonumber(string.match(text, "^%s*(%d+)%s*s%s*$"))
+end
+
 function Logic.vital(text)
     local units = { k = 1e3, m = 1e6, b = 1e9 }
     local a, ua, b, ub = string.match(string.gsub(string.lower(tostring(text)), ",", ""), "^%s*([%d%.]+)%s*([kmb]?)%s*/%s*([%d%.]+)%s*([kmb]?)%s*$")
@@ -609,11 +626,11 @@ end
 
 -- Para onde a vassoura aponta: sobe em diagonal ate a altura de cruzeiro e desce em diagonal no fim. O angulo nunca passa de 45 graus,
 -- para o W sempre levar para a frente. nil: ja esta em cima do destino.
-function Logic.broomAim(pos, goal, cruise, wall)
+function Logic.broomAim(pos, goal, cruise, wall, high)
     local flat = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
     local dist = flat.Magnitude
     if dist < 1 then return nil end
-    local y = math.min(cruise, goal.Y + 8 + math.max(0, dist - 60) * 0.7)
+    local y = high and cruise or math.min(cruise, goal.Y + 8 + math.max(0, dist - 60) * 0.7)
     local slope = math.clamp((y - pos.Y) / math.clamp(dist * 0.25, 40, 80), -1, 1)
     if wall and y > pos.Y then slope = math.clamp((y - pos.Y) / math.max(wall * 0.6, 10), slope, 3) end -- parede a essa distancia: sobe mais em pe
     return (flat.Unit + Vector3.new(0, slope, 0)).Unit
@@ -792,6 +809,7 @@ function Store.place()
     end
     if type(p.bosses) ~= "table" then p.bosses = {} end -- nome -> nivel dos bosses vistos vivos
     if type(p.alias) ~= "table" then p.alias = {} end -- texto do objetivo -> nome do mob (aprendido quando o contador sobe)
+    if type(p.signs) ~= "table" then p.signs = {} end -- placas dos NPCs de missao ja lidas
     if type(p.back) ~= "table" then p.back = {} end -- segundos que cada boss leva para renascer (p.lastMob e p.lastMax: mob e quantidade da ultima missao comum)
     return p
 end
@@ -1106,17 +1124,37 @@ function World.readRoute()
                     table.insert(ROUTE, entry)
                 end
                 entry.level, entry.top, entry.count, entry.boss = sign.level, sign.top, sign.count, sign.boss
+                World.saveSign(entry)
+                local root = World.rootOf(model)
+                if root then Store.remember("givers", model.Name, root.Position) end
             end
         end
     end
     World.routeRead = read
 end
 
+-- As placas so carregam perto do NPC: cada uma lida fica salva, para o hub saber as missoes da progressao em qualquer lugar do mapa.
+function World.saveSign(e)
+    local signs, old = Store.place().signs, Store.place().signs[e.model]
+    if old and old.level == e.level and old.top == e.top and old.count == e.count then return end
+    signs[e.model] = { level = e.level, top = e.top, count = e.count, boss = e.boss == true, id = e.id, giver = e.giver, mobs = e.mobs }
+    markDirty()
+end
+function World.loadSigns()
+    for model, x in pairs(Store.place().signs) do
+        local have = false
+        for _, e in ipairs(ROUTE) do have = have or e.model == model end
+        if not have and type(x) == "table" and type(x.level) == "number" and type(x.id) == "string" and type(x.mobs) == "table" then
+            table.insert(ROUTE, { model = model, giver = tostring(x.giver or model), mobs = x.mobs, id = x.id, level = x.level, top = tonumber(x.top), count = tonumber(x.count), boss = x.boss == true })
+        end
+    end
+end
+
 -- Grava sozinho onde estao os NPCs e os acampamentos.
 function World.learn()
     local _, _, root = World.character()
     if not root then return end
-    if (World.routeRead or 0) == 0 or os.clock() - (World.routeAt or 0) > 15 then -- o hub pode abrir antes de o mapa todo carregar
+    if (World.routeRead or 0) == 0 or os.clock() - (World.routeAt or 0) > 5 then -- o hub pode abrir antes de o mapa todo carregar
         World.routeAt = os.clock()
         World.readRoute()
     end
@@ -1135,7 +1173,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Bosses: quais existem, quais estao vivos agora, onde nascem e quanto demoram para voltar (medido vendo morrer e nascer)
 ------------------------------------------------------------------------------------------------
-local Boss = { list = {}, alive = {}, goneAt = {}, life = {}, turns = {}, swapEnd = -99, noTake = -99, reach = { dist = 0 }, respawn = {}, kills = {}, names = {}, rest = {}, waitAt = -99, filled = 0 }
+local Boss = { list = {}, alive = {}, goneAt = {}, life = {}, turns = {}, swapEnd = -99, noTake = -99, panelBad = -99, due = -99, reach = { dist = 0 }, respawn = {}, kills = {}, names = {}, rest = {}, waitAt = -99, filled = 0 }
 for k, v in pairs(Store.place().back) do if type(k) == "string" and type(v) == "number" then Boss.respawn[k] = v end end
 
 function Boss.on(name) return CONFIG.Farm.Mode == "Boss" and CONFIG.Farm.Boss == name end
@@ -1776,7 +1814,7 @@ end
 -- Movimento: so voando, com velocidade limitada e sem colisao
 ------------------------------------------------------------------------------------------------
 local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, noclipParts = {}, open = {}, opened = 0, pulls = {}, slow = 1,
-    combat = false, castAt = -99, pullCount = 0, pullFight = 0, dashes = 0 }
+    combat = false, castAt = -99, followAt = -99, pullCount = 0, pullFight = 0, dashes = 0, yields = 0, trail = {}, log = {} }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
@@ -1873,8 +1911,8 @@ end
 -- Parede ou morro na altura em que ela esta voando: acha a menor altura, ate 400 studs acima, em que a frente esta livre, e passa por cima.
 function Broom.scan(pos, goal)
     local flat = Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z)
-    local far = math.min(flat.Magnitude - Broom.NEAR, 300)
-    Broom.wall = nil
+    local far = math.min(flat.Magnitude - Broom.NEAR, 900)
+    Broom.wall, Broom.high = nil, false
     if far < 10 then return end
     local params = RaycastParams.new()
     if os.clock() < Broom.climb then -- uma parede segurou mesmo aberta: por um tempo desvia de tudo
@@ -1884,13 +1922,16 @@ function Broom.scan(pos, goal)
         if not terrain then return end
         params.FilterType, params.FilterDescendantsInstances = Enum.RaycastFilterType.Include, { terrain }
     end
-    for _, up in ipairs({ 0, 40, 80, 160, 280, 400 }) do
+    -- a descida comeca longe do destino: com um morro na linha ate ele, segue na altura em que esta
+    local down = goal + Vector3.new(0, 8, 0) - pos
+    Broom.high = down.Y < -10 and workspace:Raycast(pos, down.Unit * math.max(math.min(down.Magnitude - 20, 900), 1), params) ~= nil
+    for _, up in ipairs({ 0, 40, 80, 160, 280, 400, 600, 900 }) do
         local hit = workspace:Raycast(pos + Vector3.new(0, up, 0), flat.Unit * far, params)
         if up == 0 then
             if not hit then return end
             Broom.wall = { name = hit.Instance:GetFullName(), dist = (hit.Position - pos).Magnitude }
         end
-        if not hit or up == 400 then Broom.cruise = math.max(Broom.cruise, pos.Y + up + 15); return end
+        if not hit or up == 900 then Broom.cruise = math.max(Broom.cruise, pos.Y + up + 15); return end
     end
 end
 
@@ -1928,7 +1969,7 @@ function Broom.travel(goal, alive)
     local trip = { from = flatDist(root.Position, goal), at = now, top = 0, mana = LocalPlayer:GetAttribute("CurrentMana") }
     local best, bestAt, againAt, mark, markAt, speed, why = trip.from, now, now, nil, now, 0, nil
     local push, still, level, lookAt, fast = nil, 0, 0, now, 0
-    Broom.wall, Broom.flat = nil, false
+    Broom.wall, Broom.flat, Broom.high = nil, false, false
     Broom.goal, Broom.cruise = goal, math.max(root.Position.Y, goal.Y) + CONFIG.Move.FlyAltitude
     repeat
         _, _, root = World.character()
@@ -2034,7 +2075,7 @@ function Broom.steer(dt)
     local cam = workspace.CurrentCamera
     local _, _, root = World.character()
     local want = cam and root and Logic.broomAim(root.Position, Broom.goal, Broom.flat and math.min(Broom.cruise, root.Position.Y) or Broom.cruise,
-        Broom.wall and Broom.wall.dist)
+        Broom.wall and Broom.wall.dist, Broom.high)
     if not want then return end
     Broom.dir = want
     local look = cam.CFrame.LookVector
@@ -2189,6 +2230,26 @@ function Move.onPull()
     if Move.slow == floor then notify("O jogo está puxando o personagem de volta. O voo ficou no mínimo.") end
 end
 
+-- O jogo tambem move o personagem (skill que avanca, golpe com impulso). Escrever a posicao por cima faz as duas brigarem, e o servidor devolve o
+-- personagem. Entao o hub para de escrever ate ele ficar quieto por um instante.
+function Move.giveWay(pos, why)
+    if not Move.follow then return end
+    Move.yields += 1
+    Move.yield = { at = os.clock(), quiet = os.clock(), pos = pos, from = pos, why = why }
+end
+
+-- Para o relatorio: o que acontecia em cada salto que nao foi o hub, de que tamanho, e se ele voltou para onde estava (o servidor devolvendo) ou
+-- foi para um lugar novo (o proprio jogo andando com ele).
+function Move.note(pos, dist, goal)
+    local now, back = os.clock(), nil
+    for _, t in ipairs(Move.trail) do if now - t.at > 0.15 and (t.pos - pos).Magnitude < 4 then back = now - t.at end end
+    local cast, swap = now - Move.castAt, now - Move.followAt
+    local why = not Move.combat and "viajando" or cast < 4 and ("skill %s ha %.1f s"):format(tostring(Move.castKey), cast)
+        or swap < 1.5 and ("troca de mob ha %.1f s"):format(swap) or (goal - pos).Magnitude > dist + 8 and "aproximando" or "batendo"
+    table.insert(Move.log, ("%d studs, %s, %s"):format(dist, why, back and ("voltou para onde estava ha %.1f s"):format(back) or "foi para um lugar novo"))
+    if #Move.log > 8 then table.remove(Move.log, 1) end
+end
+
 connect(RunService.Heartbeat, function(dt)
     if Move.paused then return end
     local goal, look = Move.goal, nil
@@ -2199,12 +2260,27 @@ connect(RunService.Heartbeat, function(dt)
         if Move.upright then look = nil end
     end
     local _, _, root = World.character()
-    if not goal or not root then Move.last = nil; return end -- o que andar fora do voo do script nao e puxao
-    local pos = root.Position
-    if Move.last and (pos - Move.last).Magnitude > 8 then
-        if os.clock() - Move.castAt < 1.2 then Move.dashes += 1 else Move.onPull() end -- skill que avanca tambem muda a posicao
+    if not goal or not root then Move.last, Move.yield = nil, nil; return end -- o que andar fora do voo do script nao e puxao
+    local pos, now, y = root.Position, os.clock(), Move.yield
+    if y and Move.follow then
+        if (pos - y.pos).Magnitude > 12 * math.max(dt, 1 / 240) then y.quiet = now end
+        y.pos = pos
+        if now - y.quiet < 0.2 and now - y.at < 2.5 then
+            local v = root.AssemblyLinearVelocity
+            if v.Y < 0 then root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z) end -- so nao deixa cair: as partes estao sem colisao
+            return
+        end
+        if y.why == "skill" and (pos - y.from).Magnitude > 8 then Move.dashes += 1 end
+        Move.last = nil
     end
+    Move.yield = nil
+    local jump = Move.last and (pos - Move.last).Magnitude or 0
+    if jump > 8 then
+        if now - Move.castAt < 1.2 then Move.dashes += 1 else Move.note(pos, jump, goal); Move.onPull() end -- skill que avanca tambem muda a posicao
+    end
+    if jump > 3 and Move.follow then Move.last = nil; Move.giveWay(pos, "salto"); return end
     local delta = goal - pos
+    if Move.follow and delta.Magnitude < 1 then goal, delta = pos, Vector3.zero end -- desvio pequeno nao se corrige
     local step = CONFIG.Move.FlySpeed * Move.slow * math.min(dt, 0.1)
     local new = delta.Magnitude <= step and goal or pos + delta.Unit * step
     if look and (look - new).Magnitude > 0.5 then
@@ -2223,6 +2299,11 @@ connect(RunService.Heartbeat, function(dt)
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
     Move.last = new
+    if now - (Move.trailAt or -99) > 0.2 then
+        Move.trailAt = now
+        table.insert(Move.trail, { at = now, pos = new })
+        if #Move.trail > 15 then table.remove(Move.trail, 1) end
+    end
 end)
 
 local function groundAt(x, z, fromY)
@@ -2594,6 +2675,7 @@ function Quest.targets()
 end
 
 function Quest.refresh()
+    if Quest.followMain() then return end
     local list, q = Quest.objectives(), State.quest
     Quest.most = math.max(Quest.most or 0, #(Quest.active() or {})) -- para o relatorio: em todos ate a v22 havia uma so
     local pick
@@ -2632,6 +2714,133 @@ function Quest.best(level)
     return Logic.pickQuest(ROUTE, level, o), best
 end
 
+-- Nivel da missao desse mob: da placa do NPC, do boss visto vivo ("Vaelith, the Hollow King" para "Hollow King") ou do mob vivo por perto.
+function Quest.levelOf(mob, npc)
+    local e = Quest.entryOf(mob)
+    for _, x in ipairs(ROUTE) do if not e and x.model == npc then e = x end end
+    if e then return e.level, e end
+    for name, level in pairs(Store.place().bosses) do
+        if tonumber(level) and type(name) == "string" and (Logic.hasWords(name, mob) or Logic.hasWords(mob, name)) then return tonumber(level), nil end
+    end
+    local _, _, root = World.character()
+    local m = root and World.mobs({ mob }, root.Position, math.huge)[1]
+    return m and tonumber(m.model:GetAttribute("MobLevel")), nil
+end
+
+-- Missao de NPC (as da historia ficam de fora: "Quest Giver" no nome do NPC, MEDIDO) que ja ficou abaixo do nivel dele: devolve a de maior nivel que
+-- serve e que o hub sabe onde pegar. So no modo Missao atual; o Por nivel ja escolhe assim.
+function Quest.nextUp()
+    local s, level = Quest.sub, Quest.level()
+    if CONFIG.Farm.Mode ~= "Current" or not CONFIG.Quest.AutoRepeat or not CONFIG.Quest.NextUp or not s or not level then return nil end
+    local at, e = Quest.levelOf(s.mob, s.npc)
+    local best, wanted = Quest.best(level)
+    if at and best and best.level > at and best.model ~= s.npc then return best end
+    if at and wanted and wanted.level > at and wanted.model ~= s.npc then
+        Quest.nextNote = ("Depois de %s vem %s (nível %d), mas não sei onde fica o NPC %s"):format(s.mob, wanted.id, wanted.level, wanted.giver)
+    elseif e and e.top and level <= e.top then
+        Quest.nextNote = nil
+        return nil
+    else
+        Quest.nextNote = ("Não conheço missão acima da de %s (nível %s) para o nível %d"):format(s.mob, tostring(at or "?"), level)
+    end
+    if Quest.toldFor ~= s.mob then
+        Quest.toldFor = s.mob
+        notify(Quest.nextNote .. ". Fico nela.")
+    end
+    Quest.scanTables()
+    return nil
+end
+
+-- Uma vez por sessao, procura nas tabelas que o jogo ja carregou linhas com um NPC "<mob> Quest Giver" e um nivel. O formato NAO foi medido: linha sem
+-- os dois campos so vai para o relatorio.
+function Quest.scanTables()
+    if Quest.rows or type(getloadedmodules) ~= "function" then return end
+    Quest.rows = {}
+    task.spawn(function()
+        local seen, n, suffix = {}, 0, NAMES.GiverSuffix
+        local LOW = { level = true, minlevel = true, requiredlevel = true, levelrequired = true, reqlevel = true, lvl = true, min = true }
+        local function named(x) return type(x) == "string" and #x > #suffix and string.sub(x, -#suffix) == suffix and x or nil end
+        local function walk(t, key, depth)
+            if seen[t] or depth > 6 or n > 150000 then return end
+            seen[t] = true
+            local npc, level, top, inner = named(key), nil, nil, {}
+            for k, v in pairs(t) do
+                n += 1
+                npc = npc or named(v)
+                local f = type(k) == "string" and type(v) == "number" and string.lower(k)
+                if f and LOW[f] then level = v elseif f == "maxlevel" or f == "max" then top = v end
+                if type(v) == "table" then table.insert(inner, { k, v }) end
+            end
+            if npc and #Quest.rows < 80 then table.insert(Quest.rows, { npc = npc, level = level, top = top }) end
+            if n % 50 == 0 then task.wait() end
+            for _, x in ipairs(inner) do walk(x[2], x[1], depth + 1) end
+        end
+        local ok, list = pcall(getloadedmodules)
+        for _, m in ipairs(ok and type(list) == "table" and list or {}) do
+            local name = string.lower(m.Name)
+            if string.find(name, "quest", 1, true) or string.find(name, "mission", 1, true) or string.find(name, "npc", 1, true) or string.find(name, "giver", 1, true) then
+                local loaded, value = pcall(require, m)
+                if loaded and type(value) == "table" then pcall(walk, value, m.Name, 1) end
+            end
+        end
+        for _, x in ipairs(Quest.rows) do
+            local have = x.level == nil
+            for _, e in ipairs(ROUTE) do have = have or e.model == x.npc end
+            if not have then
+                local mob = string.sub(x.npc, 1, -#suffix - 1)
+                table.insert(ROUTE, { model = x.npc, giver = x.npc, mobs = { mob }, id = mob, level = x.level, top = x.top })
+            end
+        end
+    end)
+end
+
+-- A missao nova que o hub pegou vale mesmo sem ser a rastreada (MEDIDO na v29: pegar uma nao muda a rastreada). Le o andamento em ActiveQuests.
+function Quest.followMain()
+    local p, m = Store.place(), Store.place().main
+    if type(m) ~= "table" or type(m.id) ~= "string" then return false end
+    local track, a, q = LocalPlayer:GetAttribute("CurrentQuest"), Quest.inActive(m.id, m.npc), State.quest
+    local other = type(track) == "string" and track ~= "" and track ~= m.track and not Logic.hasWords(m.id, track) and not Logic.hasWords(track, m.id)
+        and string.sub(m.npc, 1, #track) ~= track
+    if CONFIG.Farm.Mode == "Current" and not other then
+        if a then
+            if not (q and q.main) or q.done and a.cur < a.max then
+                Quest.start(Quest.entryOf(m.id), m.id, a.cur, a.max, "tela")
+                q = State.quest
+                q.main = true
+            end
+            q.source, q.cur, q.max, q.seenAt, Quest.readable = "tela", a.cur, a.max, os.clock(), true
+            if a.cur >= a.max then Quest.finish() end
+            return true
+        end
+        if p.swap then return true end -- a da espera do boss pode ter tirado a dele da lista; o hub pega de novo quando ele nascer
+        if q and q.main and not q.done and Quest.active() then Quest.finish() end -- saiu da lista: completou
+        if q and q.mob == m.id and (not q.done or os.clock() - q.doneAt < 20) then return true end -- esperando o Repetir valer
+    end
+    p.main = nil
+    markDirty()
+    return false
+end
+
+function Quest.goNext(e)
+    local from, p = Quest.sub.mob, Store.place()
+    State.hint = ("Nível %d: a de %s já passou. Vou pegar a de %s (nível %d)."):format(Quest.level() or 0, from, e.id, e.level)
+    local ok, err = Quest.accept(e, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end)
+    if not ok then task.wait(1) end
+    if ok or Quest.inActive(e.id, e.model) then
+        p.main, p.swap = { id = e.id, npc = e.model, track = LocalPlayer:GetAttribute("CurrentQuest") }, nil
+        markDirty()
+        Quest.ups = (Quest.ups or 0) + 1
+        Quest.nextNote = ("Subiu de %s para %s (nível %d)"):format(from, e.id, e.level)
+        notify("Próxima missão: " .. e.id .. ".")
+        return
+    end
+    if State.farming then
+        State.blocked[e.id] = os.clock() + 600
+        State.hint = (err or "Não consegui pegar a de " .. e.id) .. ". Tento de novo em 10 minutos."
+        Quest.nextNote = ("Tentou pegar %s (nível %d) e não conseguiu: %s"):format(e.id, e.level, err or "?")
+    end
+end
+
 -- Sem acento e em minusculas, como Logic.fold devolve.
 local REPEAT_WORDS = { "repeat quest", "repeat", "repetir missao", "repetir" }
 Quest.REPEAT = REPEAT_WORDS
@@ -2657,6 +2866,7 @@ function Quest.tryRepeat()
     end
     if not btn or since < 3 then return end
     Quest.finish()
+    if Quest.sub and Quest.sub.mob == q.mob and Quest.nextUp() then return end -- subiu de nivel: Farm.step vai pegar a proxima
     if CONFIG.Farm.Mode == "Auto" then
         local entry = Quest.best((Quest.level()))
         if entry and q.entry and entry.id ~= q.entry.id then return end -- subiu de nivel: troca de missao
@@ -4576,7 +4786,9 @@ function Combat.skills(dist, target)
             Input.aim(target.root.Position)
             Input.key(k)
             Combat.casts, Combat.castAt[k], Combat.lastCast = Combat.casts + 1, os.clock(), os.clock()
-            Move.castAt = os.clock()
+            Move.castAt, Move.castKey = os.clock(), k
+            local _, _, root = World.character()
+            if root then Move.giveWay(root.Position, "skill") end
             return
         elseif state then
             Combat.nextSkill[k] = os.clock() + (state == "locked" and 20 or 0.4)
@@ -4594,7 +4806,7 @@ function Combat.hold(target, root)
     if Move.follow ~= target.root then
         local d = Vector3.new(root.Position.X - target.root.Position.X, 0, root.Position.Z - target.root.Position.Z)
         Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
-        Move.goal, Move.follow = nil, target.root
+        Move.goal, Move.follow, Move.followAt = nil, target.root, os.clock()
     end
     Move.offset, Move.upright = Combat.STANCES[st].offset(), Combat.STANCES[st].upright == true
     return math.max(Move.offset.Magnitude + 3, CONFIG.Combat.Range)
@@ -4878,8 +5090,8 @@ function Farm.fight(targets, root)
     end
 end
 
--- O que cada painel de Workspace.BossIndicators mostra. O conteudo NAO foi medido (nos relatorios ele existe com o Elf Leader vivo e morto), entao
--- so conta como vivo um sinal claro: um atributo de vida, ou uma barra "atual / maximo" a vista. Sem isso, nil.
+-- O que cada painel de Workspace.BossIndicators mostra. MEDIDO no relatorio da v29: "Giant Spider is alive!" com o Timer escondido, ou "Vaelith, the
+-- Elf Leader spawns in..." com o Timer a vista ('14:45', que bateu com os 885 s contados pelo hub). O Timer escondido e velho e nao vale.
 function Boss.panels(targets)
     local out, folder, list = {}, workspace:FindFirstChild(NAMES.Panels), {}
     for _, c in ipairs(folder and folder:GetChildren() or {}) do
@@ -4888,7 +5100,7 @@ function Boss.panels(targets)
         if mine then table.insert(list, c) end
     end
     for _, c in ipairs(list) do
-        local up, says = nil, {}
+        local up, says, secs = nil, {}, nil
         for k, v in pairs(c:GetAttributes()) do
             local f = string.lower(k)
             table.insert(says, k .. "=" .. string.sub(tostring(v), 1, 40))
@@ -4898,13 +5110,14 @@ function Boss.panels(targets)
         table.sort(says)
         for _, d in ipairs(c:GetDescendants()) do
             if d:IsA("TextLabel") and d.Text ~= "" and not d:FindFirstAncestor("Drops") then
-                local shown = Screen.isVisible(d)
-                local cur, max = Logic.vital(d.Text)
-                if shown and cur and max >= 100 and up == nil then up = cur > 0 end
+                local shown, text = Screen.isVisible(d), Logic.fold(d.Text)
+                if shown and string.find(text, "is alive", 1, true) then up = true
+                elseif shown and string.find(text, "spawns in", 1, true) then up = false
+                elseif shown and d.Name == "Timer" then secs = Logic.clock(d.Text) end
                 if #says < 10 then table.insert(says, ("%s%s='%s'"):format(d.Name, shown and "" or " (escondido)", string.sub(d.Text, 1, 40))) end
             end
         end
-        table.insert(out, { name = c.Name, up = up, says = table.concat(says, " ; "), pos = c:IsA("BasePart") and c.Position or nil })
+        table.insert(out, { name = c.Name, up = up, secs = up == false and secs or nil, says = table.concat(says, " ; "), pos = c:IsA("BasePart") and c.Position or nil })
     end
     return out
 end
@@ -4915,17 +5128,24 @@ function Boss.sight(targets)
     local c = Boss.seen
     if c and c.key == targets[1] and os.clock() - c.at < 0.5 then return c.found end
     local _, _, root = World.character()
-    local from, found = root and root.Position or Vector3.zero, nil
+    local from, found, clock = root and root.Position or Vector3.zero, nil, nil
     local m = World.mobs(targets, from, math.huge)[1]
     if m then
         found = { by = "mapa", name = m.model.Name, dist = m.dist }
-    elseif not Boss.panelBad then
+    else
         for _, p in ipairs(Boss.panels(targets)) do
-            if p.up then found = { by = "painel", name = p.name, dist = p.pos and (p.pos - from).Magnitude or 0 }; break end
+            if p.secs then clock = p.secs end
+            if p.up and os.clock() > Boss.panelBad then found = { by = "painel", name = p.name, dist = p.pos and (p.pos - from).Magnitude or 0 }; break end
         end
     end
-    Boss.seen = { key = targets[1], at = os.clock(), found = found }
+    Boss.seen = { key = targets[1], at = os.clock(), found = found, clock = clock }
     return found
+end
+
+-- Segundos que o painel do jogo diz que faltam para ele nascer; nil sem painel ou com ele vivo.
+function Boss.clock(targets)
+    Boss.sight(targets)
+    return Boss.seen.clock
 end
 
 -- Troca de missao na espera do boss: pega a ultima missao comum com o NPC e repete ate o boss aparecer vivo; ai volta e, se a do boss saiu, pega de
@@ -4936,6 +5156,12 @@ function Boss.npcOf(mob)
     return e and e.model or a and a.npc or mob .. NAMES.GiverSuffix
 end
 
+function Boss.activeIds()
+    local out = {}
+    for _, a in ipairs(Quest.active() or {}) do if type(a) == "table" and type(a.Id) == "string" then table.insert(out, a.Id) end end
+    return out
+end
+
 function Boss.swapping()
     local p, mode = Store.place(), CONFIG.Farm.Mode
     local w = p.swap
@@ -4944,10 +5170,49 @@ function Boss.swapping()
         and CONFIG.Quest.BossFill and (mode == "Auto" or mode == "Current")
     local list = ok and Quest.active() or {}
     if #list > 0 and not Quest.inActive(w.boss, w.npc) and not Quest.inActive(w.last, w.lastNpc) then ok = false end -- voce pegou outra no meio
+    if ok then ok = Boss.yours(w, list) end
     if ok then return w end
     p.swap = nil
     markDirty()
     return nil
+end
+
+-- Voce mudou de missao no meio da espera: false larga a troca, e o hub segue a rastreada. A que voce so pegou no NPC, sem rastrear, passa a ser a
+-- "ultima missao" (MEDIDO na v29: pegar uma nao muda a rastreada). O hub so pega a do boss e a ultima, entao qualquer outra e sua.
+function Boss.yours(w, list)
+    local function ours(id)
+        for _, n in ipairs({ w.boss, w.last }) do if Logic.hasWords(n, id) or Logic.hasWords(id, n) then return true end end
+        return false
+    end
+    local track = LocalPlayer:GetAttribute("CurrentQuest")
+    if type(track) == "string" and track ~= "" and track ~= w.track and not ours(track) then
+        notify("Você mudou de missão: seguindo " .. track .. ".")
+        return false
+    end
+    local hasBoss, hasLast = Quest.inActive(w.boss, w.npc) ~= nil, Quest.inActive(w.last, w.lastNpc) ~= nil
+    if w.both and hasLast and not hasBoss then -- as duas cabiam e a do boss saiu sem o hub mexer
+        notify("A missão de " .. w.boss .. " foi largada: fico só na atual.")
+        return false
+    end
+    w.both = hasBoss and hasLast or nil
+    w.known = type(w.known) == "table" and w.known or {}
+    for _, a in ipairs(list) do
+        if type(a) == "table" and type(a.Id) == "string" and a.Id ~= "" and not ours(a.Id) and not table.find(w.known, a.Id) then
+            table.insert(w.known, a.Id)
+            local goal, p = tonumber(a.Goal) or 1, Store.place()
+            if goal > 1 and (a.Step == nil or a.Step == "") and not Boss.known(a.Id) then
+                notify("Você pegou " .. a.Id .. ": faço essa enquanto o boss não nasce.")
+                for _, id in ipairs(Boss.activeIds()) do if not table.find(w.known, id) then table.insert(w.known, id) end end -- a anterior nao volta a contar como nova
+                w.last, w.lastNpc, w.need, w.kills = a.Id, type(a.Npc) == "string" and a.Npc ~= "" and a.Npc or Boss.npcOf(a.Id), goal, 0
+                p.lastMob, p.lastMax = w.last, goal
+                w.both = nil
+                Boss.swapTo(w, "do")
+            else
+                notify("Para eu ir em " .. a.Id .. ", ligue o Rastrear dela no jogo.")
+            end
+        end
+    end
+    return true
 end
 
 function Boss.swapTo(w, phase)
@@ -4981,14 +5246,22 @@ function Boss.swapStep(root, w)
     end
     local targets = { w.boss }
     for _, form in ipairs(Boss.forms(w.boss)) do table.insert(targets, form) end -- o Elf Leader vivo tambem vale: ele vira o King
+    local place = Boss.place(w.boss) or Boss.place(Boss.first(w.boss))
     local seen, goBack = Boss.sight(targets), nil
-    local function travel() return on() and Boss.sight(targets) == nil end
-    if seen and w.phase ~= "back" then
+    local function due() -- o relogio do jogo diz que ele nasce quando eu chegar la; com folga para montar e para o ultimo trecho
+        local secs, _, _, r = Boss.clock(targets), World.character()
+        return secs ~= nil and place ~= nil and r ~= nil and secs <= Move.eta(flatDist(r.Position, place)) + 8 and secs or nil
+    end
+    local function travel() return on() and Boss.sight(targets) == nil and due() == nil end
+    local soon = due()
+    if (seen or soon) and w.phase ~= "back" then
         Boss.backs = (Boss.backs or 0) + 1
-        Boss.backLog = ("%s, pelo %s, a %d studs"):format(seen.name, seen.by, seen.dist)
+        Boss.backLog = seen and ("%s, pelo %s, a %d studs"):format(seen.name, seen.by, seen.dist) or ("pelo relogio, faltando %d s"):format(soon)
+        Boss.due = soon and os.clock() + soon or -99
         Boss.swapTo(w, "back")
         return
     end
+    local timer = Boss.clock(targets)
     local function near(names) -- o mais perto que nao seja boss
         for _, m in ipairs(World.mobs(names, root.Position, math.huge)) do if not World.isBoss(m.model) then return m end end
         return nil
@@ -5065,7 +5338,8 @@ function Boss.swapStep(root, w)
             Boss.swapTo(w, "take")
             return
         end
-        local hint = ("Missão de %s: %s. Fico nela até %s aparecer vivo."):format(w.last, a and ("%d de %d"):format(a.cur, a.max) or ("%d mortos"):format(w.kills), w.boss)
+        local hint = ("Missão de %s: %s. Fico nela até %s nascer%s."):format(w.last, a and ("%d de %d"):format(a.cur, a.max) or ("%d mortos"):format(w.kills), w.boss,
+            timer and (" (%s)"):format(Logic.formatTime(timer)) or "")
         local mob = near({ w.last })
         if mob then
             local pos = mob.root.Position
@@ -5108,9 +5382,9 @@ function Boss.swapStep(root, w)
         end
         return
     end
-    local place = Boss.place(w.boss) or Boss.place(Boss.first(w.boss))
-    State.hint = ("%s está vivo. Voltando para ele."):format(seen and seen.name or w.boss)
-    if seen then
+    State.hint = seen and ("%s está vivo. Voltando para ele."):format(seen.name) or ("Voltando para chegar junto com %s."):format(w.boss)
+    local function coming() return Boss.sight(targets) ~= nil or os.clock() < Boss.due + 15 end
+    if coming() then
         w.lostAt = nil
     elseif place and flatDist(root.Position, place) > 600 then -- mataram ele antes de eu chegar
         w.lostAt = w.lostAt or os.clock()
@@ -5118,7 +5392,7 @@ function Boss.swapStep(root, w)
     end
     local function back() -- na volta, para no meio se ele sumir
         if not on() then return false end
-        if Boss.sight(targets) then w.lostAt = nil else w.lostAt = w.lostAt or os.clock() end
+        if coming() then w.lostAt = nil else w.lostAt = w.lostAt or os.clock() end
         local _, _, r = World.character()
         return w.lostAt == nil or os.clock() - w.lostAt < 6 or r ~= nil and place ~= nil and flatDist(r.Position, place) <= 600
     end
@@ -5156,13 +5430,22 @@ function Boss.wait(root, name, targets, on)
     local function alive() return Farm.alive() and on() and Boss.sight(targets) == nil end
     if seen and seen.by == "painel" and place and flatDist(root.Position, place) < 300 then -- o painel diz vivo e aqui nao tem ninguem
         Boss.panelAt = Boss.panelAt or os.clock()
-        if os.clock() - Boss.panelAt > 6 then Boss.panelBad, Boss.panelAt = true, nil end
+        if os.clock() - Boss.panelAt > 6 then Boss.panelBad, Boss.panelAt = os.clock() + 120, nil end
     else
         Boss.panelAt = nil
     end
     if CONFIG.Quest.BossFill and place and not b and not turning and not seen then
         Boss.waitAt = os.clock()
         local last, need = Boss.previous(name)
+        local clock = Boss.clock(targets)
+        local spot = clock and last and Store.position("mobs", last)
+        if clock and flatDist(root.Position, place) < 600 and clock <= (spot and Move.eta(flatDist(spot, place)) * 2 or 10) then
+            State.status = ("%s nasce em %d s"):format(first, clock)
+            State.hint = "Não dá tempo de ir na última missão e voltar."
+            local goal = place + Vector3.new(0, 30, 0)
+            if (root.Position - goal).Magnitude > 12 then Move.to(goal, 5, alive) else Move.stay(); Farm.wait(0.3) end
+            return
+        end
         if last and CONFIG.Farm.Mode ~= "Boss" and os.clock() >= Boss.noTake and (Park.bad[last] or 0) <= os.clock() then
             if os.clock() - State.repeatAt < 4 then -- acabou de apertar Repetir: a do boss precisa voltar antes de sair
                 State.status = "Esperando " .. name .. " nascer"
@@ -5174,7 +5457,8 @@ function Boss.wait(root, name, targets, on)
             local npc = a and a.npc or Boss.npcOf(name)
             local g = World.giver(npc)
             if g and g.prompt then Store.remember("givers", npc, g.pos) end
-            Store.place().swap = { boss = name, npc = npc, last = last, lastNpc = Boss.npcOf(last), need = need, phase = "take", at = os.time(), kills = 0 }
+            Store.place().swap = { boss = name, npc = npc, last = last, lastNpc = Boss.npcOf(last), need = need, phase = "take", at = os.time(), kills = 0,
+                known = Boss.activeIds(), track = LocalPlayer:GetAttribute("CurrentQuest") }
             markDirty()
             return
         end
@@ -6370,7 +6654,23 @@ function Farm.step()
     end
     if Act.busy then task.wait(0.1); return end
     if not Combat.lowHealth(hum) and Farm.bossChest(root) then return end
+    local q = State.quest
+    if q and not q.done then -- a missao de NPC em andamento, para saber quando ela ficou para tras
+        local a = Quest.inActive(q.mob)
+        if a and a.npc and string.sub(a.npc, -#NAMES.GiverSuffix) == NAMES.GiverSuffix and not Store.place().swap then Quest.sub = { mob = q.mob, npc = a.npc } end
+    end
     local swap = not Combat.lowHealth(hum) and Boss.swapping()
+    -- so troca entre uma missao e outra: a atual completa, ou a do boss sem ele vivo e sem a da espera pela metade
+    local free = q and q.done and Quest.sub and Quest.sub.mob == q.mob
+    if swap then
+        Quest.sub = { mob = swap.boss, npc = swap.npc }
+        local a = Quest.inActive(swap.last, swap.lastNpc)
+        free = swap.phase ~= "back" and (not a or a.cur == 0 or a.cur >= a.max)
+    elseif q and not q.done and Quest.sub and Quest.sub.mob == q.mob and Boss.gone(q) then
+        free = true
+    end
+    local up = free and not Combat.lowHealth(hum) and Quest.nextUp()
+    if up then Quest.goNext(up); return end
     if swap then Boss.swapStep(root, swap); return end
     local targets, level = Quest.targets(), (Quest.level())
     local entry, best = Quest.best(level)
@@ -7207,6 +7507,8 @@ function Farm.report()
         Broom.rise and ("sobe ate %d studs por segundo com a camera para cima"):format(Broom.rise) or "subida ainda nao medida",
         Broom.sink and ("desce ate %d"):format(-Broom.sink) or "descida ainda nao medida", Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
     for _, line in ipairs(Broom.log) do add("  %s", line) end
+    add("Luta: deu a vez ao jogo %d vez(es)%s", Move.yields, #Move.log > 0 and " | puxoes:" or " | nenhum puxao")
+    for _, line in ipairs(Move.log) do add("  puxao: %s", line) end
     add("Noclip: %d paredes abertas no caminho, %d abertas agora%s", Move.opened, (function() local n = 0; for _ in pairs(Move.open) do n += 1 end; return n end)(),
         Broom.bump and (" | ainda assim parou %d vez(es), a ultima em: %s"):format(Broom.bumps, Broom.bump) or "")
     add("Ataque: %s | calibrado: %s | golpes %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
@@ -7266,8 +7568,19 @@ function Farm.report()
     end
     add("Espera do boss: %s | missao anterior %s | %d mobs mortos na espera | missoes ativas ao mesmo tempo: no maximo %d", CONFIG.Quest.BossFill and "farma" or "parado",
         tostring(Boss.previous(State.quest and State.quest.mob or CONFIG.Farm.Boss)), Boss.filled, Quest.most or 0)
+    add("Proxima missao: %s", Quest.nextNote or "a atual ainda serve")
+    local signs = {}
+    for _, e in ipairs(ROUTE) do
+        if e.level and e.level >= (Quest.level() or 0) - 400 then
+            local at = Store.position("givers", e.model)
+            table.insert(signs, ("%s | %s | nivel %d%s | x%s | %s"):format(e.id, e.model, e.level, e.top and " a " .. e.top or "", tostring(e.count or "?"),
+                at and ("%d, %d, %d"):format(at.X, at.Y, at.Z) or "lugar desconhecido"))
+        end
+    end
+    section("Missoes do seu nivel, das placas e tabelas", signs, 14)
+    if Quest.rows then add("NPCs de missao nas tabelas do jogo: %d%s", #Quest.rows, Quest.rows[1] and (" | exemplo: %s, nivel %s a %s"):format(Quest.rows[1].npc, tostring(Quest.rows[1].level), tostring(Quest.rows[1].top)) or "") end
     add("Boss visto vivo de longe: voltou %d vez(es)%s | mais longe que um boss vivo apareceu: %s%s", Boss.backs or 0, Boss.backLog and ", a ultima: " .. Boss.backLog or "",
-        Boss.reach.name and ("%s a %d studs"):format(Boss.reach.name, Boss.reach.dist) or "nenhum", Boss.panelBad and " | o painel disse vivo sem ter boss: ignorado" or "")
+        Boss.reach.name and ("%s a %d studs"):format(Boss.reach.name, Boss.reach.dist) or "nenhum", Boss.panelBad > os.clock() and " | o painel disse vivo sem ter boss: ignorado" or "")
     for i, x in ipairs(Boss.panels()) do
         if i <= 12 then add("  painel %s | %s | %s", x.name, x.up == nil and "sem sinal claro" or x.up and "vivo" or "morto", x.says ~= "" and x.says or "sem texto") end
     end
@@ -7791,8 +8104,9 @@ function UI.build()
         CONFIG.Quest.Level = n and math.clamp(math.floor(n), 0, 100000) or 0
     end)
     toggle(prefs, "Repetir missão", "Aperta Repeat Quest quando a missão termina", CONFIG.Quest, "AutoRepeat")
+    toggle(prefs, "Ir para a próxima missão", "No modo Missão atual: terminou a sua e o nível já serve para uma maior", CONFIG.Quest, "NextUp")
     toggle(prefs, "Missões de boss", "Duas mortes num boss: volta às comuns por 15 min", CONFIG.Quest, "Bosses")
-    toggle(prefs, "Farmar enquanto o boss não nasce", "Repete a sua última missão e volta quando o boss aparecer vivo", CONFIG.Quest, "BossFill")
+    toggle(prefs, "Farmar enquanto o boss não nasce", "Repete a sua última missão e volta na hora em que o boss nasce", CONFIG.Quest, "BossFill")
 
     local jam = card(missions, "Se uma etapa travar")
     choice(jam, "Travou", { { "Mobs", "Matar mobs" }, { "Boss", "Caçar boss" }, { "Stay", "Insistir nela" } }, CONFIG.Farm, "Stuck", Park.clear)
@@ -8079,6 +8393,7 @@ function State.unload()
     env.__GrimoiresHub = nil
 end
 
+World.loadSigns()
 World.readRoute()
 Boss.learn()
 UI.build()

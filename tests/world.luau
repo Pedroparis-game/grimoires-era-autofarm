@@ -292,7 +292,7 @@ INST[workspace.CurrentCamera].extra.WorldToViewportPoint = function(_, p)
 end
 INST[workspace].extra.Blockcast = function(_, from, _, ray, params) return W.cast and W.cast(from.Position, ray, params) or nil end
 INST[workspace].extra.Raycast = function(_, origin, ray, params)
-    if ray and ray.Y == 0 then return W.ray and W.ray(origin, ray, params) or nil end -- para a frente: so as paredes do teste
+    if ray and (ray.X ~= 0 or ray.Z ~= 0) then return W.ray and W.ray(origin, ray, params) or nil end -- para a frente, reto ou inclinado: so as paredes do teste
     return { Position = Vector3.new(origin.X, 0, origin.Z) }
 end
 

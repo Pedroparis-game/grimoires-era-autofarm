@@ -358,22 +358,55 @@ n = k("Ember Acolyte")
 ok = until_(60, function() return k("Ember Acolyte") > n + 1 end)
 check("mataram ele antes: volta para a missao", ok and root().Position.X > arena.X + 2000, S.status)
 
--- painel do jogo: sem sinal claro nao vale; com uma barra de vida, vale; e se la nao tem ninguem, deixa de valer
+-- painel do jogo (textos MEDIDOS na v29): "is alive!" vale; se la nao tem ninguem, deixa de valer por um tempo; Timer escondido nao vale
 local board = Instance.new("Folder")
 board.Name, board.Parent = "BossIndicators", workspace
 local sign = newPart("Magma Warlock", arena, board)
 local gui = Instance.new("BillboardGui")
 gui.Name, gui.Parent = "Boss", sign
-local label = Instance.new("TextLabel")
-label.Name, label.Text, label.Parent = "Info", "Level 1700", gui
+local label, timer = Instance.new("TextLabel"), Instance.new("TextLabel")
+label.Name, label.Text, label.Parent = "Title", "Magma Warlock spawns in...", gui
+timer.Name, timer.Text, timer.Visible, timer.Parent = "Timer", "3s", false, gui
 runSim(3)
-check("painel sem sinal claro: nao volta", root().Position.X > arena.X + 2000 and string.find(H.Report(), "painel Magma Warlock | sem sinal claro | Info='Level 1700'", 1, true) ~= nil, string.match(H.Report(), "painel [^\n]+"))
-label.Text = "18.5k / 20k"
-ok = until_(40, function() return Boss.panelBad == true end)
-check("painel com vida: vai ver; sem boss la, para de acreditar nele", ok and Boss.backs >= 1 and string.find(tostring(Boss.backLog), "pelo painel", 1, true) ~= nil, tostring(Boss.backLog) .. " " .. S.status)
+check("painel com o Timer escondido: nao volta", root().Position.X > arena.X + 2000 and Boss.clock({ "Magma Warlock" }) == nil, S.status)
+label.Text = "Magma Warlock is alive!"
+ok = until_(40, function() return Boss.panelBad > SIM.time end)
+check("painel diz vivo: vai ver; sem boss la, para de acreditar nele por um tempo", ok and Boss.backs >= 1 and string.find(tostring(Boss.backLog), "pelo painel", 1, true) ~= nil, tostring(Boss.backLog) .. " " .. S.status)
+label.Text = "Magma Warlock spawns in..."
 n = k("Ember Acolyte")
 ok = until_(60, function() return k("Ember Acolyte") > n end)
 check("e volta para a ultima missao", ok, S.status)
+
+-- relogio do painel: sai a tempo de chegar junto com ele, e nao antes
+local bornAt = SIM.time + 90
+timer.Visible = true
+local clock = task.spawn(function()
+    while SIM.time < bornAt do timer.Text = ("%d:%02d"):format((bornAt - SIM.time) // 60, (bornAt - SIM.time) % 60); task.wait(0.25) end
+    timer.Visible, label.Text = false, "Magma Warlock is alive!"
+    born()
+end)
+until_(80, function() return T.Store.place().swap ~= nil and T.Store.place().swap.phase == "back" end)
+local left = bornAt - SIM.time
+check("relogio: fica na missao e sai so a tempo da viagem", left > 5 and left < 60 and string.find(tostring(Boss.backLog), "pelo relogio", 1, true) ~= nil, left .. " " .. tostring(Boss.backLog))
+until_(80, function() return (root().Position - arena).Magnitude < 60 end)
+local early = bornAt - SIM.time
+ok = until_(60, function() return k("Magma Warlock") >= 2 end)
+check("chega junto com o boss e luta", ok and math.abs(early) < 25 and SIM.time - bornAt < 25, early .. " " .. SIM.time - bornAt .. " " .. S.status)
+
+-- morreu e o painel diz que volta logo: nao da tempo de ir e voltar, entao espera ali
+local back = SIM.time + 14
+label.Text, timer.Visible = "Magma Warlock spawns in...", true
+task.spawn(function()
+    while SIM.time < back do timer.Text = math.floor(back - SIM.time) .. "s"; task.wait(0.25) end
+    timer.Visible, label.Text = false, "Magma Warlock is alive!"
+    born()
+end)
+Q.list, T.Store.place().swap = {}, nil
+W.setQuest("Magma Warlock", "the Magma Warlock", 1)
+runSim(8)
+check("nao da tempo de ir e voltar: espera na arena", (root().Position - arena).Magnitude < 100 and string.find(S.status, "nasce em", 1, true) ~= nil, (root().Position - arena).Magnitude .. " " .. S.status)
+ok = until_(40, function() return k("Magma Warlock") >= 3 end)
+check("e luta quando ele nasce", ok, S.status)
 board:Destroy()
 
 cycle(2)
@@ -388,6 +421,64 @@ ok = until_(240, function() return T.Store.place().swap == nil and Boss.takeLog 
 check("NPC recusou: guarda o motivo e a missao do boss continua", ok and Q.list[1].kind == "Magma Warlock", tostring(Boss.takeLog) .. " " .. S.status)
 ok = until_(90, function() return k("Ember Acolyte") >= 1 end)
 check("e mata os mobs dela assim mesmo", ok, S.status)
+
+-- ele muda de missao no meio da espera
+local hound = arena + Vector3.new(60, 0, 0)
+NPC["Lava Hound"], NPC["Pyre Zealot"] = "Lava Hound Quest Giver", "Pyre Zealot Quest Giver"
+cycle(3)
+until_(60, function() return k("Ember Acolyte") >= 1 end)
+W.setQuest("Lava Hound", "Lava Hounds", 5) -- so pegou no NPC: a rastreada continua sendo a do boss
+ok = until_(60, function() return k("Lava Hound") >= 2 end)
+check("pegou outra no meio da espera: ela vira a missao da espera", ok and T.Store.place().swap ~= nil and T.Store.place().swap.last == "Lava Hound", S.status)
+cycle(3)
+until_(60, function() return k("Ember Acolyte") >= 1 end)
+Q.taken = ""
+table.clear(Q.list)
+W.setQuest("Lava Hound", "Lava Hounds", 5)
+LocalPlayer:SetAttribute("CurrentQuest", "Lava Hound")
+ok = until_(60, function() return k("Lava Hound") >= 2 end)
+check("rastreou outra: larga a espera e segue a dele", ok and T.Store.place().swap == nil and not string.find(Q.taken, "Magma", 1, true), Q.taken .. " " .. S.status)
+LocalPlayer:SetAttribute("CurrentQuest", nil)
+
+-- a missao do boss ficou para tras: vai para a proxima (nomes e niveis inventados, menos o formato da placa)
+local up = arena + Vector3.new(-1500, 0, 0)
+LocalPlayer:SetAttribute("PlayerLevel", 1905)
+T.Quest.levelAt, T.Quest.rows, T.Quest.toldFor = nil, nil, nil
+moduleData[Instance.new("ModuleScript")] = {}
+local mod = Instance.new("ModuleScript")
+mod.Name = "QuestGiverList"
+moduleData[mod] = { ["Frost Giant Quest Giver"] = { Level = 1900, MaxLevel = 1990 } }
+W.addNpc("Kiln Master", arena + Vector3.new(-60, 0, 20), "Magma Warlock", "the Magma Warlock", 1, "Kiln Quest Giver", "Boss Lv 1700\nMagma Warlock")
+cycle(2)
+ok = until_(60, function() return k("Ember Acolyte") >= 7 end)
+check("nao sabe qual e a proxima: continua, avisa e poe no relatorio", ok and string.find(H.Report(), "Frost Giant | Frost Giant Quest Giver | nivel 1900 a 1990 | x? | lugar desconhecido", 1, true) ~= nil
+    and string.find(H.Report(), "Proxima missao: Depois de Magma Warlock vem Frost Giant (nível 1900), mas não sei onde fica", 1, true) ~= nil, S.status .. " " .. tostring(T.Quest.nextNote))
+W.addNpc("Snow Sage", up, "Pyre Zealot", "Pyre Zealots", 3, "Pyre Zealot Quest Giver", "Quest 1800~1899\nPyre Zealot x3")
+runSim(12)
+check("a placa lida fica salva", T.Store.place().signs["Pyre Zealot Quest Giver"] ~= nil and T.Store.place().signs["Pyre Zealot Quest Giver"].level == 1800)
+C.Quest.NextUp = false
+cycle(2)
+until_(60, function() return k("Ember Acolyte") >= 3 end)
+check("opcao desligada: nao troca", T.Store.place().main == nil and not string.find(Q.taken, "Pyre", 1, true), Q.taken)
+C.Quest.NextUp = true
+for i = 1, 3 do spawn_("Pyre Zealot", up + Vector3.new(i * 8, 0, 40), 20) end
+ok = until_(90, function() return T.Store.place().main ~= nil end)
+local cut = Q.list
+for _, q in ipairs(cut) do if q.kind == "Ember Acolyte" then ok = ok and q.cur == 0 end end
+check("terminou a da espera: pega a proxima no NPC dela", ok and T.Store.place().main ~= nil and T.Store.place().swap == nil, Q.taken .. " " .. S.status)
+born()
+LocalPlayer:SetAttribute("CurrentQuest", "Magma Warlock")
+T.Store.place().main.track = "Magma Warlock" -- MEDIDO: pegar uma missao nao muda a rastreada
+n = k("Magma Warlock")
+ok = until_(120, function() return k("Pyre Zealot") >= 7 end)
+check("faz e repete a nova, mesmo com a do boss antigo rastreada e ele vivo", ok and k("Magma Warlock") == n and S.quest.mob == "Pyre Zealot" and T.Store.place().lastMob == "Pyre Zealot", k("Pyre Zealot") .. " " .. S.status .. " " .. tostring(S.hint))
+LocalPlayer:SetAttribute("CurrentQuest", "Lava Hound")
+Q.list = {}
+W.setQuest("Lava Hound", "Lava Hounds", 5)
+n = k("Lava Hound")
+ok = until_(60, function() return k("Lava Hound") > n end)
+check("e se ele rastrear outra, segue a dele", ok and T.Store.place().main == nil, S.status)
+LocalPlayer:SetAttribute("CurrentQuest", nil)
 
 T.Farm.set(false)
 check("nenhum erro interno no relatorio", #S.faults == 0, S.faults[1] and S.faults[1].err)
