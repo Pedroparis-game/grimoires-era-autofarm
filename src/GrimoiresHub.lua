@@ -100,9 +100,14 @@
       se for outra missao, vai ate o ponto e pega com o NPC de la. As placas ficam de reserva. MEDIDO: com a do Hollow King rastreada, QuestAlvoNome
       e 'Hollow King' e o ponto e o do boss, e pegar ou repetir a ultima missao nao muda isso. O que o marcador diz com a proxima ainda por pegar NAO
       foi medido; o relatorio mostra na linha "Marcador do jogo".
+    v32: MEDIDO no relatorio da v30: 0 puxoes com 152 skills. Os Gale Deserters (nivel 2070) matam o Pedro no nivel 2102, e cada volta custa 4.900 studs.
+      O hub passa a medir tambem a vida perdida em cada posicao em volta do mob e fica com a que acerta apanhando menos; e, entre os mobs da missao,
+      comeca pelo mais isolado. A primeira que ele testa e por baixo do mob, dentro do chao (ideia do Pedro), e na saida sobe ate a superficie antes de
+      soltar o personagem. Pedido do Pedro: nunca recuar nem parar para recuperar vida. NAO foi medido: o alcance do golpe dos mobs, e se o golpe do
+      Pedro acerta por baixo.
 ]]
 
-local VERSION = 31
+local VERSION = 32
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -175,7 +180,7 @@ local DEFAULT_CONFIG = {
     Quest = { Level = 0, AutoRepeat = true, Bosses = true, -- Level 0 = ler do jogo
         BossFill = true, -- missao de boss com ele morto: faz a ultima missao comum ate ele nascer
         NextUp = true }, -- modo "Current": terminou a missao e o nivel ja serve para uma maior que o hub conhece: vai para ela
-    Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5,
+    Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, -- "Glue" | "Above" | "Side" | "Under"
         UseBroom = true }, -- vassoura para viagem (W+Q + camera); CFrame so como fallback e combate (desmontado)
     Combat = {
         Range = 7, Interval = 0.15,
@@ -608,6 +613,10 @@ function Logic.sameQuest(a, b)
     return inside(a, b) or inside(b, a)
 end
 
+-- Quanto vale uma posicao de luta: acertos por segundo, contando o tempo perdido quando ele morre. hurt: parte da vida perdida por segundo.
+-- 60 s por morte: a volta medida na v30 leva 42 a 47 s, mais o renascer (suposicao).
+function Logic.worth(rate, hurt) return rate / (1 + hurt * 60) end
+
 -- Pontos de busca em volta de um centro: aneis de `step` em `step` studs ate `radius`.
 function Logic.ringPoint(n, step, radius)
     if n == 0 then return 0, 0 end
@@ -937,6 +946,22 @@ function World.hostiles(from, maxDist)
     end
     table.sort(out, function(a, b) return a.dist < b.dist end)
     return out
+end
+
+-- Por qual da lista comecar: perto e com pouca gente em volta. O que ja esta colado e ferido vem primeiro.
+function World.calm(list)
+    local first = list[1]
+    if not first or #list == 1 or first.dist < 15 and first.hum.Health < first.hum.MaxHealth then return first end
+    local _, _, root = World.character()
+    if not root then return first end
+    local all, best, bestScore = World.hostiles(root.Position, first.dist + 80), first, nil
+    for _, m in ipairs(list) do
+        if m.dist > first.dist + 50 then break end
+        local score = m.dist
+        for _, o in ipairs(all) do if o.model ~= m.model and (o.root.Position - m.root.Position).Magnitude < 20 then score += 15 end end
+        if not bestScore or score < bestScore then best, bestScore = m, score end
+    end
+    return best
 end
 
 -- Mobs vivos com um dos nomes, do mais perto ao mais longe. Jogadores nunca entram.
@@ -1973,6 +1998,7 @@ end
 
 -- Vai de vassoura ate perto do destino. Devolve false se nao chegou; nesse caso o voo do script continua dali.
 function Broom.travel(goal, alive)
+    Move.rise()
     local _, _, root = World.character()
     if Move.goal or Move.follow then Move.goal, Move.follow = root.Position, nil end -- estava no ar: fica parado enquanto monta
     if not Broom.mount() then
@@ -2163,7 +2189,20 @@ function Move.stop()
     Move.goal, Move.follow = nil, nil
     Broom.hands(false)
     Broom.flying = false
-    Move.release()
+    if not Move.sunk then Move.release() end -- dentro do chao: o Heartbeat sobe ate a superficie e so la solta
+end
+
+-- Sai de dentro do chao, no ritmo do voo, e espera chegar.
+function Move.rise()
+    if not Move.sunk then return end
+    Move.goal, Move.follow = nil, nil
+    local limit = os.clock() + 4
+    while Move.sunk and os.clock() < limit do task.wait(0.05) end
+end
+-- Onde ele esta, ou a superficie logo acima se estiver dentro do chao.
+function Move.here(root)
+    local pos = root.Position
+    return Move.sunk and Vector3.new(pos.X, math.max(pos.Y, Move.sunk.y), pos.Z) or pos
 end
 
 -- Enquanto um minijogo esta aberto o hub nao toca no personagem. MEDIDO no video da v10: o jogo leva o personagem para uns 10 m
@@ -2172,7 +2211,7 @@ function Move.pause(on)
     if on and not Move.paused then
         Broom.hands(false)
         Broom.flying = false
-        Move.release()
+        if Move.sunk then Move.goal, Move.follow = nil, nil else Move.release() end -- dentro do chao: sobe antes de soltar
     end
     Move.paused, Move.last = on, nil
 end
@@ -2194,7 +2233,7 @@ end
 function Move.stay()
     Broom.dismount()
     local _, _, root = World.character()
-    if root then Move.goal, Move.follow = root.Position, nil end
+    if root then Move.goal, Move.follow = Move.here(root), nil end
 end
 
 -- Noclip: desliga colisao das partes do personagem. Cache para nao chamar GetDescendants todo frame.
@@ -2202,7 +2241,7 @@ do
     local noclipChar, added, clearAt = nil, nil, -99
     connect(RunService.Stepped, function()
         if next(Move.open) then Move.shut(false) end
-        if Move.paused or not (Move.goal or Move.follow or Broom.flying) then return end
+        if not Move.sunk and (Move.paused or not (Move.goal or Move.follow or Broom.flying)) then return end
         local char, _, root = World.character()
         if not char then return end
         if root and os.clock() - clearAt > 0.08 and not Move.clearErr then
@@ -2267,21 +2306,29 @@ function Move.note(pos, dist, goal)
 end
 
 connect(RunService.Heartbeat, function(dt)
-    if Move.paused then return end
+    if Move.paused and not Move.sunk then return end
     local goal, look = Move.goal, nil
     if Move.follow then
-        if not Move.follow.Parent then Move.follow = nil; return end
+        if not Move.follow.Parent then Move.follow = nil; Move.last = nil; return end
         look = Move.follow.Position
         goal = look + Move.offset
         if Move.upright then look = nil end
     end
     local _, _, root = World.character()
+    if Move.follow and root and Move.offset.Y < 0 then
+        Move.sunk = { y = Move.follow.Position.Y + 1, root = root } -- o mob esta de pe na superficie
+    elseif Move.sunk and (Move.sunk.root ~= root or root.Position.Y >= Move.sunk.y - 0.5) then -- renasceu, ou ja saiu do chao
+        Move.sunk = nil
+        if not goal then Move.release(); return end
+    elseif Move.sunk and not goal then
+        goal = Move.here(root)
+    end
     if not goal or not root then Move.last, Move.yield = nil, nil; return end -- o que andar fora do voo do script nao e puxao
     local pos, now, y = root.Position, os.clock(), Move.yield
     if y and Move.follow then
         if (pos - y.pos).Magnitude > 12 * math.max(dt, 1 / 240) then y.quiet = now end
         y.pos = pos
-        if now - y.quiet < 0.2 and now - y.at < 2.5 then
+        if now - y.quiet < 0.2 and now - y.at < 2.5 and not (Move.sunk and pos.Y < goal.Y - 3) then -- dentro do chao nao ha onde parar de cair
             local v = root.AssemblyLinearVelocity
             if v.Y < 0 then root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z) end -- so nao deixa cair: as partes estao sem colisao
             return
@@ -2297,7 +2344,7 @@ connect(RunService.Heartbeat, function(dt)
     if jump > 3 and Move.follow then Move.last = nil; Move.giveWay(pos, "salto"); return end
     local delta = goal - pos
     if Move.follow and delta.Magnitude < 1 then goal, delta = pos, Vector3.zero end -- desvio pequeno nao se corrige
-    local step = CONFIG.Move.FlySpeed * Move.slow * math.min(dt, 0.1)
+    local step = (Move.sunk and math.min(CONFIG.Move.FlySpeed, 40) or CONFIG.Move.FlySpeed) * Move.slow * math.min(dt, 0.1) -- entra e sai do chao devagar
     local new = delta.Magnitude <= step and goal or pos + delta.Unit * step
     if look and (look - new).Magnitude > 0.5 then
         -- O golpe sai na frente do personagem: vira o corpo inteiro para o mob, inclusive para baixo.
@@ -2336,6 +2383,7 @@ end
 
 -- Voo do script. Devolve true, false ou "vassoura" se no meio do caminho ela voltou a valer a pena.
 function Move.fly(goal, within, alive, toGround)
+    Move.rise()
     local _, _, root = World.character()
     if not root then return false end
     Broom.dismount()
@@ -4688,6 +4736,10 @@ Combat.STANCES = {
     Low = { name = "colado em cima do mob", offset = function() return Vector3.new(0, 3, 0) end },
     Stick = { name = "colado do lado do mob", offset = function() return Move.side * 2.5 end },
     Side = { name = "do lado do mob", offset = function() return Move.side * 3.5 end },
+    -- embaixo, dentro do chao: so com offset.Y negativo o voo guarda a superficie em Move.sunk
+    Deep = { name = "por baixo do mob, no chão", offset = function() return Vector3.new(0, -8, 0) end },
+    Under = { name = "colado por baixo do mob, no chão", offset = function() return Vector3.new(0, -5, 0) end },
+    High = { name = "alto, em cima do mob", offset = function() return Vector3.new(0, math.clamp(CONFIG.Move.FlyHeight + 3, 8, 12), 0) end }, -- so entra quando ele apanha demais
     Upright = { name = "em cima do mob, em pé", upright = true, offset = function() return Vector3.new(0, 6, 0) end }, -- a da v2, que acertou no video
 }
 
@@ -4695,7 +4747,9 @@ local FLY_STANCES = {
     Glue = { "Low", "Stick", "Above", "Upright" }, -- as duas ultimas so entram se colado nao acertar
     Above = { "Above", "Side", "Low", "Upright" },
     Side = { "Side", "Above", "Low", "Upright" },
+    Under = { "Deep", "Under", "Above", "Low" },
 }
+Combat.SAFER = { "Deep", "Under", "High" } -- as que o hub testa quando ele apanha demais, nesta ordem
 
 -- Combinacoes de slot e posicao, da preferida para a ultima: "2/Above", "2/Side", ...
 function Combat.setups()
@@ -4704,6 +4758,17 @@ function Combat.setups()
     if not CONFIG.Combat.AutoStance then stances = { stances[1] } end
     local out = {}
     for _, st in ipairs(stances) do table.insert(out, CONFIG.Combat.Slot .. "/" .. st) end
+    local g = Combat.guard
+    for i, st in ipairs(CONFIG.Combat.AutoStance and Combat.SAFER or {}) do
+        local id = CONFIG.Combat.Slot .. "/" .. st
+        local at = table.find(out, id)
+        if g and at then table.remove(out, at) end
+        if g or CONFIG.Combat.Best == id and not at then table.insert(out, math.min(g and i or 2, #out + 1), id) end
+    end
+    if g then -- a que estava em uso ja foi medida: as outras se comparam com ela
+        local at = table.find(out, g.id)
+        if at then table.insert(out, 1, table.remove(out, at)) end
+    end
     return out
 end
 
@@ -4721,6 +4786,7 @@ end
 
 function Combat.recalibrate()
     Combat.id, Combat.calibrated, Combat.score, CONFIG.Combat.Best = nil, false, {}, ""
+    Combat.guard, Combat.guardAt = nil, -99
     markDirty()
 end
 
@@ -4736,7 +4802,14 @@ function Combat.choose(list, score)
     for i, id in ipairs(list) do
         local sc = score[id]
         if not sc or sc.t < Combat.TRY and not sc.dry then return id, false end
-        local rate = sc.hits / math.max(sc.t, 0.1)
+        local rate, g = sc.hits / math.max(sc.t, 0.1), Combat.guard
+        if g then -- ele esta apanhando demais: a que acerta pelo menos metade levando um quarto do dano ja serve
+            local hurt = Combat.hurt(sc)
+            if not sc.dry and rate >= g.rate * 0.5 and hurt <= g.hurt * 0.25 then return id, true end
+            rate = rate >= g.rate * 0.35 and Logic.worth(rate, hurt) or 0
+            if rate > 0 and (not bestRate or rate > bestRate) then best, bestRate = id, rate end
+            continue
+        end
         if rate >= Combat.GOOD and not sc.dry then return id, true end
         if i == 1 then rate *= 1.5 end
         if sc.hits > 0 and (not bestRate or rate > bestRate) then best, bestRate = id, rate end
@@ -4744,8 +4817,48 @@ function Combat.choose(list, score)
     return best, best ~= nil
 end
 
+-- Parte da vida perdida por segundo no alcance do mob.
+function Combat.hurt(sc) return (sc.hurt or 0) / math.max(sc.near or 0, 1) end
+
+-- Apanhando nessa posicao a ponto de morrer em menos de 100 s: mede as outras, sem parar de bater. No maximo uma vez a cada 10 minutos.
+Combat.guardAt, Combat.deaths, Combat.vitals, Combat.deathLog = -99, 0, {}, {}
+function Combat.watchHurt(id, sc)
+    if (sc.near or 0) > 60 then sc.near, sc.hurt, sc.t, sc.hits = sc.near / 2, sc.hurt / 2, sc.t / 2, sc.hits / 2 end -- vale mais o que aconteceu agora
+    if not Combat.calibrated or Combat.guard or not CONFIG.Combat.AutoStance or os.clock() < Combat.guardAt or sc.dry
+        or (sc.near or 0) < 10 or sc.t < Combat.TRY or Combat.hurt(sc) < 0.01 or State.ward and os.clock() - State.ward.at < 30 then return false end -- defendendo alguem nao e hora de testar
+    Combat.guard, Combat.guardAt = { id = id, rate = sc.hits / math.max(sc.t, 0.1), hurt = Combat.hurt(sc) }, os.clock() + 600
+    Combat.score, Combat.calibrated = { [id] = sc }, false
+    return true
+end
+
+-- Vida e mobs em volta nos ultimos segundos, para o relatorio dizer como foi cada morte.
+function Combat.watch()
+    local _, hum, root = World.character()
+    if not State.farming or not hum or not root then return end
+    local near, names = World.hostiles(root.Position, 30), {}
+    for _, m in ipairs(near) do names[m.model.Name] = (names[m.model.Name] or 0) + 1 end
+    table.insert(Combat.vitals, { at = os.clock(), hp = World.health(hum), near = #near, names = names, status = State.status, id = Combat.id })
+    if #Combat.vitals > 16 then table.remove(Combat.vitals, 1) end
+end
+function Combat.died()
+    Combat.deaths += 1
+    local now, last, list, before, drop = os.clock(), Combat.vitals[#Combat.vitals], {}, {}, 0
+    for i, v in ipairs(Combat.vitals) do
+        if now - v.at < 8 then
+            table.insert(before, ("%d%%"):format(v.hp * 100))
+            local was = Combat.vitals[i - 1]
+            if was then drop = math.max(drop, was.hp - v.hp) end
+        end
+    end
+    for name, n in pairs(last and last.names or {}) do table.insert(list, n .. " " .. name) end
+    table.insert(Combat.deathLog, ("%s | posicao %s | a 30 studs: %s | vida a cada meio segundo: %s | maior perda %d%%"):format(last and last.status or "?", last and tostring(last.id) or "?",
+        #list > 0 and table.concat(list, ", ") or "ninguem", #before > 0 and table.concat(before, " ") or "nao lida", drop * 100))
+    if #Combat.deathLog > 6 then table.remove(Combat.deathLog, 1) end
+    table.clear(Combat.vitals)
+end
+
 function Combat.note(id, sc)
-    table.insert(Combat.log, ("%s: %.1f s no alcance, %d acertos%s"):format(id, sc.t, sc.hits, sc.dry and " (parou de acertar)" or ""))
+    table.insert(Combat.log, ("%s: %.1f s no alcance, %d acertos, perdeu %d%% da vida por minuto%s"):format(id, sc.t, sc.hits, Combat.hurt(sc) * 6000, sc.dry and " (parou de acertar)" or ""))
     if #Combat.log > 16 then table.remove(Combat.log, 1) end
 end
 
@@ -4753,6 +4866,8 @@ end
 function Combat.advance()
     Combat.note(Combat.id, Combat.score[Combat.id])
     local nextId, final = Combat.choose(Combat.setups(), Combat.score)
+    if not nextId and Combat.guard then nextId, final = Combat.guard.id, true end
+    if final then Combat.guard = nil end
     if not nextId then
         if Combat.way() == "Click" or CONFIG.Farm.FreeMouse then
             State.hint = "Nenhum golpe comum acertou ainda. Use Extras > Gravar meu ataque e me mande o relatório."
@@ -4956,7 +5071,7 @@ end
 -- probe: mob que talvez nem possa apanhar. Se o ataque ja funcionou antes, desiste dele em vez de trocar o ataque.
 function Combat.fight(target, maxTime, alive, probe)
     local started, lastHp, last = os.clock(), target.hum.Health, os.clock()
-    local lastHit, nextHit, farSince, attacked = os.clock(), 0, os.clock(), false
+    local lastHit, nextHit, farSince, attacked, lastLife = os.clock(), 0, os.clock(), false, nil
     local result, boss = "parado", World.isBoss(target.model) or CONFIG.Farm.Mode == "Boss" and not probe -- mob que so ocupa a espera nao deixa bau
     Combat.mastery = nil
     State.hint = nil
@@ -4979,7 +5094,9 @@ function Combat.fight(target, maxTime, alive, probe)
         Combat.score[id] = sc
         local step = math.min(os.clock() - last, 0.5)
         last = os.clock()
+        local life = World.health(hum)
         if dist <= reach then
+            sc.near, sc.hurt = (sc.near or 0) + step, (sc.hurt or 0) + math.max(0, (lastLife or life) - life)
             if farSince then lastHit, farSince = os.clock(), nil end
             if os.clock() - Combat.lastCast >= Combat.CAST then sc.t += step end
             if os.clock() >= nextHit then
@@ -4997,6 +5114,7 @@ function Combat.fight(target, maxTime, alive, probe)
                 farSince = os.clock()
             end
         end
+        lastLife = life
         local gain, dropped = Combat.gain(), target.hum.Health < lastHp
         local casting = os.clock() - Combat.lastCast < Combat.CAST
         if casting then lastHit += step end
@@ -5013,12 +5131,12 @@ function Combat.fight(target, maxTime, alive, probe)
             if not Combat.armed(Combat.parts(id)) then Combat.hitAt = os.clock() end
         elseif dist <= reach and os.clock() - lastHit > (probe and Combat.hits > 0 and 4 or Combat.DRY) then
             if probe and Combat.hits > 0 then result = "imune"; break end
-            if Combat.calibrated then Combat.score = { [id] = sc } end -- a posicao salva parou de servir: mede tudo de novo
+            if Combat.calibrated then Combat.score, Combat.guard = { [id] = sc }, nil end -- a posicao salva parou de servir: mede tudo de novo
             sc.dry = true
             Combat.advance()
             lastHit = os.clock()
         end
-        if not Combat.calibrated and Combat.id == id and sc.t >= Combat.TRY and not sc.dry then
+        if Combat.watchHurt(id, sc) or not Combat.calibrated and Combat.id == id and sc.t >= Combat.TRY and not sc.dry then
             Combat.advance()
             lastHit = os.clock()
         end
@@ -5076,6 +5194,7 @@ function Farm.gameOk() return game.GameId == GAME.GameId or game.PlaceId == GAME
 
 function Farm.onDeath()
     if not State.farming then return end
+    Combat.died()
     Park.died()
     local now = os.clock()
     table.insert(State.deaths, now)
@@ -5203,6 +5322,7 @@ function Farm.fight(targets, root)
         mob = final or mob
         if not final then label = mob.model.Name .. " (forma de " .. label .. ")" end
     end
+    if not big then mob = World.calm(list) end
     local function alive() return Farm.alive() and CONFIG.Farm.Mode == mode and (not hunt or CONFIG.Farm.Boss == name) end -- trocou no meio: larga
     local entry = Quest.entryOf(targets[1])
     State.status = (mob.dist > 60 and "Indo até " or "Lutando com ") .. label
@@ -5405,9 +5525,10 @@ function Boss.swapStep(root, w)
         return
     end
     local timer = Boss.clock(targets)
-    local function near(names) -- o mais perto que nao seja boss
-        for _, m in ipairs(World.mobs(names, root.Position, math.huge)) do if not World.isBoss(m.model) then return m end end
-        return nil
+    local function near(names) -- o mais perto e isolado que nao seja boss
+        local list = {}
+        for _, m in ipairs(World.mobs(names, root.Position, math.huge)) do if not World.isBoss(m.model) then table.insert(list, m) end end
+        return World.calm(list)
     end
     -- Vai ate o NPC e pega a missao. Devolve true, ou nil e o motivo quando desistiu.
     local function take(mob, npc, spot, count)
@@ -5681,7 +5802,7 @@ end
 -- Segura o personagem no lugar enquanto o numero da tela atualiza.
 local function settle(root)
     Broom.dismount()
-    Move.goal, Move.follow = root.Position, nil
+    Move.goal, Move.follow = Move.here(root), nil
     task.wait(0.5)
 end
 
@@ -7664,6 +7785,10 @@ function Farm.report()
         Broom.rise and ("sobe ate %d studs por segundo com a camera para cima"):format(Broom.rise) or "subida ainda nao medida",
         Broom.sink and ("desce ate %d"):format(-Broom.sink) or "descida ainda nao medida", Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
     for _, line in ipairs(Broom.log) do add("  %s", line) end
+    local sc = Combat.id and Combat.score[Combat.id]
+    add("Mortes: %d | na posicao atual perde %s da vida por minuto%s", Combat.deaths, sc and (sc.near or 0) > 1 and ("%d%%"):format(Combat.hurt(sc) * 6000) or "?",
+        Combat.guard and " | medindo posicoes onde apanhe menos" or "")
+    for _, line in ipairs(Combat.deathLog) do add("  morreu: %s", line) end
     add("Luta: deu a vez ao jogo %d vez(es)%s", Move.yields, #Move.log > 0 and " | puxoes:" or " | nenhum puxao")
     for _, line in ipairs(Move.log) do add("  puxao: %s", line) end
     add("Noclip: %d paredes abertas no caminho, %d abertas agora%s", Move.opened, (function() local n = 0; for _ in pairs(Move.open) do n += 1 end; return n end)(),
@@ -8363,7 +8488,7 @@ function UI.build()
         local rate = sc and sc.t > 1 and (" · %.1f acertos por segundo"):format(sc.hits / sc.t) or ""
         return (Combat.calibrated and "Melhor até agora: " or "Testando: ") .. Combat.describe(Combat.id) .. rate
     end, C.gold)
-    toggle(atk, "Achar a melhor posição sozinho", "Mede os acertos em cima e do lado do mob", CONFIG.Combat, "AutoStance", Combat.recalibrate)
+    toggle(atk, "Achar a melhor posição sozinho", "Mede os acertos e o dano que você leva em cada uma", CONFIG.Combat, "AutoStance", Combat.recalibrate)
     action(atk, "Testar as posições de novo", Combat.recalibrate)
     slider(atk, "Tempo entre golpes", CONFIG.Combat, "Interval", 0.1, 1, 0.05, " s")
     slider(atk, "Alcance do golpe", CONFIG.Combat, "Range", 4, 20, 1, " st")
@@ -8382,7 +8507,7 @@ function UI.build()
         if Broom.nextAt > os.clock() then return ("A vassoura não levou (%s). Voando pelo script; tento de novo em %d s."):format(Broom.why or "?", Broom.nextAt - os.clock()) end
         return "Monta sozinha quando o destino está longe."
     end)
-    choice(fly, "Posição no combate", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
+    choice(fly, "Posição no combate", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" }, { "Under", "Por baixo" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
     slider(fly, "Velocidade do voo do script", CONFIG.Move, "FlySpeed", 20, 600, 10, " st/s", function() Move.slow = 1 end)
     note(fly, function()
         if CONFIG.Move.FlySpeed < 60 then
@@ -8542,6 +8667,7 @@ function State.unload()
     if not State.running then return end
     Farm.set(false)
     Move.stop()
+    Move.rise()
     Store.dirty = true
     Store.save()
     State.running = false
@@ -8583,6 +8709,7 @@ every(0.15, "minijogo", Act.tick)
 every(1, "etapa", Park.tick)
 every(0.5, "mapa", World.learn)
 every(1, "boss", Boss.learn)
+every(0.5, "vida", Combat.watch)
 every(0.5, "esp", Esp.tick)
 every(5, "config", Store.save)
 every(5, "camara AFK", Afk.tick)

@@ -207,6 +207,7 @@ mob("Dark Wizard", Vector3.new(60, 3, 30), 930, { dps = 200 })
 mob("Stone Golem", Vector3.new(0, 3, 60), 920, { immune = true })
 mob("Noble Knight", Vector3.new(-60, 3, 30), 880)
 G.dps = true
+T.Combat.guardAt = 1e9 -- sem procurar a posicao onde apanha menos, para ele morrer aqui
 W.hits, T.Combat.hits = 1, math.max(T.Combat.hits, 1)
 goal("Reach level 950", nil)
 T.Farm.set(true)

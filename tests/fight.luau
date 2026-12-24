@@ -109,7 +109,7 @@ local function swing() -- o servidor decide quem apanha pela posicao e pela fren
     F.last = SIM.time
     local best, way, aimed = aimedMob(9)
     if not best then return end
-    local zone = way.Y < -4 and "Above" or way.Y < -2 and "Low" or "Side"
+    local zone = way.Y < -7 and F.zone and F.zone.High and "High" or way.Y < -4 and "Above" or way.Y < -2 and "Low" or way.Y > 4 and "Under" or "Side"
     local chance = F.zone == nil and 1 or F.zone[zone] or 0
     if aimed then F.luck = (F.luck or 0) + chance end -- erra na proporcao certa, sem sorteio
     if aimed and F.luck >= 1 then
@@ -150,7 +150,8 @@ service("RunService").Heartbeat:Connect(function(dt)
     compass.Visible = target ~= nil
     local near = false
     for m, d in pairs(W.mobs) do
-        if (m.PrimaryPart.Position - me.Position).Magnitude < 25 then near = true end
+        local to = m.PrimaryPart.Position - me.Position
+        if to.Magnitude < 25 and not (F.safe and F.safe(to)) then near = true end
         if d.at and SIM.time - d.at > 8 then d.hum.Health = math.min(d.hp, d.hum.Health + d.hp * 0.01 * dt) end
     end
     F.hp = math.clamp(F.hp + (near and -F.dps or 60) * dt, 0, 1700)
@@ -159,7 +160,7 @@ service("RunService").Heartbeat:Connect(function(dt)
         human().Health = 0
     end
     lowest = math.min(lowest, F.hp)
-    health.Text = F.hp >= 1000 and ("%.1fk / 1.7k"):format(F.hp / 1000) or ("%d / 1.7k"):format(F.hp)
+    health.Text = F.hp >= 1000 and not F.fine and ("%.1fk / 1.7k"):format(F.hp / 1000) or ("%d / 1.7k"):format(F.hp)
 end)
 
 -- mapa: quem da missao, quem nao da, moradores e mobs longe
@@ -212,6 +213,7 @@ F.onSwing = function()
     lastFire = SIM.time
 end
 local fled, t0 = false, SIM.time
+T.Combat.guardAt = 1e9 -- a busca da posicao onde apanha menos tem os proprios testes mais abaixo
 T.Farm.set(true)
 while not F.killed and SIM.time - t0 < 400 do
     runSim(0.5)
@@ -238,6 +240,7 @@ runSim(1)
 -- 1) as opcoes antigas continuam valendo: em cima, com skills e fugindo com 30% de vida
 C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = "Above", true, 30, 0.35
 T.Combat.recalibrate()
+T.Combat.guardAt = 1e9
 -- a cena do relatorio: boss a uns 900 studs, vida so na barra, dano que obriga a fugir
 F.dps = 75
 target = bossPos
@@ -314,6 +317,82 @@ d = arena("surdo com o mouse livre", { deaf = true, time = 60 })
 check("pedido do jogo sem efeito e mouse livre: nunca clica, so avisa", F.mouse == 0 and F.hits == 0 and S.hint ~= nil and string.find(S.hint, "Gravar", 1, true) ~= nil, tostring(S.hint))
 d = arena("surdo", { deaf = true, mouse = true, time = 60 })
 check("pedido do jogo sem efeito: passa para o clique", C.Combat.Way == "Click" and F.hits > 30, d)
+
+-- 2b) apanhando demais: procura uma posicao que acerte levando menos dano, sem parar de bater. O alcance dos golpes aqui e inventado.
+local function brawl(zone, safe, time)
+    F.safe, F.fine = safe, true
+    local C1, C2 = C.Combat.Skills, C.Safety.RestBelow
+    C.Combat.Skills, C.Safety.RestBelow, C.Move.FlyPosition = false, 0, "Side"
+    arena("briga", { zone = zone, time = 10 })
+    F.dps, F.hits, F.hp = 45, 0, 1700
+    local gap, quiet, was = 0, 0, 0
+    for _ = 1, (time or 50) * 2 do
+        runSim(0.5)
+        quiet = F.hits == was and quiet + 0.5 or 0
+        gap, was = math.max(gap, quiet), F.hits
+    end
+    C.Combat.Skills, C.Safety.RestBelow = C1, C2
+    return gap, C.Combat.Best .. " | vida " .. F.hp .. " | " .. table.concat(T.Combat.log, " ; ")
+end
+local below = function(to) return to.Y > 4 end
+local gap
+gap, d = brawl({ Side = 1, Under = 1 }, below)
+check("apanha demais: passa a bater por baixo do mob", C.Combat.Best == "2/Deep" and math.abs(bossPos().Y - root().Position.Y - 8) < 1.2 and F.hits > 60 and gap <= 3, gap .. " | " .. d)
+check("por baixo: olha para cima e para de perder vida", root().CFrame.LookVector.Y > 0.9 and F.hp > 1500 and not string.find(S.status, "ecupera", 1, true), F.hp)
+check("a tela e o relatorio dizem os acertos e o dano", string.find(H.Report(), "2/Side: %d+%.%d s no alcance, %d+ acertos, perdeu %d+%% da vida por minuto") ~= nil and string.find(H.Report(), "na posicao atual perde 0% da vida por minuto", 1, true) ~= nil)
+local part = LocalPlayer.Character:FindFirstChildWhichIsA("BasePart")
+T.Farm.set(false)
+runSim(0.1)
+check("parou dentro do chao: ainda sem colisao, subindo", root().Position.Y < 0 and T.Move.sunk ~= nil and not part.CanCollide, root().Position.Y)
+runSim(2)
+check("sobe ate a superficie e so la solta", root().Position.Y >= 2.9 and T.Move.sunk == nil and part.CanCollide, root().Position.Y)
+T.Farm.set(true)
+runSim(3)
+local deep = root().Position.Y
+T.Farm.set(false)
+local startX, moved, slid = root().Position.X, nil, 0
+task.spawn(function() moved = T.Move.to(Vector3.new(760, 3, 560), 3, function()
+    if root().Position.Y < 0 then slid = math.max(slid, math.abs(root().Position.X - startX)) end
+    return true
+end) end)
+runSim(4)
+check("ir para outro lugar: sai do chao antes", deep < -3 and moved and slid < 3 and root().Position.Y >= 2.5, deep .. " " .. slid .. " " .. root().Position.Y)
+T.Farm.set(true)
+runSim(3)
+W.mobs[boss] = nil
+boss:Destroy() -- o mob some com ele embaixo
+runSim(3)
+check("o mob sumiu: volta para a superficie sem cair", root().Position.Y >= 2.5, root().Position.Y)
+gap, d = brawl({ Side = 1, High = 1 }, function(to) return to.Y < -7 end)
+check("por baixo nao acerta: tenta a proxima e fica no alto", C.Combat.Best == "2/High" and F.hp > 1500, d)
+gap, d = brawl({ Side = 1, Under = 1, High = 1, Above = 1, Low = 1 }, nil, 75)
+check("apanha igual em todas: continua batendo e nao recua", F.hits > 100 and T.Combat.calibrated and T.Combat.guard == nil and not string.find(S.status, "ecupera", 1, true), d)
+T.Farm.set(false)
+C.Move.FlyPosition = "Under"
+T.Combat.recalibrate()
+check("da para escolher Por baixo", T.Combat.setup() == "2/Deep")
+C.Move.FlyPosition, F.safe, F.fine, F.dps = "Above", nil, nil, 0
+runSim(2)
+-- o mais isolado primeiro
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+runSim(5)
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+for i = 1, 4 do W.spawnMob("Ogre", root().Position + Vector3.new(30 + i * 3, 0, 0), 100) end
+local alone = W.spawnMob("Ogre", root().Position + Vector3.new(0, 0, 55), 100)
+runSim(0.5)
+local list = T.World.mobs({ "Ogre" }, root().Position, math.huge)
+check("comeca pelo mob isolado, nao pelo do meio do grupo", #list == 5 and list[1].model ~= alone and T.World.calm(list).model == alone, #list)
+-- mortes no relatorio
+F.dps, F.mortal, T.Combat.guardAt = 400, true, 1e9
+S.bossKill, S.bossFight, C.Safety.RestBelow = nil, nil, 0
+C.Farm.Mode, C.Farm.Mobs = "Mobs", { Ogre = true }
+local fell = T.Combat.deaths
+T.Farm.set(true)
+for _ = 1, 40 do if T.Combat.deaths == fell then runSim(0.5) end end
+check("relatorio da morte: quem estava perto, posicao e a vida antes", T.Combat.deaths == fell + 1 and string.find(H.Report(), "morreu: Lutando com Ogre | posicao 2/%a+ | a 30 studs: %d Ogre | vida a cada meio segundo: %d+%%") ~= nil, tostring(T.Combat.deathLog[#T.Combat.deathLog]))
+T.Farm.set(false)
+C.Farm.Mode, C.Farm.Mobs, F.dps, F.mortal, C.Safety.RestBelow = "Current", {}, 0, false, 30
+runSim(4)
 
 -- 3) outro jogador batendo no mesmo mob nao engana a medida
 local ally = service("RunService").Heartbeat:Connect(function() if W.mobs[boss] and SIM.time % 0.5 < 0.034 then hurt(boss, 40, false) end end)

@@ -310,6 +310,12 @@ local function step(dt)
         me.CFrame = CFrame.lookAt(lower, lower + me.CFrame.LookVector)
         me.AssemblyLinearVelocity = Vector3.new(0, lower.Y > 3 and fall or 0, 0)
     end
+    if me.Position.Y < 0 and not W.hover then -- dentro do chao, sem colisao: nada segura
+        local fall = (me.AssemblyLinearVelocity and me.AssemblyLinearVelocity.Y or 0) - 196 * dt
+        local lower = me.Position + Vector3.new(0, fall * dt, 0)
+        me.CFrame = CFrame.lookAt(lower, lower + me.CFrame.LookVector)
+        me.AssemblyLinearVelocity = Vector3.new(0, fall, 0)
+    end
     local hurt = false
     for m in pairs(W.mobs) do
         if (m.PrimaryPart.Position - me.Position).Magnitude < 7 then hurt = true end
