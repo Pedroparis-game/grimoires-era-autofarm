@@ -105,9 +105,15 @@
       comeca pelo mais isolado. A primeira que ele testa e por baixo do mob, dentro do chao (ideia do Pedro), e na saida sobe ate a superficie antes de
       soltar o personagem. Pedido do Pedro: nunca recuar nem parar para recuperar vida. NAO foi medido: o alcance do golpe dos mobs, e se o golpe do
       Pedro acerta por baixo.
+    v33: MEDIDO no relatorio da v32 (nivel 2141): terminada a do Gale Deserter, o jogo marcou "Chainbound Inquisitor Quest Giver" em 2107, 618, 6325, com
+      CurrentQuest e ActiveQuests vazios (era o que faltava medir na v31); quem da a missao e o Royal Sentry. O hub chegou, apertou 12 vezes as abas
+      AUDIO e GRAPHICS do menu de configuracoes do jogo em vez da conversa, e morreu com 3 Chainbound Inquisitor em volta. As abas valiam como opcao
+      por estarem na mesma caixa de um botao de fechar que ja estava na tela, e com o menu aberto o hub achava que a conversa ja tinha comecado e
+      nem apertava o NPC. Agora o menu de configuracoes nunca e tocado; quem bate no personagem perto do NPC morre antes da conversa; e morrer ali
+      nao conta mais como recusa do NPC: volta logo. NAO foi medido: quem abriu o menu, se a conversa abre com ele por cima, e se da para bater com a conversa aberta.
 ]]
 
-local VERSION = 32
+local VERSION = 33
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -1509,15 +1515,53 @@ function Screen.buttonText(b)
     return Logic.trim((string.gsub(table.concat(parts, " "), "<[^>]->", "")))
 end
 
+-- Menu de configuracoes do jogo: nada nele e opcao de conversa nem minijogo, e o hub nunca aperta nada ali. MEDIDO no relatorio da v32: tem as abas
+-- AUDIO e GRAPHICS. O nome da janela nao foi medido.
+local MENU_TABS = { audio = "som", sound = "som", som = "som", graphics = "video", graficos = "video", video = "video" }
+function Screen.isMenuName(name)
+    local f = Logic.fold(name)
+    return f == "settings" or f == "setting" or string.sub(f, 1, 9) == "configura"
+end
+-- A janela dele que esta aberta agora, ou nil: a caixa que tem as duas abas, subindo enquanto ela nao for a tela inteira.
+function Screen.menu()
+    if Screen.menuAt == Screen.at then return Screen.menuRoot end
+    local tabs, box = {}, Screen.menuNamed
+    for _, t in ipairs(box and {} or Screen.texts) do
+        local kind = #t.Text < 20 and MENU_TABS[(Logic.choice(t.Text))]
+        if kind and not tabs[kind] and Screen.onScreen(t) then tabs[kind] = t end
+    end
+    if tabs.som and tabs.video then
+        box = tabs.som.Parent
+        while box and not box:IsA("LayerCollector") and not tabs.video:IsDescendantOf(box) do box = box.Parent end
+        local vp = workspace.CurrentCamera.ViewportSize
+        while box and box.Parent and box.Parent:IsA("GuiObject") and box.Parent.Name ~= "Janelas"
+            and (box.Parent.AbsoluteSize.X < vp.X * 0.7 or box.Parent.AbsoluteSize.Y < vp.Y * 0.7) do box = box.Parent end
+    end
+    Screen.menuAt, Screen.menuRoot = Screen.at, box
+    return box
+end
+function Screen.inMenu(g)
+    local menu = Screen.menu()
+    return menu ~= nil and (g == menu or g:IsDescendantOf(menu))
+end
+-- Caminho na tela, sem o nome do jogador.
+function Screen.path(g)
+    local out, cur = {}, g
+    while cur and not cur:IsA("PlayerGui") do table.insert(out, 1, cur.Name); cur = cur.Parent end
+    return table.concat(out, ".")
+end
+
 function Screen.scan(fresh)
     if not fresh and os.clock() - Screen.at < 0.3 then return Screen end
-    Screen.at, Screen.texts, Screen.buttons = os.clock(), {}, {}
+    Screen.at, Screen.texts, Screen.buttons, Screen.menuAt, Screen.menuNamed = os.clock(), {}, {}, nil, nil
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
     local function down(o, inLayer) -- so entra no que esta aberto: o jogo guarda dezenas de janelas fechadas
         for _, d in ipairs(o:GetChildren()) do
             if not d:IsA("GuiObject") then
                 local layer = d:IsA("LayerCollector")
                 if not layer or d.Enabled ~= false and d ~= State.gui then down(d, inLayer or layer) end
+            elseif inLayer and d.Visible and not d:IsA("GuiButton") and Screen.isMenuName(d.Name) then
+                if Screen.onScreen(d) then Screen.menuNamed = d end
             elseif inLayer and d.Visible and not (d:IsA("CanvasGroup") and d.GroupTransparency > 0.95) then
                 if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" and (d.TextTransparency or 0) < 0.95 then table.insert(Screen.texts, d) end
                 if d:IsA("GuiButton") then table.insert(Screen.buttons, d) end
@@ -1592,7 +1636,7 @@ function Screen.isScene(text) return string.find(Logic.fold(text), "%(e?spac[eo]
 function Screen.choices()
     local out, empty, digits = {}, {}, {}
     for _, b in ipairs(Screen.buttons) do
-        if Screen.onScreen(b) then
+        if Screen.onScreen(b) and not Screen.inMenu(b) then
             local text = Screen.buttonText(b)
             if string.find(Logic.plain(text), "%a") then
                 table.insert(out, { gui = b, text = text, button = true })
@@ -1604,7 +1648,7 @@ function Screen.choices()
     for _, t in ipairs(Screen.texts) do
         local inButton, cur = false, t
         while cur and not inButton do inButton, cur = cur:IsA("GuiButton"), cur.Parent end
-        if not inButton and Screen.onScreen(t) then
+        if not inButton and Screen.onScreen(t) and not Screen.inMenu(t) then
             local c, size = t.AbsolutePosition + t.AbsoluteSize / 2, t.AbsoluteSize
             if string.match(t.Text, "^%W*[1-9]%W*$") then
                 table.insert(digits, { text = string.match(t.Text, "%d"), x = c.X, y = c.Y })
@@ -2860,7 +2904,7 @@ end
 
 -- O que o jogo marca agora na bussola: o nome (QuestAlvoNome) e o ponto (QuestAlvo) da etapa rastreada. Devolve so o que NAO e da missao atual, da do boss
 -- nem da ultima, parado ha 1,5 s; active: ja esta em ActiveQuests, entao nao falta pegar.
-Quest.markBad, Quest.markLog = {}, {}
+Quest.markBad, Quest.markLog, Quest.soon = {}, {}, -99
 function Quest.markKey(text) return Logic.key((string.gsub(text, "%(?%d+%s*/%s*%d+%)?", ""))) end
 function Quest.readMark()
     local name, pos = LocalPlayer:GetAttribute(NAMES.QuestText), toVector(LocalPlayer:GetAttribute(NAMES.QuestPos))
@@ -2880,7 +2924,8 @@ function Quest.readMark()
 end
 function Quest.marker()
     local m = Quest.readMark()
-    if not m or CONFIG.Farm.Mode ~= "Current" or not CONFIG.Quest.NextUp or os.clock() - m.at < 1.5 or (Quest.markBad[m.key] or 0) > os.clock() then return nil end
+    if not m or CONFIG.Farm.Mode ~= "Current" or not CONFIG.Quest.NextUp or os.clock() - m.at < 1.5
+        or (Quest.markBad[m.key] or 0) > os.clock() and not (Quest.menuBad == m.key and Screen.menu() == nil) then return nil end -- fechou o menu: tenta ja
     if (Logic.needLevel(m.name) or 0) > (Quest.level() or math.huge) or Park.on(Logic.key(m.name)) then return nil end -- "Reach level 2200": continua farmando
     local p, s, q = Store.place(), Quest.sub, State.quest
     local w, main = p.swap, p.main
@@ -2904,7 +2949,7 @@ end
 
 -- Vai ate o ponto marcado e pega a missao com quem estiver la.
 function Quest.goMarked(m)
-    local p, before, name = Store.place(), {}, m.name
+    local p, before, name, died, talk = Store.place(), {}, m.name, State.died, nil
     for _, id in ipairs(Boss.activeIds()) do before[id] = true end
     local function alive()
         local now = Quest.readMark()
@@ -2947,7 +2992,7 @@ function Quest.goMarked(m)
         task.wait(0.4)
         World.readRoute()
         State.status = "Falando com " .. prompt.ObjectText
-        Quest.dialog(prompt, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end, function() return new() ~= nil or not alive() end)
+        talk = Quest.dialog(prompt, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end, function() return new() ~= nil or not alive() end)
         if not new() then task.wait(1) end
         why = "conversei, e a missão não entrou"
     end
@@ -2958,15 +3003,21 @@ function Quest.goMarked(m)
         p.main = kill and { id = a.Id, npc = type(a.Npc) == "string" and a.Npc ~= "" and a.Npc or model and model.Name or "", track = LocalPlayer:GetAttribute("CurrentQuest") } or nil
         p.swap = nil
         markDirty()
-        Quest.ups = (Quest.ups or 0) + 1
+        Quest.ups, Quest.misses[m.key] = (Quest.ups or 0) + 1, nil
         Quest.nextNote = ("O jogo marcou %s e o hub pegou %s"):format(name, a.Id)
         Quest.followMain() -- ja troca a missao em andamento, antes da proxima volta do farm
         notify("Próxima missão: " .. a.Id .. ".")
     elseif State.farming and now and now.key == m.key then
-        Quest.markBad[m.key] = os.clock() + 600
-        State.hint = ("O jogo marcou %s, mas %s. Tento de novo em 10 minutos."):format(name, why)
+        local soft = State.died ~= died and "dead" or talk == "menu" and "menu" or nil
+        local rest = Quest.again(m.key, soft, 600)
+        Quest.markBad[m.key], Quest.menuBad = os.clock() + rest, soft == "menu" and m.key or nil
+        Quest.soon = rest < 600 and os.clock() + rest or -99
+        if soft then why = Quest.WHY[soft]:format(prompt and prompt.ObjectText or name) end
+        State.hint = soft and why .. (rest < 600 and ". Já vou tentar de novo." or ". Tento de novo em 10 minutos.") or ("O jogo marcou %s, mas %s. Tento de novo em 10 minutos."):format(name, why)
         table.insert(Quest.markLog, ("nao pegou %s: %s"):format(name, why))
-        Quest.retake()
+        local t = State.tracked
+        if soft and rest >= 600 and t and t.kind == "talk" then Park.park(t, why, 2) end -- senao a etapa "Talk to" levava ele de novo ao mesmo lugar
+        if rest >= 600 then Quest.retake() end
     end
 end
 
@@ -3008,7 +3059,7 @@ end
 function Quest.goNext(e)
     local from, p = Quest.sub.mob, Store.place()
     State.hint = ("Nível %d: a de %s já passou. Vou pegar a de %s (nível %d)."):format(Quest.level() or 0, from, e.id, e.level)
-    local ok, err = Quest.accept(e, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end)
+    local ok, err, soft = Quest.accept(e, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end)
     if not ok then task.wait(1) end
     if ok or Quest.inActive(e.id, e.model) then
         p.main, p.swap = { id = e.id, npc = e.model, track = LocalPlayer:GetAttribute("CurrentQuest") }, nil
@@ -3019,10 +3070,11 @@ function Quest.goNext(e)
         return
     end
     if State.farming then
-        State.blocked[e.id] = os.clock() + 600
-        State.hint = (err or "Não consegui pegar a de " .. e.id) .. ". Tento de novo em 10 minutos."
+        local rest = Quest.again(e.id, soft, 600)
+        State.blocked[e.id] = os.clock() + rest
+        State.hint = (err or "Não consegui pegar a de " .. e.id) .. (rest < 600 and ". Já vou tentar de novo." or ". Tento de novo em 10 minutos.")
         Quest.nextNote = ("Tentou pegar %s (nível %d) e não conseguiu: %s"):format(e.id, e.level, err or "?")
-        Quest.retake()
+        if rest >= 600 then Quest.retake() end
     end
 end
 
@@ -3109,7 +3161,7 @@ end
 
 -- O que apertar agora: aceitar, avancar, a primeira opcao que nao feche a conversa e, quando so sobrar ele, o botao de fechar.
 -- before: botoes que ja estavam na tela antes dela; desses so vale opcao numerada ou
--- a conversa que ja estava aberta (open). Botao solto que nao e de conversa nunca e apertado. asked: opcoes ja escolhidas
+-- a conversa que ja estava aberta (open): um botao de fechar que ja estava la e de outra janela, e o que esta na caixa dele tambem. Botao solto que nao e de conversa nunca e apertado. asked: opcoes ja escolhidas
 -- em cada pagina, para nao repetir a mesma pergunta em vez de fechar.
 function Quest.pickChoice(choices, before, idle, open, asked)
     local others = {}
@@ -3119,7 +3171,9 @@ function Quest.pickChoice(choices, before, idle, open, asked)
     c = Quest.pickWord(choices, NEXT_WORDS, before) or idle > 3 and Quest.pickWord(choices, NEXT_WORDS, others)
     if c or idle < 1.5 then return c or nil, false end
     local boxes = {}
-    for _, x in ipairs(choices) do if CLOSE_WORDS[x.word] or x.digit and not before[x.gui] then boxes[x.gui.Parent] = true end end
+    for _, x in ipairs(choices) do
+        if CLOSE_WORDS[x.word] and (open or not before[x.gui]) or x.digit and not before[x.gui] then boxes[x.gui.Parent] = true end
+    end
     local list, texts = {}, {}
     for _, x in ipairs(choices) do
         local mine = boxes[x.gui.Parent] or not before[x.gui] and (x.digit or Quest.isCut(x))
@@ -3178,22 +3232,44 @@ end
 -- Conversa com um NPC ate done() dar verdadeiro. Depois de cada toque confere se o botao saiu da tela; se ficou, tenta de
 -- outra forma. Devolve "done", "accepted" ou "timeout". quiet: o prompt e de um objeto da missao, e esse e o tempo em
 -- segundos sem abrir nada para desistir dele.
-function Quest.dialog(...)
-    Quest.talking = true
-    Act.touch()
-    local ok, result = pcall(Quest.converse, ...)
-    Act.touch()
-    Quest.talking, Quest.talkedAt = false, os.clock()
-    if not ok then error(result, 0) end
+-- Com NPC tambem devolve "dead" (morreu na conversa) e "menu" (ela nao abriu, com o menu de configuracoes do jogo na tela): nenhum dos dois e recusa.
+-- Quem estiver batendo perto do NPC morre antes; apanhou no meio, larga a conversa, luta e volta. Na quarta vez vai ate o fim.
+Quest.talks = {}
+function Quest.dialog(prompt, alive, done, quiet)
+    local ok, result, status = true, nil, State.status
+    for round = 1, 4 do
+        if not quiet then
+            Quest.clear(prompt, alive)
+            State.status = status
+        end
+        Quest.talking = true
+        Act.touch()
+        ok, result = pcall(Quest.converse, prompt, alive, done, quiet, round < 4)
+        Act.touch()
+        Quest.talking, Quest.talkedAt = false, os.clock()
+        if not ok then error(result, 0) end
+        if result ~= "hurt" then break end
+    end
     return result
 end
 
-function Quest.converse(prompt, alive, done, quiet)
+-- Quanto descansar antes de tentar de novo. Morrer ou ter o menu do jogo por cima nao e recusa: volta logo, ate tres vezes seguidas.
+Quest.misses = {}
+function Quest.again(key, why, rest)
+    local n = why and (Quest.misses[key] or 0) + 1 or 3
+    Quest.misses[key] = n < 3 and n or nil
+    return n < 3 and (why == "menu" and 15 or 2) or rest
+end
+
+function Quest.converse(prompt, alive, done, quiet, leave)
     Screen.scan(true)
+    local died, _, hum = State.died, World.character()
+    local top, name, menu = hum and World.health(hum) or 1, prompt.ObjectText, Screen.menu()
+    local life, menuNote = top, menu and "ja aberto (" .. Screen.path(menu) .. ")" or nil
     local before, open = {}, false
     for _, c in ipairs(Screen.choices()) do
         before[c.gui] = true
-        open = open or CLOSE_WORDS[c.word] == true or c.digit ~= nil and (Quest.pickWord({ c }, NEXT_WORDS) or Quest.pickWord({ c }, ACCEPT_WORDS)) ~= nil
+        open = open or c.digit ~= nil and (CLOSE_WORDS[c.word] or Quest.pickWord({ c }, NEXT_WORDS) or Quest.pickWord({ c }, ACCEPT_WORDS)) ~= nil -- MEDIDO: as opcoes da conversa tem numero
     end
     table.clear(Input.tries)
     local asked, closed = {}, false
@@ -3223,7 +3299,16 @@ function Quest.converse(prompt, alive, done, quiet)
             table.insert(Track.starts, ("%s: %s -> %s"):format(prompt.ObjectText, #how > 0 and table.concat(how, ", ") or "ja estava aberto",
                 result == "done" and "a etapa andou" or opened and "abriu, a etapa nao andou" or "nada aconteceu"))
             if #Track.starts > 8 then table.remove(Track.starts, 1) end
+            return result
         end
+        if result == "timeout" and not opened and Screen.menu() then result = "menu" end
+        local new = {}
+        for _, c in ipairs(result == "timeout" and Screen.choices() or {}) do
+            if not before[c.gui] and #new < 5 then table.insert(new, ("'%s' em %s"):format(string.sub(c.text, 1, 30), Screen.path(c.gui))) end
+        end
+        table.insert(Quest.talks, ("%s: %s em %d s | vida %d%% para %d%% | %s | menu de configuracoes %s%s"):format(name, result, os.clock() - started, top * 100, life * 100,
+            Quest.talkAt and opened and "botoes em " .. Quest.talkAt or "nenhuma opcao", menuNote or "fechado", #new > 0 and " | apareceu: " .. table.concat(new, ", ") or ""))
+        if #Quest.talks > 6 then table.remove(Quest.talks, 1) end
         return result
     end
     while alive() and (os.clock() - started < 40 or opened and os.clock() - idleAt < 8) do
@@ -3232,6 +3317,14 @@ function Quest.converse(prompt, alive, done, quiet)
         if done() then
             if last then Input.worked(last) end
             return finish("done")
+        end
+        if not quiet then
+            local _, now = World.character()
+            life = now and World.health(now) or 0
+            if State.died ~= died then return finish("dead") end
+            menuNote = menuNote or Screen.menu() and ("abriu aos %d s (%s)"):format(os.clock() - started, Screen.path(Screen.menu())) or nil
+            if leave and now and top - life > 0.06 and not accepted and not (last and last.accept) and Quest.clear(prompt, alive, true) then return finish("hurt") end
+            top = math.max(top, life)
         end
         if Act.busy or quiet and not opened and began() then opened, idleAt = true, os.clock() end -- abriu um minijogo ou uma cena: espera terminar
         local choices, still, closer = Act.busy and {} or Screen.choices(), false, false
@@ -3253,6 +3346,7 @@ function Quest.converse(prompt, alive, done, quiet)
                 Input.choose(c)
                 c.accept, c.at, opened = accept, os.clock(), opened or open or not before[c.gui]
                 c.page = page
+                if not quiet then Quest.talkAt = Screen.path(c.gui.Parent) end
                 last, idleAt = c, os.clock()
                 State.lastChoice = c.text
             elseif accepted and idle > 4 then
@@ -3279,11 +3373,13 @@ function Quest.converse(prompt, alive, done, quiet)
 end
 
 Quest.assumed = {}
+Quest.WHY = { dead = "Morri antes de terminar a conversa com %s", menu = "A conversa com %s não abriu, com o menu de configurações do jogo na tela. Feche o menu" }
+-- Devolve true, ou false, o motivo e, quando nao foi recusa do NPC, "dead" ou "menu".
 function Quest.accept(entry, alive)
-    local g = World.giver(entry.model)
+    local g, died = World.giver(entry.model), State.died
     if not g then return false end
     State.status = "Indo até " .. entry.giver
-    if (World.character()) == nil or not Move.to(g.pos, 7, alive) then return false, "não consegui chegar em " .. entry.giver end
+    if (World.character()) == nil or not Move.to(g.pos, 7, alive) then return false, "não consegui chegar em " .. entry.giver, State.died ~= died and "dead" or nil end
     task.wait(0.4)
     g = World.giver(entry.model, true)
     if not g or not g.prompt then return false, entry.giver .. " não apareceu com botão de interagir" end
@@ -3297,6 +3393,8 @@ function Quest.accept(entry, alive)
         Quest.start(entry, got.mob, got.cur, got.max, "tela")
         State.quest.seenAt = os.clock()
         return true
+    elseif result == "dead" or result == "menu" then
+        return false, Quest.WHY[result]:format(entry.giver), result
     elseif result == "accepted" then
         -- o contador ja foi lido antes e agora nao apareceu: o NPC nao deu a missao
         if Quest.readable or not entry.count then return false, entry.giver .. " não deu a missão" end
@@ -3337,7 +3435,7 @@ function Act.walk(visit, boards)
         for _, c in ipairs(o:GetChildren()) do
             if not c:IsA("GuiObject") then
                 if not c:IsA("LayerCollector") then down(c) end
-            elseif c.Visible and not (c:IsA("CanvasGroup") and c.GroupTransparency > 0.95) then
+            elseif c.Visible and not (c:IsA("CanvasGroup") and c.GroupTransparency > 0.95) and not Screen.isMenuName(c.Name) then
                 visit(c, layer)
                 down(c)
             end
@@ -4697,7 +4795,8 @@ local SKIP_PANELS = { Notifications = true, DropCard = true, Lista = true }
 
 -- Joga o painel, se o tipo for conhecido. O que nao for conhecido vai para o relatorio.
 function Act.try(s)
-    if SKIP_PANELS[s.root.Name] then return false end
+    local menu = Screen.menu()
+    if SKIP_PANELS[s.root.Name] or menu and (Screen.inMenu(s.root) or menu:IsDescendantOf(s.root)) then return false end
     if (Act.tried[s.root] or 0) >= 4 or not Act.mine(s) or not Act.settled(s.root) then return false end
     for g, untilAt in pairs(Act.rest) do -- botao "(SPACE)" que ja foi testado e nao respondeu
         if os.clock() < untilAt and (g == s.root or g:IsDescendantOf(s.root)) then return false end
@@ -4839,6 +4938,14 @@ function Combat.watch()
     for _, m in ipairs(near) do names[m.model.Name] = (names[m.model.Name] or 0) + 1 end
     table.insert(Combat.vitals, { at = os.clock(), hp = World.health(hum), near = #near, names = names, status = State.status, id = Combat.id })
     if #Combat.vitals > 16 then table.remove(Combat.vitals, 1) end
+end
+-- Perdeu vida nos ultimos 3 s.
+function Combat.losing()
+    local sum = 0
+    for i = 2, #Combat.vitals do
+        if os.clock() - Combat.vitals[i].at < 3 then sum += math.max(0, Combat.vitals[i - 1].hp - Combat.vitals[i].hp) end
+    end
+    return sum > 0.02
 end
 function Combat.died()
     Combat.deaths += 1
@@ -5193,6 +5300,7 @@ end
 function Farm.gameOk() return game.GameId == GAME.GameId or game.PlaceId == GAME.PlaceId end
 
 function Farm.onDeath()
+    State.died = (State.died or 0) + 1
     if not State.farming then return end
     Combat.died()
     Park.died()
@@ -5555,8 +5663,9 @@ function Boss.swapStep(root, w)
         State.status = "Indo até " .. npc
         if flatDist(root.Position, g.pos) > 30 and not Move.to(g.pos, 7, go) and not go() then return nil end
         w.tries = (w.tries or 0) + 1
-        local ok, err = Quest.accept({ model = npc, giver = npc, mobs = { mob }, id = mob, boss = count == 1 }, on)
+        local ok, err, soft = Quest.accept({ model = npc, giver = npc, mobs = { mob }, id = mob, boss = count == 1 }, on)
         if not on() then return nil end
+        if soft and Quest.again(npc, soft, 600) < 600 then w.tries -= 1 end -- morreu ou havia menu por cima: nao foi o NPC que recusou
         if not ok then task.wait(1) end -- ActiveQuests pode demorar a mudar
         local got = Quest.inActive(mob, npc)
         if got or ok and Quest.active() == nil then
@@ -5942,6 +6051,14 @@ function Track.fail(obj, why)
 end
 
 function Track.talk(obj)
+    local died = State.died
+    Track.speak(obj)
+    if State.died == died or not Farm.alive() then return end
+    State.hint = Quest.WHY.dead:format(obj.subject) .. ". Já vou tentar de novo."
+    if Quest.again(obj.key, "dead", 600) >= 600 then Park.park(obj, "Morri três vezes tentando", 2) end
+end
+
+function Track.speak(obj)
     local alive = Track.alive(obj)
     local g = World.giver(obj.subject, true, Nav.distance())
     if g and Track.useMarker[obj.key] then g = nil end
@@ -5983,9 +6100,11 @@ function Track.talk(obj)
     State.status = "Conversando"
     local result = Quest.dialog(prompt, Farm.alive, function() return Track.changed(obj) end)
     if result == "done" then
-        Track.fails[obj.key], Track.prompts[obj.key], State.hint = nil, nil, nil
+        Track.fails[obj.key], Track.prompts[obj.key], Quest.misses[obj.key], State.hint = nil, nil, nil, nil
         Store.remember("givers", obj.subject, pos)
-    elseif Farm.alive() then
+    elseif result == "menu" and Farm.alive() then
+        Track.fail(obj, Quest.WHY.menu:format(prompt.ObjectText))
+    elseif result ~= "dead" and Farm.alive() then
         local again = result == "accepted" or result == "closed" and not found and g ~= nil -- e o NPC citado: fala com ele de novo
         tried[prompt], Track.useMarker[obj.key] = not again or nil, not (result == "closed" and again) -- na proxima vez tenta outro NPC perto do marcador
         Track.fail(obj, "Conversei, mas a missão não avançou. Mande o relatório com o diálogo aberto")
@@ -6889,19 +7008,48 @@ function Farm.search(targets, root)
     end)
 end
 
+-- Quem pode estar batendo no personagem, do mais perto para o mais longe. skip: quem fica de fora, e ate quando.
+function Farm.foes(from, dist, skip)
+    local out, ward = {}, State.ward -- quem ele estava protegendo ha pouco nao e inimigo
+    for _, mob in ipairs(World.hostiles(from, dist)) do
+        if not (ward and os.clock() - ward.at < 120 and Logic.hasWords(ward.text, mob.model.Name)) and ((skip or State.skipMob)[mob.model] or 0) <= os.clock() then table.insert(out, mob) end
+    end
+    return out
+end
+function Farm.strike(mob, alive, time)
+    local result = Combat.fight(mob, time or 40, alive)
+    if result == "abate" then State.kills += 1 elseif result == "tempo" then State.skipMob[mob.model] = os.clock() + 30 end
+    return result
+end
+
 -- Sem missao para fazer agora, mas com mob batendo: revida em vez de ficar parado apanhando.
 function Farm.fightBack(root)
-    if LocalPlayer:GetAttribute(NAMES.InCombat) ~= true then return false end
-    local ward = State.ward -- quem ele estava protegendo ha pouco nao e inimigo
-    for _, mob in ipairs(World.hostiles(root.Position, 25)) do
-        if not (ward and os.clock() - ward.at < 120 and Logic.hasWords(ward.text, mob.model.Name)) and (State.skipMob[mob.model] or 0) <= os.clock() then
-            State.status = "Revidando " .. mob.model.Name
-            local result = Combat.fight(mob, 40, Farm.alive)
-            if result == "abate" then State.kills += 1 elseif result == "tempo" then State.skipMob[mob.model] = os.clock() + 30 end
-            return true
-        end
+    local mob = LocalPlayer:GetAttribute(NAMES.InCombat) == true and Farm.foes(root.Position, 25)[1]
+    if not mob then return false end
+    State.status = "Revidando " .. mob.model.Name
+    Farm.strike(mob, Farm.alive)
+    return true
+end
+
+-- Antes de falar com um NPC: se a vida esta caindo, mata os mobs em volta dele (menos boss) e volta. MEDIDO no relatorio da v32: 3 mobs perto do
+-- Royal Sentry tiraram metade da vida em 7 s, com o personagem parado conversando. ask: so responde se ha quem matar.
+function Quest.clear(prompt, alive, ask)
+    local at, limit, fought, skip = World.promptPos(prompt), os.clock() + 90, false, {}
+    while at and alive() and os.clock() < limit and (World.character()) and (ask or fought or Combat.losing()) do
+        local list = {}
+        for _, m in ipairs(Farm.foes(at, 40, skip)) do if not World.isBoss(m.model) then table.insert(list, m) end end
+        if ask then return list[1] ~= nil end
+        if not list[1] then break end
+        fought = true
+        State.status = "Matando " .. list[1].model.Name .. " antes de falar com " .. prompt.ObjectText
+        local mob, hits = World.calm(list), Combat.hits
+        local result = Farm.strike(mob, alive, 10)
+        if result == "vida" or result == "parado" or Combat.hits == hits then break end -- nenhum golpe pegou: melhor terminar logo a conversa
+        if result ~= "abate" then skip[mob.model] = os.clock() + 60 end
+        task.wait(0.1)
     end
-    return false
+    if fought and at and alive() and (World.character()) then Move.to(at, 7, alive) end
+    return fought
 end
 
 function Farm.step()
@@ -6936,6 +7084,10 @@ function Farm.step()
     end
     local open = swap and free or not swap and (free or q and q.done or not q and Quest.none()) -- nada pela metade
     local mark = open and not Combat.lowHealth(hum) and Quest.marker()
+    if open and not mark and State.tracked and State.tracked.kind == "talk" and Quest.mark and (os.clock() - Quest.mark.at < 1.5 or Quest.soon > os.clock()) then
+        if not Farm.fightBack(root) then Farm.wait(0.3) end -- o marcador acabou de mudar, ou o hub ja vai tentar de novo
+        return
+    end
     if mark and not mark.active then
         Quest.taking = true
         Quest.goMarked(mark)
@@ -6989,10 +7141,11 @@ function Farm.step()
         Farm.wait(0.3)
     elseif action == "GET_QUEST" then
         State.hint = best ~= entry and ("Melhor para o seu nível: %s, com %s. Vá até lá uma vez para eu gravar."):format(best.id, best.giver) or nil
-        local ok, err = Quest.accept(entry, Farm.alive)
+        local ok, err, soft = Quest.accept(entry, Farm.alive)
         if not ok and Farm.alive() then
-            State.blocked[entry.id] = os.clock() + 120
-            State.hint = (err or "Falhou") .. ". Tento de novo em 2 minutos."
+            local rest = Quest.again(entry.id, soft, 120)
+            State.blocked[entry.id] = os.clock() + rest
+            State.hint = (err or "Falhou") .. (rest < 120 and ". Já vou tentar de novo." or ". Tento de novo em 2 minutos.")
         end
     else
         State.status, State.hint = "Esperando você", why
@@ -7814,6 +7967,7 @@ function Farm.report()
         tostring(LocalPlayer:GetAttribute(NAMES.QuestText)), tostring(LocalPlayer:GetAttribute("QuestGuide")),
         escort and ("%s, raio %s, posicao %s"):format(tostring(escort.name), tostring(escort.radius), tostring(escort.pos)) or "nenhuma")
     add("Escolhas apertadas: %s", #Input.log > 0 and table.concat(Input.log, " | ") or "nenhuma")
+    for _, line in ipairs(Quest.talks) do add("  conversa: %s", line) end
     add("Camara AFK: protecao %s | reabrir depois da troca de place: %s | sinais %d, o ultimo ha %d s", tostring(CONFIG.Safety.AntiAfk),
         type(Afk.queue) == "function" and "o executor tem" or "o executor NAO tem", Afk.signs, math.min(os.clock() - Afk.at, 9999))
     section("Trocas de place e avisos de AFK", Afk.saved.log, 12)
