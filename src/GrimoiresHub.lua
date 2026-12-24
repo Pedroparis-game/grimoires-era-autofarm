@@ -115,9 +115,15 @@
       fica de fora. Como o jogo diz quem causou o dano NAO foi medido. O hub usa, nesta ordem: um nome de player ou mob que apareca no personagem na
       hora do golpe; quem estava no meio de um golpe (animacao de acao, ou M1Combo e LastSkillName mudando, atributos medidos so no personagem do
       Pedro); e, so para mob, o que estava colado ou o unico virado para ele. Player precisa de duas provas em 10 s. O relatorio mostra o que muda ao apanhar.
+    v35: MEDIDO no segundo relatorio da v32 (nivel 2370): bater por baixo do mob acerta (2/Under, 5471 acertos em 15604 golpes, 781 abates), mas os puxoes
+      voltaram: 161, sendo 51 fora da luta; na v30, com ele do lado do mob, foram 0. O que mudou entre as duas: quando o mob morre, o hub continua
+      escrevendo a posicao para tirar o personagem do chao, e fazia isso com a ultima skill ainda andando com ele. Agora o hub da a vez ao jogo tambem
+      fora da luta (subindo do chao, viajando, ao sair da vassoura), e espera mais na tecla que se mostrar demorada. O relatorio conta cada puxao por
+      motivo. O painel dos controles da vassoura (GuiaControles) e o de missao completa (CompletedQuestUI) nao sao minijogos: o hub segurava W por
+      causa do primeiro. NAO foi medido: quanto de cada motivo havia nos 161.
 ]]
 
-local VERSION = 34
+local VERSION = 35
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -658,6 +664,14 @@ function Logic.flyLegs(from, goal, altitude)
     if flat <= 80 then return { goal } end
     local y = math.max(from.Y, goal.Y) + altitude
     return { Vector3.new(from.X, y, from.Z), Vector3.new(goal.X, y, goal.Z), goal }
+end
+
+-- Distancia de um ponto ao trecho entre outros dois.
+function Logic.legDist(p, a, b)
+    local ab, ap = b - a, p - a
+    local len = ab.X * ab.X + ab.Y * ab.Y + ab.Z * ab.Z
+    local t = len > 0 and math.clamp((ap.X * ab.X + ap.Y * ab.Y + ap.Z * ab.Z) / len, 0, 1) or 0
+    return (ap - ab * t).Magnitude
 end
 
 -- Para onde a vassoura aponta: sobe em diagonal ate a altura de cruzeiro e desce em diagonal no fim. O angulo nunca passa de 45 graus,
@@ -1908,7 +1922,8 @@ end
 local Foe = { list = {}, skip = setmetatable({}, { __mode = "k" }), swingAt = setmetatable({}, { __mode = "k" }), snap = setmetatable({}, { __mode = "k" }),
     recent = {}, traces = {}, log = {}, how = {}, at = -99, hits = 0, swings = 0, busy = false }
 local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, noclipParts = {}, open = {}, opened = 0, pulls = {}, slow = 1,
-    combat = false, castAt = -99, followAt = -99, pullCount = 0, pullFight = 0, dashes = 0, yields = 0, trail = {}, log = {} }
+    combat = false, castAt = -99, followAt = -99, pullCount = 0, pullFight = 0, dashes = 0, yields = 0, trail = {}, log = {},
+    tally = {}, skills = {} }
 
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
@@ -2136,6 +2151,7 @@ function Broom.travel(goal, alive)
     end
     if why ~= "largou" or not State.farming then Broom.dismount() end -- so trocou de destino: a proxima viagem pode comecar agora
     Move.release()
+    if root then Move.giveWay(root.Position, "vassoura") end -- o embalo dela acaba antes de o voo do script comecar
     return why == "chegou"
 end
 
@@ -2338,27 +2354,92 @@ function Move.onPull()
     if Move.slow == floor then notify("O jogo está puxando o personagem de volta. O voo ficou no mínimo.") end
 end
 
--- O jogo tambem move o personagem (skill que avanca, golpe com impulso). Escrever a posicao por cima faz as duas brigarem, e o servidor devolve o
--- personagem. Entao o hub para de escrever ate ele ficar quieto por um instante.
-function Move.giveWay(pos, why)
-    if not Move.follow then return end
+-- O jogo tambem move o personagem (skill que avanca, golpe com impulso, embalo da vassoura). Escrever a posicao por cima faz as duas brigarem, e o
+-- servidor devolve o personagem. Entao o hub para de escrever ate ele ficar quieto por um instante, na luta ou fora dela. hold: espera pelo menos isso.
+function Move.giveWay(pos, why, hold)
+    if Broom.flying then return end -- atravessando uma parede montado: quem anda e o hub
     Move.yields += 1
-    Move.yield = { at = os.clock(), quiet = os.clock(), pos = pos, from = pos, why = why }
+    Move.yield = { at = os.clock(), quiet = os.clock(), pos = pos, from = pos, why = why, hold = hold or 0 }
+end
+
+-- Skill apertada: da a vez. A que costuma andar com ele depois de um tempo parada (Move.late) ganha mais tempo.
+function Move.cast(key, pos)
+    local s = Move.skills[key] or { casts = 0, late = 0 }
+    Move.skills[key] = s
+    s.casts += 1
+    Move.castAt, Move.castKey = os.clock(), key
+    if pos then Move.giveWay(pos, "skill", s.hold) end
+end
+-- O personagem saltou depois que o hub ja tinha voltado a escrever: conta uma vez por aperto. So vale como costume da tecla se passar de 3 em cada 10.
+function Move.late()
+    local s, since = Move.skills[Move.castKey], os.clock() - Move.castAt
+    if not s or since > 2.2 or s.at == Move.castAt then return end
+    s.at = Move.castAt
+    s.late += 1
+    if s.late >= 3 and s.late >= s.casts * 0.3 then s.hold = math.min(math.max(s.hold or 0, since + 0.2), 2.4) end
+end
+
+-- Por onde o personagem passou nos ultimos 4 s, quem quer que o estivesse levando.
+function Move.mark(pos)
+    if os.clock() - (Move.trailAt or -99) < 0.2 then return end
+    Move.trailAt = os.clock()
+    table.insert(Move.trail, { at = Move.trailAt, pos = pos })
+    if #Move.trail > 20 then table.remove(Move.trail, 1) end
 end
 
 -- Para o relatorio: o que acontecia em cada salto que nao foi o hub, de que tamanho, e se ele voltou para onde estava (o servidor devolvendo) ou
--- foi para um lugar novo (o proprio jogo andando com ele).
+-- foi para um lugar novo (o proprio jogo andando com ele). A conta por motivo vale para a sessao toda.
 function Move.note(pos, dist, goal)
-    local now, back = os.clock(), nil
-    for _, t in ipairs(Move.trail) do if now - t.at > 0.15 and (t.pos - pos).Magnitude < 4 then back = now - t.at end end
-    local cast, swap = now - Move.castAt, now - Move.followAt
-    local why = not Move.combat and "viajando" or cast < 4 and ("skill %s ha %.1f s"):format(tostring(Move.castKey), cast)
-        or swap < 1.5 and ("troca de mob ha %.1f s"):format(swap) or (goal - pos).Magnitude > dist + 8 and "aproximando" or "batendo"
-    table.insert(Move.log, ("%d studs, %s, %s"):format(dist, why, back and ("voltou para onde estava ha %.1f s"):format(back) or "foi para um lugar novo"))
+    local now, back, last = os.clock(), nil, nil
+    for _, t in ipairs(Move.trail) do
+        if now - t.at > 0.15 and Logic.legDist(pos, (last or t).pos, t.pos) < 4 then back = now - t.at end
+        last = t
+    end
+    local cast, swap, broom, kind, when = now - Move.castAt, now - Move.followAt, now - Broom.flownAt, nil, nil
+    if broom < 2 then
+        kind, when = "saindo da vassoura", broom
+    elseif cast < 4 then
+        kind, when = "skill " .. tostring(Move.castKey), cast
+    elseif Move.sunk and not Move.follow then
+        kind = "saindo do chao"
+    elseif not Move.combat then
+        kind = "viajando"
+    elseif swap < 1.5 then
+        kind, when = "troca de mob", swap
+    else
+        kind = (goal - pos).Magnitude > dist + 8 and "aproximando" or "batendo"
+    end
+    local t = Move.tally[kind] or { n = 0, back = 0, sunk = 0, out = 0 }
+    Move.tally[kind] = t
+    t.n += 1
+    if back then t.back += 1 end
+    if Move.sunk then t.sunk += 1 end
+    if not Move.combat then t.out += 1 end
+    table.insert(Move.log, ("%d studs (%d para cima), %s%s%s%s, %s"):format(dist, pos.Y - Move.last.Y, kind, when and (" ha %.1f s"):format(when) or "",
+        Move.combat and "" or ", fora da luta", Move.sunk and ", dentro do chao" or "",
+        back and ("voltou para onde estava ha %.1f s"):format(back) or "foi para um lugar novo"))
     if #Move.log > 8 then table.remove(Move.log, 1) end
+end
+function Move.reasons()
+    local list = {}
+    for kind, t in pairs(Move.tally) do table.insert(list, { kind = kind, t = t }) end
+    table.sort(list, function(a, b) return a.t.n > b.t.n end)
+    for i, x in ipairs(list) do list[i] = ("%s %d (voltou %d, no chao %d, fora da luta %d)"):format(x.kind, x.t.n, x.t.back, x.t.sunk, x.t.out) end
+    return table.concat(list, " | ")
+end
+-- Das skills que ainda andavam com ele depois que o hub voltou a escrever: quantas vezes, e quanto o hub espera por elas.
+function Move.lateText()
+    local list = {}
+    for key, s in pairs(Move.skills) do
+        if s.late > 0 then table.insert(list, ("%s %d de %d%s"):format(key, s.late, s.casts, s.hold and (", espera %.1f s"):format(s.hold) or "")) end
+    end
+    table.sort(list)
+    return table.concat(list, " | ")
 end
 
 connect(RunService.Heartbeat, function(dt)
+    local _, _, root = World.character()
+    if root then Move.mark(root.Position) end
     if Move.paused and not Move.sunk then return end
     local goal, look = Move.goal, nil
     if Move.follow then
@@ -2367,34 +2448,36 @@ connect(RunService.Heartbeat, function(dt)
         goal = look + Move.offset
         if Move.upright then look = nil end
     end
-    local _, _, root = World.character()
     if Move.follow and root and Move.offset.Y < 0 then
-        Move.sunk = { y = Move.follow.Position.Y + 1, root = root } -- o mob esta de pe na superficie
+        Move.sunk = { y = Move.follow.Position.Y + 1, low = goal.Y - 3, root = root } -- o mob esta de pe na superficie
     elseif Move.sunk and (Move.sunk.root ~= root or root.Position.Y >= Move.sunk.y - 0.5) then -- renasceu, ou ja saiu do chao
         Move.sunk = nil
         if not goal then Move.release(); return end
     elseif Move.sunk and not goal then
         goal = Move.here(root)
     end
-    if not goal or not root then Move.last, Move.yield = nil, nil; return end -- o que andar fora do voo do script nao e puxao
+    if not root then Move.last, Move.yield = nil, nil; return end
     local pos, now, y = root.Position, os.clock(), Move.yield
-    if y and Move.follow then
+    if y then -- continua contando com o mob morto e entre um destino e outro: a skill nao para junto com a luta
         if (pos - y.pos).Magnitude > 12 * math.max(dt, 1 / 240) then y.quiet = now end
-        y.pos = pos
-        if now - y.quiet < 0.2 and now - y.at < 2.5 and not (Move.sunk and pos.Y < goal.Y - 3) then -- dentro do chao nao ha onde parar de cair
-            local v = root.AssemblyLinearVelocity
-            if v.Y < 0 then root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z) end -- so nao deixa cair: as partes estao sem colisao
-            return
+        y.pos, Move.last = pos, nil
+        if now - y.at >= 2.5 or now - y.quiet >= 0.2 and now - y.at >= y.hold then
+            if y.why == "skill" and (pos - y.from).Magnitude > 8 then Move.dashes += 1 end
+            Move.yield, y = nil, nil
         end
-        if y.why == "skill" and (pos - y.from).Magnitude > 8 then Move.dashes += 1 end
-        Move.last = nil
+    end
+    if not goal then Move.last = nil; return end -- o que andar fora do voo do script nao e puxao
+    if y and not (Move.sunk and pos.Y < Move.sunk.low) then -- dentro do chao nao ha onde parar de cair
+        local v = root.AssemblyLinearVelocity
+        if v.Y < 0 then root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z) end -- so nao deixa cair: as partes estao sem colisao
+        return
     end
     Move.yield = nil
     local jump = Move.last and (pos - Move.last).Magnitude or 0
     if jump > 8 then
         if now - Move.castAt < 1.2 then Move.dashes += 1 else Move.note(pos, jump, goal); Move.onPull() end -- skill que avanca tambem muda a posicao
     end
-    if jump > 3 and Move.follow then Move.last = nil; Move.giveWay(pos, "salto"); return end
+    if jump > 3 then Move.late(); Move.last = nil; Move.giveWay(pos, "salto"); if Move.yield then return end end
     local delta = goal - pos
     if Move.follow and delta.Magnitude < 1 then goal, delta = pos, Vector3.zero end -- desvio pequeno nao se corrige
     local step = (Move.sunk and math.min(CONFIG.Move.FlySpeed, 40) or CONFIG.Move.FlySpeed) * Move.slow * math.min(dt, 0.1) -- entra e sai do chao devagar
@@ -2415,11 +2498,6 @@ connect(RunService.Heartbeat, function(dt)
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
     Move.last = new
-    if now - (Move.trailAt or -99) > 0.2 then
-        Move.trailAt = now
-        table.insert(Move.trail, { at = now, pos = new })
-        if #Move.trail > 15 then table.remove(Move.trail, 1) end
-    end
 end)
 
 local function groundAt(x, z, fromY)
@@ -4808,7 +4886,7 @@ function Act.settled(g)
 end
 
 -- Paineis que NAO sao minijogo (MEDIDO: Notifications/DropCard e um toast de missao/XP/nivel).
-local SKIP_PANELS = { Notifications = true, DropCard = true, Lista = true }
+local SKIP_PANELS = { Notifications = true, DropCard = true, Lista = true, GuiaControles = true, CompletedQuestUI = true }
 
 -- Joga o painel, se o tipo for conhecido. O que nao for conhecido vai para o relatorio.
 function Act.try(s)
@@ -5165,9 +5243,8 @@ function Combat.skills(dist, target)
             Input.aim(target.root.Position)
             Input.key(k)
             Combat.casts, Combat.castAt[k], Combat.lastCast = Combat.casts + 1, os.clock(), os.clock()
-            Move.castAt, Move.castKey = os.clock(), k
             local _, _, root = World.character()
-            if root then Move.giveWay(root.Position, "skill") end
+            Move.cast(k, root and root.Position)
             return
         elseif state then
             Combat.nextSkill[k] = os.clock() + (state == "locked" and 20 or 0.4)
@@ -8196,11 +8273,14 @@ function Farm.report()
         Combat.guard and " | medindo posicoes onde apanhe menos" or "")
     for _, line in ipairs(Combat.deathLog) do add("  morreu: %s", line) end
     add("Luta: deu a vez ao jogo %d vez(es)%s", Move.yields, #Move.log > 0 and " | puxoes:" or " | nenhum puxao")
+    if next(Move.tally) then add("  puxoes por motivo: %s", Move.reasons()) end
+    if Move.lateText() ~= "" then add("  skill que ainda andava com ele depois de o hub voltar: %s", Move.lateText()) end
     for _, line in ipairs(Move.log) do add("  puxao: %s", line) end
     add("Noclip: %d paredes abertas no caminho, %d abertas agora%s", Move.opened, (function() local n = 0; for _ in pairs(Move.open) do n += 1 end; return n end)(),
         Broom.bump and (" | ainda assim parou %d vez(es), a ultima em: %s"):format(Broom.bumps, Broom.bump) or "")
     add("Ataque: %s | calibrado: %s | golpes %d | acertos %d | sem lugar para clicar %d | abates %d | missoes %d", Combat.setup(), tostring(Combat.calibrated),
         Combat.clicks, Combat.hits, Combat.noSpot or 0, State.kills, State.missions)
+    for i = math.max(1, #Combat.log - 5), #Combat.log do add("  posicao medida: %s", Combat.log[i]) end -- a lista inteira fica no fim, que a copia corta
     add("Arma: na mao %s | tecla do slot apertada %d vezes%s | ataque por %s | pedido de ataque do jogo %s", tostring(Combat.armed(Combat.parts(Combat.setup()))),
         Combat.presses, Combat.blind >= 2 and " (nao mudou a leitura)" or "", Combat.way() == "Remote" and "pedido do jogo" or "clique", Combat.remote() and "achado" or "NAO achado")
     local skills = {}

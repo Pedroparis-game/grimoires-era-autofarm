@@ -203,6 +203,14 @@ end
 run("segurar ate encher", 40)
 check("segurar ate encher: uma vez so", (keys.n.E or 0) == 1, keys.n.E)
 
+-- MEDIDO no segundo relatorio da v32: a lista dos controles da vassoura e o aviso de missao completa sao telas do jogo, e o hub segurava W por causa delas
+for name, rows in pairs({ GuiaControles = { "Fly", "W", "Boost (hold)", "Q", "Dismount", "R" }, CompletedQuestUI = { "MISSION COMPLETED", "REPEAT QUEST" } }) do
+    panel(name)
+    for i, text in ipairs(rows) do box(text == "REPEAT QUEST" and "TextButton" or "TextLabel", "Texto", 40, 20 * i, 90, 14, WHITE, text) end
+    run(nil, 8)
+    check(name .. " nao e minijogo", not string.find(table.concat(T.Act.log, " ; "), name, 1, true) and not keys.n.W and not keys.n.Q and not keys.n.R, table.concat(T.Act.log, " ; ") .. " | W " .. tostring(keys.n.W))
+end
+
 -- 4b) enche e so vale quando solta com a barra cheia
 panel("FillRelease")
 box("Frame", "Track", 40, 80, 400, 20, GREY)

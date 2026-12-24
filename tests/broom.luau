@@ -445,7 +445,59 @@ end
 check("skill andando com o personagem: o hub da a vez", fought == 0 and Move.pullCount == 0, fought .. " " .. Move.pullCount)
 runSim(3)
 check("e volta ao mob quando ela acaba", (root().Position - ogre.PrimaryPart.Position).Magnitude < 12 and Move.dashes == 1 and Move.pullCount == 0, (root().Position - ogre.PrimaryPart.Position).Magnitude .. " " .. Move.dashes)
-Move.follow = nil
+-- fora da luta e a mesma coisa. walk: o jogo leva o personagem 2 studs por quadro; conta quantas vezes o hub escreveu por cima
+local function walk(n)
+    local at, over = root().Position, 0
+    for i = 1, n do
+        at += Vector3.new(2, 0, 0)
+        root().CFrame = CFrame.new(at)
+        runSim(1 / 30)
+        if (root().Position - at).Magnitude > 0.5 then over += 1 end
+    end
+    return over
+end
+Move.offset, Move.combat = Vector3.new(0, -5, 0), true
+runSim(3)
+check("por baixo do mob, dentro do chao", Move.sunk ~= nil and root().Position.Y < 0, root().Position.Y)
+Move.pullCount = 0
+Move.cast("V", root().Position)
+Move.combat = false
+Move.stop() -- o mob morreu com a skill ainda andando
+local over = walk(15)
+check("mob morto por baixo, skill andando: nao escreve por cima", over == 0 and Move.sunk ~= nil and Move.pullCount == 0, over .. " " .. Move.pullCount)
+runSim(2)
+check("e sobe quando ela acaba", Move.sunk == nil and root().Position.Y >= 2.9, root().Position.Y)
+Move.giveWay(root().Position, "vassoura")
+Move.goal = root().Position + Vector3.new(0, 0, 200)
+over = walk(15)
+check("embalo da vassoura no comeco do voo do script: nao escreve por cima", over == 0 and Move.pullCount == 0, over .. " " .. Move.pullCount)
+local z = root().Position.Z
+runSim(1)
+check("e segue viagem logo depois", root().Position.Z > z + 5, root().Position.Z - z)
+Move.stop()
+
+-- tecla que so anda com ele 1,4 s depois de apertada: conta como puxao ate o hub aprender, e depois espera por ela
+Move.offset, Move.follow, Move.combat = Vector3.new(0, 5, 0), ogre.PrimaryPart, true
+Move.pullCount, Move.tally, Move.skills = 0, {}, { C = { casts = 20, late = 0 } }
+local function late(key)
+    runSim(4)
+    local n = Move.pullCount
+    Move.cast(key, root().Position)
+    runSim(1.4)
+    root().CFrame = CFrame.new(root().Position + Vector3.new(12, 0, 0))
+    runSim(1)
+    return Move.pullCount - n
+end
+check("skill que anda atrasada: tres vezes e o hub aprende", late("V") + late("V") + late("V") == 3 and Move.skills.V.hold ~= nil and late("V") == 0, Move.lateText())
+check("tecla que quase nunca faz isso nao ganha espera", late("C") + late("C") + late("C") == 3 and Move.skills.C.hold == nil, Move.lateText())
+runSim(5)
+root().CFrame = CFrame.new(root().Position + Vector3.new(0, 11, 0))
+runSim(0.2)
+local why = Move.reasons()
+check("puxoes contados por motivo", Move.tally["skill V"].n == 3 and Move.tally["skill C"].n == 3 and Move.tally.batendo.n == 1 and string.find(H.Report(), "puxoes por motivo: skill", 1, true) ~= nil, why)
+check("e o relatorio diz quanto foi para cima", string.find(Move.log[#Move.log], "1%d studs %(1%d para cima%), batendo") ~= nil, Move.log[#Move.log])
+Move.combat = false
+Move.stop()
 ogre:Destroy()
 W.mobs[ogre] = nil
 
