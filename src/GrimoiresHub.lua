@@ -96,9 +96,13 @@
       mais longe, na subida e na descida. Missao que voce pega ou rastreia no meio da espera vale mais que a troca do hub.
       Subiu de nivel: terminada a missao, vai para a de maior nivel que ja serve (as placas dos NPCs lidas de perto ficam salvas). Qual vem depois
       do Hollow King (2000) NAO foi medido.
+    v31: a proxima missao e a que o jogo deixa marcada (dito pelo Pedro). Antes de repetir, e na espera do boss, o hub olha QuestAlvoNome e QuestAlvo;
+      se for outra missao, vai ate o ponto e pega com o NPC de la. As placas ficam de reserva. MEDIDO: com a do Hollow King rastreada, QuestAlvoNome
+      e 'Hollow King' e o ponto e o do boss, e pegar ou repetir a ultima missao nao muda isso. O que o marcador diz com a proxima ainda por pegar NAO
+      foi medido; o relatorio mostra na linha "Marcador do jogo".
 ]]
 
-local VERSION = 30
+local VERSION = 31
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -590,6 +594,18 @@ function Logic.hasWords(text, name)
         if not string.find(hay, " " .. w .. " ", 1, true) then return false end
     end
     return n > 0
+end
+
+-- Dois nomes da mesma missao: "Hollow King", "Vaelith, the Hollow King" e "Hollow King Quest Giver". Uma palavra solta so vale em nome com virgula
+-- ("Naga, the Ex Specs Master"), para "Orc" nao virar "Orc King".
+function Logic.sameQuest(a, b)
+    if type(a) ~= "string" or type(b) ~= "string" then return false end
+    a, b = string.gsub(a, " Quest Giver$", ""), (string.gsub(b, " Quest Giver$", ""))
+    local ka, kb = Logic.key(a), Logic.key(b)
+    if ka == "" or kb == "" then return false end
+    if ka == kb then return true end
+    local function inside(long, short) return Logic.hasWords(long, short) and (string.find(Logic.key(short), " ", 1, true) ~= nil or string.find(long, ",", 1, true) ~= nil) end
+    return inside(a, b) or inside(b, a)
 end
 
 -- Pontos de busca em volta de um centro: aneis de `step` em `step` studs ate `radius`.
@@ -1173,7 +1189,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Bosses: quais existem, quais estao vivos agora, onde nascem e quanto demoram para voltar (medido vendo morrer e nascer)
 ------------------------------------------------------------------------------------------------
-local Boss = { list = {}, alive = {}, goneAt = {}, life = {}, turns = {}, swapEnd = -99, noTake = -99, panelBad = -99, due = -99, reach = { dist = 0 }, respawn = {}, kills = {}, names = {}, rest = {}, waitAt = -99, filled = 0 }
+local Boss = { list = {}, alive = {}, goneAt = {}, life = {}, turns = {}, swapEnd = -99, noTake = -99, panelBad = -99, due = -99, pickedAt = -99, reach = { dist = 0 }, respawn = {}, kills = {}, names = {}, rest = {}, waitAt = -99, filled = 0 }
 for k, v in pairs(Store.place().back) do if type(k) == "string" and type(v) == "number" then Boss.respawn[k] = v end end
 
 function Boss.on(name) return CONFIG.Farm.Mode == "Boss" and CONFIG.Farm.Boss == name end
@@ -2745,7 +2761,7 @@ function Quest.nextUp()
     end
     if Quest.toldFor ~= s.mob then
         Quest.toldFor = s.mob
-        notify(Quest.nextNote .. ". Fico nela.")
+        notify(("O jogo ainda não marcou outra missão. Fico na de %s."):format(s.mob))
     end
     Quest.scanTables()
     return nil
@@ -2794,6 +2810,126 @@ function Quest.scanTables()
     end)
 end
 
+-- O que o jogo marca agora na bussola: o nome (QuestAlvoNome) e o ponto (QuestAlvo) da etapa rastreada. Devolve so o que NAO e da missao atual, da do boss
+-- nem da ultima, parado ha 1,5 s; active: ja esta em ActiveQuests, entao nao falta pegar.
+Quest.markBad, Quest.markLog = {}, {}
+function Quest.markKey(text) return Logic.key((string.gsub(text, "%(?%d+%s*/%s*%d+%)?", ""))) end
+function Quest.readMark()
+    local name, pos = LocalPlayer:GetAttribute(NAMES.QuestText), toVector(LocalPlayer:GetAttribute(NAMES.QuestPos))
+    local key = type(name) == "string" and Quest.markKey(name) or ""
+    if key == "" or not pos then Quest.mark = nil; return nil end
+    local m = Quest.mark
+    if not m or m.key ~= key then
+        m = { key = key, at = os.clock() }
+        Quest.mark = m
+        local q = State.quest
+        table.insert(Quest.markLog, ("%s em %d, %d, %d | CurrentQuest %s | %s"):format(name, pos.X, pos.Y, pos.Z, tostring(LocalPlayer:GetAttribute("CurrentQuest")),
+            q and q.done and ("%d s depois de completar %s"):format(os.clock() - q.doneAt, q.mob) or Boss.activeText()))
+        if #Quest.markLog > 8 then table.remove(Quest.markLog, 1) end
+    end
+    m.name, m.pos, m.active = name, pos, nil
+    return m
+end
+function Quest.marker()
+    local m = Quest.readMark()
+    if not m or CONFIG.Farm.Mode ~= "Current" or not CONFIG.Quest.NextUp or os.clock() - m.at < 1.5 or (Quest.markBad[m.key] or 0) > os.clock() then return nil end
+    if (Logic.needLevel(m.name) or 0) > (Quest.level() or math.huge) or Park.on(Logic.key(m.name)) then return nil end -- "Reach level 2200": continua farmando
+    local p, s, q = Store.place(), Quest.sub, State.quest
+    local w, main = p.swap, p.main
+    local function mine(mob, npc)
+        if type(mob) ~= "string" then return false end
+        for _, name in ipairs(Boss.forms(mob)) do if Logic.sameQuest(name, m.name) then return true end end
+        if Logic.sameQuest(mob, m.name) or npc and Logic.sameQuest(npc, m.name) then return true end
+        for _, at in ipairs({ Store.position("mobs", mob) or false, npc and Store.position("givers", npc) or false, Boss.place(mob) or false }) do
+            if at and (at - m.pos).Magnitude < 40 then return true end
+        end
+        return false
+    end
+    if w and (mine(w.boss, w.npc) or mine(w.last, w.lastNpc)) or s and mine(s.mob, s.npc) or q and mine(q.mob) or main and (mine(main.id, main.npc) or mine(main.track)) then return nil end
+    for _, a in ipairs(Quest.active() or {}) do
+        if type(a) == "table" and (Logic.sameQuest(a.Id, m.name) or Logic.sameQuest(a.Npc, m.name) or type(a.Step) == "string" and Quest.markKey(a.Step) == m.key) then m.active = true end
+    end
+    local t = State.tracked
+    if t and t.kind ~= "talk" and Quest.markKey(t.text) == m.key then m.active = true end
+    return m
+end
+
+-- Vai ate o ponto marcado e pega a missao com quem estiver la.
+function Quest.goMarked(m)
+    local p, before, name = Store.place(), {}, m.name
+    for _, id in ipairs(Boss.activeIds()) do before[id] = true end
+    local function alive()
+        local now = Quest.readMark()
+        return State.running and State.farming and CONFIG.Farm.Mode == "Current" and now ~= nil and now.key == m.key
+    end
+    local function new()
+        for _, a in ipairs(Quest.active() or {}) do if type(a) == "table" and type(a.Id) == "string" and not before[a.Id] then return a end end
+        return nil
+    end
+    local function near()
+        local best, bestD
+        for prompt in pairs(World.prompts) do
+            local at = prompt.Enabled and World.promptPos(prompt)
+            local d = at and (at - m.pos).Magnitude
+            if d and d <= 45 and not World.isTrade(prompt) and not World.isLoot(prompt) then
+                local model = prompt:FindFirstAncestorOfClass("Model")
+                if not (model and string.sub(model.Name, -#NAMES.GiverSuffix) == NAMES.GiverSuffix) then d += 45 end -- NPC de missao primeiro
+                if not best or d < bestD then best, bestD = prompt, d end
+            end
+        end
+        return best
+    end
+    State.status, State.hint = "Indo até a próxima missão", ("O jogo marcou %s."):format(name)
+    local got = Move.to(m.pos, 10, function() return alive() and near() == nil end)
+    local prompt, why = nil, "não consegui chegar no ponto marcado"
+    for _ = 1, got and 8 or 1 do
+        prompt = near()
+        if prompt or not alive() then break end
+        task.wait(0.75)
+    end
+    if not prompt and alive() then -- o ponto pode ser o dos mobs: procura o NPC pelo nome
+        local g = World.giver(Boss.npcOf(name), true)
+        if got then why = "não apareceu ninguém para conversar no ponto marcado" end
+        if g and Move.to(g.pos, 7, alive) then
+            g = World.giver(Boss.npcOf(name), true)
+            prompt = g and g.prompt
+        end
+    end
+    if prompt and alive() and Move.to(World.promptPos(prompt), 7, alive) then
+        task.wait(0.4)
+        World.readRoute()
+        State.status = "Falando com " .. prompt.ObjectText
+        Quest.dialog(prompt, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end, function() return new() ~= nil or not alive() end)
+        if not new() then task.wait(1) end
+        why = "conversei, e a missão não entrou"
+    end
+    local a, now = new(), Quest.readMark()
+    if a then
+        local model = prompt and prompt:FindFirstAncestorOfClass("Model")
+        local kill = tonumber(a.Goal) and (type(a.Step) ~= "string" or a.Step == "") -- as de etapas seguem pela rastreada
+        p.main = kill and { id = a.Id, npc = type(a.Npc) == "string" and a.Npc ~= "" and a.Npc or model and model.Name or "", track = LocalPlayer:GetAttribute("CurrentQuest") } or nil
+        p.swap = nil
+        markDirty()
+        Quest.ups = (Quest.ups or 0) + 1
+        Quest.nextNote = ("O jogo marcou %s e o hub pegou %s"):format(name, a.Id)
+        Quest.followMain() -- ja troca a missao em andamento, antes da proxima volta do farm
+        notify("Próxima missão: " .. a.Id .. ".")
+    elseif State.farming and now and now.key == m.key then
+        Quest.markBad[m.key] = os.clock() + 600
+        State.hint = ("O jogo marcou %s, mas %s. Tento de novo em 10 minutos."):format(name, why)
+        table.insert(Quest.markLog, ("nao pegou %s: %s"):format(name, why))
+        Quest.retake()
+    end
+end
+
+-- Nao deu para pegar a proxima: volta para a de antes, pelo aviso de repetir (Quest.tryRepeat) ou pelo NPC dela.
+function Quest.retake()
+    task.wait(3)
+    local s, q = Quest.sub, State.quest
+    if not s or Store.place().swap or q and not q.done or Quest.inActive(s.mob, s.npc) then return end
+    Quest.accept({ model = s.npc, giver = s.npc, mobs = { s.mob }, id = s.mob }, function() return State.running and State.farming and CONFIG.Farm.Mode == "Current" end)
+end
+
 -- A missao nova que o hub pegou vale mesmo sem ser a rastreada (MEDIDO na v29: pegar uma nao muda a rastreada). Le o andamento em ActiveQuests.
 function Quest.followMain()
     local p, m = Store.place(), Store.place().main
@@ -2838,6 +2974,7 @@ function Quest.goNext(e)
         State.blocked[e.id] = os.clock() + 600
         State.hint = (err or "Não consegui pegar a de " .. e.id) .. ". Tento de novo em 10 minutos."
         Quest.nextNote = ("Tentou pegar %s (nível %d) e não conseguiu: %s"):format(e.id, e.level, err or "?")
+        Quest.retake()
     end
 end
 
@@ -2865,7 +3002,10 @@ function Quest.tryRepeat()
         Quest.repeatBtn = nil
     end
     if not btn or since < 3 then return end
+    local a = not q.done and Quest.inActive(q.mob)
+    if a and a.cur < a.max then return end -- o aviso e o da missao de antes, nao o desta
     Quest.finish()
+    if CONFIG.Farm.Mode == "Current" and (os.clock() - q.doneAt < 2 or Quest.mark and os.clock() - Quest.mark.at < 1.6 or Quest.marker()) then return end -- o jogo marca a proxima ao completar: Farm.step vai nela
     if Quest.sub and Quest.sub.mob == q.mob and Quest.nextUp() then return end -- subiu de nivel: Farm.step vai pegar a proxima
     if CONFIG.Farm.Mode == "Auto" then
         local entry = Quest.best((Quest.level()))
@@ -5171,7 +5311,7 @@ function Boss.swapping()
     local list = ok and Quest.active() or {}
     if #list > 0 and not Quest.inActive(w.boss, w.npc) and not Quest.inActive(w.last, w.lastNpc) then ok = false end -- voce pegou outra no meio
     if ok then ok = Boss.yours(w, list) end
-    if ok then return w end
+    if ok then return p.swap end
     p.swap = nil
     markDirty()
     return nil
@@ -5181,11 +5321,12 @@ end
 -- "ultima missao" (MEDIDO na v29: pegar uma nao muda a rastreada). O hub so pega a do boss e a ultima, entao qualquer outra e sua.
 function Boss.yours(w, list)
     local function ours(id)
-        for _, n in ipairs({ w.boss, w.last }) do if Logic.hasWords(n, id) or Logic.hasWords(id, n) then return true end end
-        return false
+        return Logic.sameQuest(w.boss, id) or Logic.sameQuest(w.last, id)
     end
-    local track = LocalPlayer:GetAttribute("CurrentQuest")
-    if type(track) == "string" and track ~= "" and track ~= w.track and not ours(track) then
+    local track, mark = LocalPlayer:GetAttribute("CurrentQuest"), Quest.marker()
+    local new = w.picked and os.clock() - Boss.pickedAt < 6 and Logic.sameQuest(w.picked, track) -- a que ele acabou de pegar ja veio rastreada
+    if not new and mark and mark.active then track, new = mark.name, true end
+    if type(track) == "string" and track ~= "" and (new or track ~= w.track and not ours(track)) then
         notify("Você mudou de missão: seguindo " .. track .. ".")
         return false
     end
@@ -5205,8 +5346,10 @@ function Boss.yours(w, list)
                 for _, id in ipairs(Boss.activeIds()) do if not table.find(w.known, id) then table.insert(w.known, id) end end -- a anterior nao volta a contar como nova
                 w.last, w.lastNpc, w.need, w.kills = a.Id, type(a.Npc) == "string" and a.Npc ~= "" and a.Npc or Boss.npcOf(a.Id), goal, 0
                 p.lastMob, p.lastMax = w.last, goal
-                w.both = nil
-                Boss.swapTo(w, "do")
+                w.both, w.picked, Boss.pickedAt = nil, a.Id, os.clock()
+                p.swap = table.clone(w) -- outra tabela: o que o hub fazia para a anterior para na hora
+                Boss.swapTo(p.swap, "do")
+                return true
             else
                 notify("Para eu ir em " .. a.Id .. ", ligue o Rastrear dela no jogo.")
             end
@@ -5372,7 +5515,7 @@ function Boss.swapStep(root, w)
             Boss.swapTo(w, "take")
         else
             Screen.scan(true)
-            local btn = os.clock() - (Boss.repeatAt or -99) > 1.5 and Quest.pickWord(Screen.choices(), Quest.REPEAT)
+            local btn = os.clock() - (Boss.repeatAt or -99) > 1.5 and w.till - os.clock() < 6 and Quest.pickWord(Screen.choices(), Quest.REPEAT)
             if btn then
                 Boss.repeatAt = os.clock()
                 Input.choose(btn)
@@ -6659,6 +6802,7 @@ function Farm.step()
         local a = Quest.inActive(q.mob)
         if a and a.npc and string.sub(a.npc, -#NAMES.GiverSuffix) == NAMES.GiverSuffix and not Store.place().swap then Quest.sub = { mob = q.mob, npc = a.npc } end
     end
+    Quest.taking = false
     local swap = not Combat.lowHealth(hum) and Boss.swapping()
     -- so troca entre uma missao e outra: a atual completa, ou a do boss sem ele vivo e sem a da espera pela metade
     local free = q and q.done and Quest.sub and Quest.sub.mob == q.mob
@@ -6669,8 +6813,21 @@ function Farm.step()
     elseif q and not q.done and Quest.sub and Quest.sub.mob == q.mob and Boss.gone(q) then
         free = true
     end
-    local up = free and not Combat.lowHealth(hum) and Quest.nextUp()
-    if up then Quest.goNext(up); return end
+    local open = swap and free or not swap and (free or q and q.done or not q and Quest.none()) -- nada pela metade
+    local mark = open and not Combat.lowHealth(hum) and Quest.marker()
+    if mark and not mark.active then
+        Quest.taking = true
+        Quest.goMarked(mark)
+        Quest.taking = false
+        return
+    end
+    local up = free and not mark and not Combat.lowHealth(hum) and not (q and q.done and os.clock() - q.doneAt < 2) and Quest.nextUp()
+    if up then
+        Quest.taking = true
+        Quest.goNext(up)
+        Quest.taking = false
+        return
+    end
     if swap then Boss.swapStep(root, swap); return end
     local targets, level = Quest.targets(), (Quest.level())
     local entry, best = Quest.best(level)
@@ -7569,6 +7726,9 @@ function Farm.report()
     add("Espera do boss: %s | missao anterior %s | %d mobs mortos na espera | missoes ativas ao mesmo tempo: no maximo %d", CONFIG.Quest.BossFill and "farma" or "parado",
         tostring(Boss.previous(State.quest and State.quest.mob or CONFIG.Farm.Boss)), Boss.filled, Quest.most or 0)
     add("Proxima missao: %s", Quest.nextNote or "a atual ainda serve")
+    add("Marcador do jogo: %s | CurrentQuest %s | LastQuest %s%s", Quest.readMark() and Quest.mark.name or "nenhum", tostring(LocalPlayer:GetAttribute("CurrentQuest")),
+        tostring(LocalPlayer:GetAttribute("LastQuest")), #Quest.markLog > 0 and " | mudancas:" or "")
+    for _, line in ipairs(Quest.markLog) do add("  marcou: %s", line) end
     local signs = {}
     for _, e in ipairs(ROUTE) do
         if e.level and e.level >= (Quest.level() or 0) - 400 then
@@ -8104,7 +8264,7 @@ function UI.build()
         CONFIG.Quest.Level = n and math.clamp(math.floor(n), 0, 100000) or 0
     end)
     toggle(prefs, "Repetir missão", "Aperta Repeat Quest quando a missão termina", CONFIG.Quest, "AutoRepeat")
-    toggle(prefs, "Ir para a próxima missão", "No modo Missão atual: terminou a sua e o nível já serve para uma maior", CONFIG.Quest, "NextUp")
+    toggle(prefs, "Ir para a próxima missão", "No modo Missão atual: terminou a sua, vai na que o jogo marcar", CONFIG.Quest, "NextUp")
     toggle(prefs, "Missões de boss", "Duas mortes num boss: volta às comuns por 15 min", CONFIG.Quest, "Bosses")
     toggle(prefs, "Farmar enquanto o boss não nasce", "Repete a sua última missão e volta na hora em que o boss nasce", CONFIG.Quest, "BossFill")
 
@@ -8413,6 +8573,8 @@ every(0.4, "missao", function()
     State.tracked = Quest.readTracked()
     if State.tracked then State.step, State.stepAt = State.tracked, os.clock() end
     Quest.refresh()
+    Quest.readMark()
+    if State.farming and not Quest.taking then Boss.swapping() end -- voce mudou de missao no meio de uma viagem: ela para na hora
     Quest.tryRepeat()
     Quest.skipScene()
 end)

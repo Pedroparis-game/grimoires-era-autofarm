@@ -403,7 +403,7 @@ task.spawn(function()
 end)
 Q.list, T.Store.place().swap = {}, nil
 W.setQuest("Magma Warlock", "the Magma Warlock", 1)
-runSim(8)
+until_(12, function() return string.find(S.status, "nasce em", 1, true) ~= nil end)
 check("nao da tempo de ir e voltar: espera na arena", (root().Position - arena).Magnitude < 100 and string.find(S.status, "nasce em", 1, true) ~= nil, (root().Position - arena).Magnitude .. " " .. S.status)
 ok = until_(40, function() return k("Magma Warlock") >= 3 end)
 check("e luta quando ele nasce", ok, S.status)
@@ -440,10 +440,86 @@ ok = until_(60, function() return k("Lava Hound") >= 2 end)
 check("rastreou outra: larga a espera e segue a dele", ok and T.Store.place().swap == nil and not string.find(Q.taken, "Magma", 1, true), Q.taken .. " " .. S.status)
 LocalPlayer:SetAttribute("CurrentQuest", nil)
 
+-- o jogo marca a proxima missao (MEDIDO: com a do boss rastreada, QuestAlvoNome e o Id dela e QuestAlvo o lugar dele; o nome que vem com a proxima
+-- ainda por pegar e inventado, de dois jeitos)
+local function mark(name, pos, track)
+    LocalPlayer:SetAttribute("QuestAlvoNome", name)
+    LocalPlayer:SetAttribute("QuestAlvo", pos)
+    if track ~= nil then LocalPlayer:SetAttribute("CurrentQuest", track or nil) end
+end
+local far = arena + Vector3.new(0, 0, 1800)
+NPC["Frost Giant"] = "Frost Giant Quest Giver"
+W.addNpc("Ice Herald", far, "Frost Giant", "Frost Giants", 3, "Frost Giant Quest Giver")
+mark("Magma Warlock", arena, "Magma Warlock")
+cycle(2)
+ok = until_(90, function() return k("Ember Acolyte") >= 8 end)
+check("marcador na do boss, com o hub repetindo a ultima: nao troca", ok and T.Store.place().swap ~= nil and not string.find(Q.taken, "Frost", 1, true), Q.taken)
+mark("Ember Acolyte", camp) -- o marcador foi para a ultima porque o proprio hub a pegou
+n = k("Ember Acolyte")
+ok = until_(60, function() return k("Ember Acolyte") >= n + 4 end)
+check("marcador na ultima missao: tambem nao troca", ok and T.Store.place().swap ~= nil and not string.find(Q.taken, "Frost", 1, true), Q.taken)
+until_(30, function() return Q.list[2] ~= nil and Q.list[2].cur == 2 end)
+for i = 1, 3 do spawn_("Frost Giant", far + Vector3.new(i * 8, 0, 60), 20) end
+mark("Talk to the Ice Herald", far)
+n = k("Ember Acolyte")
+ok = until_(120, function() return T.Store.place().main ~= nil end)
+check("o jogo marcou outra na espera do boss: termina a que faz, vai no NPC marcado e pega", ok and k("Ember Acolyte") == n + 4 and T.Store.place().main.id == "Frost Giant" and T.Store.place().swap == nil,
+    k("Ember Acolyte") - n .. " " .. Q.taken .. " " .. S.status .. " " .. tostring(S.hint))
+mark("Frost Giant", far, "Frost Giant")
+ok = until_(90, function() return k("Frost Giant") >= 7 end)
+check("faz e repete a marcada", ok and S.quest.mob == "Frost Giant" and T.Store.place().lastMob == "Frost Giant", k("Frost Giant") .. " " .. S.status)
+check("relatorio: mostra o que o jogo marcou", string.find(H.Report(), "marcou: Talk to the Ice Herald em 600, 3, 1800", 1, true) ~= nil and string.find(H.Report(), "Marcador do jogo: Frost Giant | CurrentQuest Frost Giant", 1, true) ~= nil)
+
+-- fora da espera: completou, e o jogo marca a proxima logo depois
+T.Store.place().main = nil
+mark("Lava Hound", hound, "Lava Hound")
+cycle(1)
+Q.list, T.Store.place().swap = {}, nil
+W.setQuest("Lava Hound", "Lava Hounds", 2)
+until_(60, function() return Q.list[1] and Q.list[1].cur == 2 end)
+local pressed = W.repeats
+runSim(1)
+for i = 1, 3 do spawn_("Frost Giant", far + Vector3.new(i * 8, 0, 60), 20) end
+mark("Frost Giant", far, "")
+ok = until_(90, function() return k("Frost Giant") >= 1 end)
+check("completou e o jogo marcou outra: nao repete a antiga", ok and W.repeats == pressed and T.Store.place().main ~= nil, W.repeats - pressed .. " " .. Q.taken .. " " .. S.status .. " " .. tostring(S.hint))
+
+-- marcou um ponto onde nao ha quem de missao: desiste por um tempo e volta para a de antes
+T.Store.place().main = nil
+W.addNpc("Hound Keeper", hound + Vector3.new(30, 0, 30), "Lava Hound", "Lava Hounds", 2, "Lava Hound Quest Giver")
+mark("Lava Hound", hound, "Lava Hound")
+cycle(1)
+Q.list, T.Store.place().swap, Q.taken = {}, nil, ""
+W.setQuest("Lava Hound", "Lava Hounds", 2)
+until_(60, function() return Q.list[1] and Q.list[1].cur == 2 end)
+mark("Ancient Gate", arena + Vector3.new(-900, 0, 900), "")
+n = k("Lava Hound")
+ok = until_(150, function() return k("Lava Hound") >= n + 2 end)
+check("ponto marcado sem NPC: avisa e retoma a missao de antes", ok and string.find(H.Report(), "nao pegou Ancient Gate: não apareceu ninguém", 1, true) ~= nil and Q.taken == "Lava Hound;Lava Hound;", Q.taken .. " " .. table.concat(T.Quest.markLog, " / ") .. " " .. S.status)
+
+-- ele pega outra na espera e o jogo passa a rastrear essa um instante depois: segue a dele
+mark("Magma Warlock", arena, "Magma Warlock")
+cycle(3)
+until_(60, function() return k("Ember Acolyte") >= 1 end)
+W.setQuest("Lava Hound", "Lava Hounds", 5)
+runSim(1)
+mark("Lava Hound", hound, "Lava Hound")
+table.insert(Q.list, 1, table.remove(Q.list)) -- a tela mostra a rastreada
+sync()
+n = k("Ember Acolyte")
+runSim(2)
+check("pegou outra e ela veio rastreada: larga a espera", T.Store.place().swap == nil, S.status)
+ok = until_(60, function() return k("Lava Hound") >= 2 end)
+check("no meio da viagem para a ultima, vira e vai na dele", ok and k("Ember Acolyte") <= n + 1, k("Ember Acolyte") - n .. " " .. S.status)
+mark(nil, nil, false)
+
 -- a missao do boss ficou para tras: vai para a proxima (nomes e niveis inventados, menos o formato da placa)
 local up = arena + Vector3.new(-1500, 0, 0)
 LocalPlayer:SetAttribute("PlayerLevel", 1905)
 T.Quest.levelAt, T.Quest.rows, T.Quest.toldFor = nil, nil, nil
+for m in pairs(W.mobs) do if W.mobs[m].kind == "Frost Giant" then W.mobs[m] = nil; m:Destroy() end end
+T.Store.place().givers["Frost Giant Quest Giver"], T.Store.place().main = nil, nil
+givers:FindFirstChild("Frost Giant Quest Giver"):Destroy()
 moduleData[Instance.new("ModuleScript")] = {}
 local mod = Instance.new("ModuleScript")
 mod.Name = "QuestGiverList"

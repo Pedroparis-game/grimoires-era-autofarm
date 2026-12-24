@@ -21,7 +21,7 @@ check("config: opcao desligada continua desligada", C.Farm.BossChests == false)
 C.Farm.BossChests = true
 check("config: valor valido e mantido", C.Farm.Mode == "Auto" and C.Safety.ResumeAt == 65, C.Safety.ResumeAt)
 check("config antiga: passa a colar no mob, so com M1, sem recuar e sem parar", C.Combat.Interval == 0.15 and C.Combat.Slot == "2" and C.Move.FlyPosition == "Glue"
-    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 30
+    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 31
     and C.Move.UseBroom == true and C.Move.BroomRange == nil)
 check("config antiga: voa rapido, sem teleporte, mouse livre e sem abrir bau", C.Move.FlySpeed == 300 and C.Farm.FreeMouse == true and C.Farm.LootChests == false)
 C.Safety.RestBelow, C.Safety.ResumeAt, C.Safety.MaxDeaths = 30, 80, 4 -- opcoes que continuam na tela
@@ -45,6 +45,8 @@ check("rota: nivel 17 sem boss = Scout", L.pickQuest(T.ROUTE, 17, { bosses = fal
 check("rota: nivel 63 = Bandit Elite", L.pickQuest(T.ROUTE, 63, none).id == "Bandit Elite")
 local sign = L.questSign("Quest 60~69\nBandit Elite x10")
 check("placa de missao comum", sign.level == 60 and sign.top == 69 and sign.mob == "Bandit Elite" and sign.count == 10 and not sign.boss)
+check("nomes da mesma missao", L.sameQuest("Vaelith, the Hollow King", "Hollow King") and L.sameQuest("Hollow King", "Hollow King Quest Giver") and L.sameQuest("Naga, the Ex Specs Master", "Naga")
+    and L.sameQuest("Defeat Vaelith, the Hollow King", "Vaelith, the Hollow King") and not L.sameQuest("Orc", "Orc King") and not L.sameQuest("", "Orc") and not L.sameQuest(nil, "Orc"))
 sign = L.questSign("Boss Lv 26\nRogue Mage")
 check("placa de boss", sign.level == 26 and sign.mob == "Rogue Mage" and sign.count == 1 and sign.boss and L.questSign("Road Warden [Lv. 10]") == nil)
 check("rota corrigida pela placa do NPC", T.ROUTE[1].count == 5 and T.ROUTE[2].count == 6 and T.World.routeRead == 2, T.World.routeRead)
