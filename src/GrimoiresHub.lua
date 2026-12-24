@@ -111,9 +111,13 @@
       por estarem na mesma caixa de um botao de fechar que ja estava na tela, e com o menu aberto o hub achava que a conversa ja tinha comecado e
       nem apertava o NPC. Agora o menu de configuracoes nunca e tocado; quem bate no personagem perto do NPC morre antes da conversa; e morrer ali
       nao conta mais como recusa do NPC: volta logo. NAO foi medido: quem abriu o menu, se a conversa abre com ele por cima, e se da para bater com a conversa aberta.
+    v34: pedido do Pedro: revidar em quem bater nele, player ou NPC, a qualquer momento, e depois voltar ao que fazia. So quem bateu: quem esta so perto
+      fica de fora. Como o jogo diz quem causou o dano NAO foi medido. O hub usa, nesta ordem: um nome de player ou mob que apareca no personagem na
+      hora do golpe; quem estava no meio de um golpe (animacao de acao, ou M1Combo e LastSkillName mudando, atributos medidos so no personagem do
+      Pedro); e, so para mob, o que estava colado ou o unico virado para ele. Player precisa de duas provas em 10 s. O relatorio mostra o que muda ao apanhar.
 ]]
 
-local VERSION = 33
+local VERSION = 34
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -190,6 +194,7 @@ local DEFAULT_CONFIG = {
         UseBroom = true }, -- vassoura para viagem (W+Q + camera); CFrame so como fallback e combate (desmontado)
     Combat = {
         Range = 7, Interval = 0.15,
+        HitBack = true,     -- revida em quem bater no personagem, player ou NPC
         AutoStance = true,  -- mede as posicoes em volta do mob e fica com a que mais acerta
         Slot = "2",         -- "None" | "1" (arma) | "2" (grimorio: M1 e skills acertaram com ele no video)
         Best = "",          -- "slot/posicao" que mais acertou (salvo sozinho pela calibragem)
@@ -1898,6 +1903,10 @@ end
 ------------------------------------------------------------------------------------------------
 -- Movimento: so voando, com velocidade limitada e sem colisao
 ------------------------------------------------------------------------------------------------
+-- Quem bateu no personagem; as funcoes ficam na parte do ciclo do farm. list: por Model; recent: o que mudou no personagem ha pouco; traces: quantas
+-- vezes cada coisa mudou na hora de um golpe levado.
+local Foe = { list = {}, skip = setmetatable({}, { __mode = "k" }), swingAt = setmetatable({}, { __mode = "k" }), snap = setmetatable({}, { __mode = "k" }),
+    recent = {}, traces = {}, log = {}, how = {}, at = -99, hits = 0, swings = 0, busy = false }
 local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = Vector3.new(0, 0, 1), collide = {}, noclipParts = {}, open = {}, opened = 0, pulls = {}, slow = 1,
     combat = false, castAt = -99, followAt = -99, pullCount = 0, pullFight = 0, dashes = 0, yields = 0, trail = {}, log = {} }
 
@@ -2458,13 +2467,21 @@ function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
     if flatDist(root.Position, goal) > 150 then Move.preload(goal) end
+    local function go() return alive() and Foe.due() == nil end -- apanhou no caminho: para, revida e segue viagem
     while true do
         if Broom.wants(root.Position, goal) then
-            Broom.travel(goal, alive)
+            Broom.travel(goal, go)
             if not alive() then return false end
         end
-        local result = Move.fly(goal, within, alive, toGround)
-        if result ~= "vassoura" then return result end
+        local result = Foe.due() == nil and Move.fly(goal, within, go, toGround)
+        if result == true then return true end
+        if alive() and Foe.due() then
+            Foe.fight(alive)
+            _, _, root = World.character()
+            if not root then return false end
+        elseif result ~= "vassoura" then
+            return result
+        end
     end
 end
 
@@ -5191,6 +5208,13 @@ function Combat.fight(target, maxTime, alive, probe)
         end
         if Combat.lowHealth(hum) then result = "vida"; break end
         if Act.busy then break end -- abriu um minijogo no meio da luta
+        local rival = Foe.due(true)
+        if rival then -- termina o mob atual antes de revidar em outro; player que bate vem na hora
+            local before = os.clock()
+            Foe.fight(alive, rival)
+            started, lastHit, last, lastLife, farSince = started + os.clock() - before, os.clock(), os.clock(), nil, nil
+            continue
+        end
         if os.clock() - started > maxTime then result = "tempo"; break end
         if Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then lastHit = os.clock() end -- cena da historia: ninguem apanha
         Combat.draw(char)
@@ -5231,7 +5255,7 @@ function Combat.fight(target, maxTime, alive, probe)
         elseif dropped and attacked then
             Combat.foreign += 1 -- o mob perdeu vida e a barra nao subiu: foi outro jogador, ou a maestria esta no maximo
         end
-        if gain and gain > 0 or dropped and (gain == nil or Combat.foreign > 30) then
+        if gain and gain > 0 or dropped and (gain == nil or Combat.foreign > 30 or target.other) then
             if not casting then sc.hits, sc.dry, lastHit = sc.hits + 1, nil, os.clock() end
             Combat.hits += 1
             started = os.clock()
@@ -5266,7 +5290,10 @@ function Farm.alive() return State.running and State.farming end
 
 function Farm.wait(seconds)
     local t = os.clock() + seconds
-    while Farm.alive() and os.clock() < t do task.wait(0.1) end
+    while Farm.alive() and os.clock() < t do
+        if Foe.due() then Foe.fight(Farm.alive) end
+        task.wait(0.1)
+    end
 end
 
 function Farm.set(on)
@@ -5301,6 +5328,7 @@ function Farm.gameOk() return game.GameId == GAME.GameId or game.PlaceId == GAME
 
 function Farm.onDeath()
     State.died = (State.died or 0) + 1
+    Foe.list, Foe.hp = {}, nil
     if not State.farming then return end
     Combat.died()
     Park.died()
@@ -7031,11 +7059,224 @@ function Farm.fightBack(root)
     return true
 end
 
+------------------------------------------------------------------------------------------------
+-- Revide: bate de volta em quem bateu no personagem, player ou NPC, e volta ao que estava fazendo. A viagem, as esperas e a conversa param no
+-- lugar onde estao (Move.to, Farm.wait, Quest.clear) e continuam depois. No meio de uma luta, termina o mob atual primeiro; player vem na hora.
+------------------------------------------------------------------------------------------------
+Foe.PLAYER, Foe.NPC, Foe.KEEP = 60, 60, 10 -- ate onde um golpe pode ter vindo de cada um, em studs; por quantos segundos o golpe conta
+
+-- O que mudou no personagem ha pouco, para achar quem bateu e para o relatorio.
+function Foe.see(where, name, value)
+    if string.find(string.lower(name), "quest", 1, true) then return end -- o nome do mob da missao nao e de quem bateu
+    table.insert(Foe.recent, { at = os.clock(), key = where .. "." .. name, value = value })
+    if #Foe.recent > 60 then table.remove(Foe.recent, 1) end
+end
+function Foe.watch(char, hum)
+    Foe.hp = hum.Health
+    for where, o in pairs({ personagem = char, humanoid = hum, jogador = LocalPlayer }) do
+        if where ~= "jogador" or not Foe.own then connect(o.AttributeChanged, function(name) Foe.see(where, name, o:GetAttribute(name)) end) end
+        if where ~= "jogador" then connect(o.ChildAdded, function(c) Foe.see(where, c.Name, c) end) end
+    end
+    Foe.own = true
+    connect(hum.HealthChanged, function(health)
+        local before = Foe.hp
+        Foe.hp = health
+        if not State.farming or not before or health >= before or health <= 0 or os.clock() - Foe.at < 0.1 then return end
+        local at, list = os.clock(), nil
+        Foe.at, Foe.hits = at, Foe.hits + 1
+        local _, _, root = World.character()
+        if root and CONFIG.Combat.HitBack then -- voando, no instante seguinte ele ja passou por quem bateu
+            list = Foe.around(root.Position, Foe.PLAYER)
+            for _, m in ipairs(list) do m.face, m.swing = Foe.facing(m, root.Position), Foe.swinging(m) end
+        end
+        task.delay(0.15, function() -- a marca do jogo pode chegar logo depois da vida
+            if not State.running then return end
+            local ok, err = pcall(Foe.blame, at, list)
+            if not ok then State.fault("revide", err) end
+        end)
+    end)
+end
+
+-- Todos os vivos em volta, do mais perto para o mais longe. kind: "player", "mob" (da pasta de mobs) ou "npc" (qualquer outro).
+function Foe.around(from, dist)
+    local out, ward = {}, State.ward
+    for hum in pairs(World.humanoids) do
+        local model = hum.Parent
+        if model and model:IsA("Model") and hum.Health > 0 and model ~= LocalPlayer.Character then
+            local root = World.rootOf(model)
+            local d = root and (root.Position - from).Magnitude
+            if d and d <= dist and not (ward and os.clock() - ward.at < 120 and Logic.hasWords(ward.text, model.Name)) then
+                local player = Players:GetPlayerFromCharacter(model)
+                if player or not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
+                    table.insert(out, { model = model, hum = hum, root = root, dist = d, player = player, kind = player and "player" or World.hostile(model) and "mob" or "npc" })
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.dist < b.dist end)
+    return out
+end
+
+-- Alguem que o jogo escreveu no personagem na hora do golpe: o proprio objeto, o nome ou o UserId.
+function Foe.named(list, at)
+    for i = #Foe.recent, 1, -1 do
+        local r = Foe.recent[i]
+        if r.at < at - 0.4 then break end
+        local v = r.value
+        if typeof(v) == "Instance" and v:IsA("ValueBase") then v = v.Value end
+        for _, m in ipairs((typeof(v) == "Instance" or type(v) == "string" and #v > 2 or type(v) == "number" and v > 1000) and list or {}) do
+            local p = m.player
+            if v == m.model or v == m.hum or v == m.model.Name or p and (v == p or v == p.Name or v == p.UserId or v == tostring(p.UserId)) then return m, r.key end
+        end
+    end
+    return nil
+end
+
+-- No meio de um golpe agora: animacao de acao que nao se repete, no comeco dela, ou combo/skill que acabou de mudar.
+function Foe.swinging(m)
+    if os.clock() - (Foe.swingAt[m.model] or -99) < 1 then return true end
+    local ok, found = pcall(function()
+        local animator = m.hum:FindFirstChildOfClass("Animator")
+        for _, t in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do
+            if not t.Looped and t.TimePosition < 1.2 and string.sub(t.Priority.Name, 1, 6) == "Action" then return true end
+        end
+        return false
+    end)
+    return ok and found
+end
+function Foe.facing(m, to)
+    local d, look = Vector3.new(to.X - m.root.Position.X, 0, to.Z - m.root.Position.Z), m.root.CFrame.LookVector
+    return d.Magnitude < 6 or (d.X * look.X + d.Z * look.Z) / d.Magnitude > 0.3
+end
+
+-- Acompanha o combo de quem esta perto.
+function Foe.poll()
+    if not State.farming or not CONFIG.Combat.HitBack then return end
+    local _, _, root = World.character()
+    for _, m in ipairs(root and Foe.around(root.Position, Foe.PLAYER) or {}) do
+        local combo, skill = m.model:GetAttribute("M1Combo"), m.model:GetAttribute("LastSkillName")
+        local old = Foe.snap[m.model]
+        if old and (combo ~= old.combo and combo ~= nil and combo ~= 0 or skill ~= old.skill and skill ~= nil) then Foe.swingAt[m.model] = os.clock() end
+        Foe.snap[m.model] = { combo = combo, skill = skill }
+    end
+end
+
+-- Quem deu o golpe levado em `at`; list: quem estava em volta naquela hora.
+function Foe.blame(at, list)
+    local seen = {}
+    for _, r in ipairs(Foe.recent) do
+        if r.at >= at - 0.4 and not seen[r.key] then
+            seen[r.key] = true
+            local t = Foe.traces[r.key] or { n = 0 }
+            t.n += 1
+            t.value = string.sub(tostring(r.value), 1, 40)
+            Foe.traces[r.key] = t
+        end
+    end
+    local _, _, root = World.character()
+    if not root or not list then return end
+    local best, how = Foe.named(list, at)
+    local mobs, faces, swing, other, close, only = 0, 0, nil, nil, nil, nil
+    for _, m in ipairs(list) do
+        local near = m.kind == "mob" and m.dist <= Foe.NPC
+        if near and m.dist <= 25 then mobs += 1 end
+        if m.kind == "player" and not Foe.other then -- para medir: o que o jogo mostra dos outros players
+            local names = {}
+            for k, v in pairs(m.model:GetAttributes()) do table.insert(names, k .. "=" .. string.sub(tostring(v), 1, 20)) end
+            table.sort(names)
+            Foe.other = string.sub(table.concat(names, " | "), 1, 500)
+        end
+        if (near or m.kind ~= "mob" and (m.kind == "player" or m.dist <= Foe.NPC)) and (m.face or Foe.facing(m, root.Position)) then
+            local hit = m.swing or Foe.swinging(m)
+            if near and hit and not swing then swing = m elseif not near and hit and not other then other = m end
+            if near and m.dist <= 15 and not close then close = m end
+            faces, only = faces + 1, near and m or only
+        end
+    end
+    if best then
+        how = "marca do jogo (" .. how .. ")"
+    elseif swing then
+        best, how = swing, "golpe visto"
+        Foe.swings += 1
+    elseif other and (mobs == 0 or Foe.swings >= 3) then -- com mob em volta, so vale se os golpes deles ja aparecem para o hub e nenhum estava batendo
+        best, how = other, "golpe visto"
+    elseif close then
+        best, how = close, "mob colado"
+    elseif faces == 1 and only then
+        best, how = only, "so ele virado para o personagem"
+    end
+    local key = best and string.match(how, "^[^%(]+") or "sem saber quem"
+    Foe.how[key] = (Foe.how[key] or 0) + 1
+    if not best then return end
+    local e = Foe.list[best.model]
+    if not e or at - e.at > Foe.KEEP then e = { hits = 0 }; Foe.list[best.model] = e end
+    e.hits, e.at, e.how = e.hits + 1, at, how
+    e.model, e.hum, e.root, e.player, e.kind = best.model, best.hum, best.root, best.player, best.kind
+    e.boss = best.kind == "mob" and World.isBoss(best.model)
+end
+
+-- O proximo da lista: vivo, perto e com prova que baste. Boss da missao ou que o hub ja enfrenta fica com a luta de boss.
+function Foe.next(rival)
+    if next(Foe.list) == nil then return nil end
+    local _, _, root = World.character()
+    local best, bestD
+    for model, e in pairs(Foe.list) do
+        if e.hum.Health <= 0 or not model.Parent or not e.root.Parent or os.clock() - e.at > Foe.KEEP then
+            Foe.list[model] = nil
+        elseif root and (e.kind == "mob" or e.hits >= 2) and (Foe.skip[model] or 0) <= os.clock() and (not rival or e.kind == "player")
+            and not (e.boss and (State.bossFight and State.bossFight.model == model or World.isNamed(model, Quest.targets()))) then
+            local d = (e.root.Position - root.Position).Magnitude
+            if d <= 80 and (not best or d < bestD) then best, bestD = e, d end
+        end
+    end
+    return best
+end
+-- O mesmo, so quando da para largar o que esta fazendo. rival: so player.
+function Foe.due(rival)
+    if next(Foe.list) == nil or Foe.busy or not State.farming or not CONFIG.Combat.HitBack or Act.busy or Quest.talking or Quest.inScene()
+        or coroutine.running() ~= Foe.thread then return nil end
+    local _, hum = World.character()
+    return hum and not Combat.lowHealth(hum) and Foe.next(rival) or nil
+end
+
+function Foe.fight(alive, foe)
+    foe = foe or Foe.due()
+    local _, _, root = World.character()
+    if not foe or not root then return end
+    local status, at, from, name = State.status, os.clock(), root.Position, foe.player and foe.player.Name or foe.model.Name
+    State.status, Foe.busy = "Revidando " .. name, true
+    local ok, result = pcall(Combat.fight, { model = foe.model, hum = foe.hum, root = foe.root, dist = (foe.root.Position - from).Magnitude, other = foe.kind ~= "mob" }, 20, function()
+        return alive() and foe.root.Parent ~= nil and os.clock() - at < 90 and (foe.root.Position - from).Magnitude < 120 -- fugiu: nao persegue pelo mapa
+    end, true)
+    Foe.busy = false
+    if not ok then error(result, 0) end
+    Foe.list[foe.model] = nil
+    if result == "abate" then
+        if foe.kind == "mob" then State.kills += 1 end
+        local q = CONFIG.Farm.Mode ~= "Boss" and CONFIG.Farm.Mode ~= "Mobs" and State.quest
+        if q and q.source == "contado" and not q.done and World.isNamed(foe.model, { q.mob }) then
+            q.cur += 1
+            if q.max and q.cur >= q.max then Quest.finish() end
+        end
+    else
+        Foe.skip[foe.model] = os.clock() + (result == "imune" and 120 or 20)
+    end
+    table.insert(Foe.log, ("%s (%s) | %d golpe(s), %s | %s em %d s"):format(name, foe.kind, foe.hits, foe.how,
+        result == "abate" and "derrotado" or result == "imune" and "nao toma dano" or result == "morto" and "ele venceu" or result == "parado" and "largou" or "nao deu", os.clock() - at))
+    if #Foe.log > 8 then table.remove(Foe.log, 1) end
+    State.status = status
+end
+
 -- Antes de falar com um NPC: se a vida esta caindo, mata os mobs em volta dele (menos boss) e volta. MEDIDO no relatorio da v32: 3 mobs perto do
 -- Royal Sentry tiraram metade da vida em 7 s, com o personagem parado conversando. ask: so responde se ha quem matar.
 function Quest.clear(prompt, alive, ask)
     local at, limit, fought, skip = World.promptPos(prompt), os.clock() + 90, false, {}
-    while at and alive() and os.clock() < limit and (World.character()) and (ask or fought or Combat.losing()) do
+    while at and alive() and os.clock() < limit and (World.character()) and (ask or fought or Foe.next() or Combat.losing()) do
+        if ask and Foe.next() then return true end
+        while not ask and Foe.due() do
+            fought = true
+            Foe.fight(alive)
+        end
         local list = {}
         for _, m in ipairs(Farm.foes(at, 40, skip)) do if not World.isBoss(m.model) then table.insert(list, m) end end
         if ask then return list[1] ~= nil end
@@ -7065,6 +7306,8 @@ function Farm.step()
         return
     end
     if Act.busy then task.wait(0.1); return end
+    Foe.thread = coroutine.running()
+    if Foe.due() then Foe.fight(Farm.alive); return end
     if not Combat.lowHealth(hum) and Farm.bossChest(root) then return end
     local q = State.quest
     if q and not q.done then -- a missao de NPC em andamento, para saber quando ela ficou para tras
@@ -7939,6 +8182,16 @@ function Farm.report()
         Broom.sink and ("desce ate %d"):format(-Broom.sink) or "descida ainda nao medida", Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
     for _, line in ipairs(Broom.log) do add("  %s", line) end
     local sc = Combat.id and Combat.score[Combat.id]
+    local how, marks = {}, {}
+    for k, n in pairs(Foe.how) do table.insert(how, k .. " " .. n) end
+    for k, t in pairs(Foe.traces) do table.insert(marks, { k, t }) end
+    table.sort(how)
+    table.sort(marks, function(a, b) return a[2].n > b[2].n end)
+    add("Revide: %s | golpes levados %d | quem bateu: %s", CONFIG.Combat.HitBack and "ligado" or "desligado", Foe.hits, #how > 0 and table.concat(how, ", ") or "ninguem")
+    for _, line in ipairs(Foe.log) do add("  revidou: %s", line) end
+    for i = 1, math.min(#marks, 14) do marks[i] = ("%s=%s (%dx)"):format(marks[i][1], marks[i][2].value, marks[i][2].n) end
+    add("  ao apanhar mudou: %s", #marks > 0 and table.concat(marks, " | ", 1, math.min(#marks, 14)) or "nada")
+    if Foe.other then add("  atributos de outro player: %s", Foe.other) end
     add("Mortes: %d | na posicao atual perde %s da vida por minuto%s", Combat.deaths, sc and (sc.near or 0) > 1 and ("%d%%"):format(Combat.hurt(sc) * 6000) or "?",
         Combat.guard and " | medindo posicoes onde apanhe menos" or "")
     for _, line in ipairs(Combat.deathLog) do add("  morreu: %s", line) end
@@ -8642,6 +8895,7 @@ function UI.build()
         local rate = sc and sc.t > 1 and (" · %.1f acertos por segundo"):format(sc.hits / sc.t) or ""
         return (Combat.calibrated and "Melhor até agora: " or "Testando: ") .. Combat.describe(Combat.id) .. rate
     end, C.gold)
+    toggle(atk, "Revidar", "Bate em quem bater em você, player ou NPC, e volta ao que fazia", CONFIG.Combat, "HitBack")
     toggle(atk, "Achar a melhor posição sozinho", "Mede os acertos e o dano que você leva em cada uma", CONFIG.Combat, "AutoStance", Combat.recalibrate)
     action(atk, "Testar as posições de novo", Combat.recalibrate)
     slider(atk, "Tempo entre golpes", CONFIG.Combat, "Interval", 0.1, 1, 0.05, " s")
@@ -8864,6 +9118,7 @@ every(1, "etapa", Park.tick)
 every(0.5, "mapa", World.learn)
 every(1, "boss", Boss.learn)
 every(0.5, "vida", Combat.watch)
+every(0.15, "revide", Foe.poll)
 every(0.5, "esp", Esp.tick)
 every(5, "config", Store.save)
 every(5, "camara AFK", Afk.tick)
@@ -8889,7 +9144,10 @@ end)
 
 local function watchDeath(char)
     local hum = char:WaitForChild("Humanoid", 10)
-    if hum then connect(hum.Died, Farm.onDeath) end
+    if hum then
+        connect(hum.Died, Farm.onDeath)
+        Foe.watch(char, hum)
+    end
 end
 if LocalPlayer.Character then task.spawn(watchDeath, LocalPlayer.Character) end
 connect(LocalPlayer.CharacterAdded, watchDeath)
@@ -8905,7 +9163,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, ROUTE = ROUTE },
+    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end

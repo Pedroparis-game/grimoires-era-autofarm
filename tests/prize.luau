@@ -333,6 +333,8 @@ check("relatorio: missoes diarias lidas", has("Missoes diarias e semanais: {") a
 check("relatorio: pedidos e masmorra", has("DailyRewards.Claim") and has("ManaDungeonPortal em 50, 3, -70"))
 check("botao de gravar um menu existe", U.controls["Gravar um menu"] ~= nil)
 check("nenhum erro interno no relatorio", #S.faults == 0, S.faults[1] and S.faults[1].where .. ": " .. S.faults[1].err)
+T.Farm.set(false)
+runSim(2) -- sai de baixo do mob antes de encerrar
 S.unload()
 runSim(1)
 check("nenhum erro de script", #SIM.errors == 0 and #SIM.warns == 0, (SIM.errors[1] or SIM.warns[1]))

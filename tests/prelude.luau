@@ -157,7 +157,7 @@ local PARENTS = {
 local EVENTS = {
     MouseButton1Click = true, MouseButton2Click = true, MouseButton1Down = true, MouseButton1Up = true, Activated = true,
     InputBegan = true, InputChanged = true, InputEnded = true, FocusLost = true, DescendantAdded = true, ChildAdded = true,
-    DescendantRemoving = true, Heartbeat = true, Stepped = true, Idled = true, CharacterAdded = true, Completed = true, Changed = true, Died = true, Triggered = true, OnTeleport = true, TeleportInitFailed = true,
+    DescendantRemoving = true, Heartbeat = true, Stepped = true, Idled = true, CharacterAdded = true, Completed = true, Changed = true, Died = true, HealthChanged = true, AttributeChanged = true, Triggered = true, OnTeleport = true, TeleportInitFailed = true,
 }
 local DEFAULTS = { Visible = true, Enabled = true, Health = 100, MaxHealth = 100, WalkSpeed = 16, CanCollide = true,
     MaxActivationDistance = 10, HoldDuration = 0, ActionText = "", ObjectText = "", Text = "",
@@ -242,7 +242,12 @@ function methods:GetFullName()
     return table.concat(parts, ".")
 end
 function methods:GetAttribute(k) return INST[self].attrs[k] end
-function methods:SetAttribute(k, v) INST[self].attrs[k] = v end
+function methods:SetAttribute(k, v)
+    local d = INST[self]
+    local old = d.attrs[k]
+    d.attrs[k] = v
+    if old ~= v and d.props.AttributeChanged then d.props.AttributeChanged:Fire(k) end
+end
 function methods:GetAttributes() return INST[self].attrs end
 function methods:GetPropertyChangedSignal(p)
     local d = INST[self]
@@ -316,6 +321,7 @@ IMT.__newindex = function(o, k, v)
     local old = d.props[k]
     d.props[k] = v
     if old ~= v and d.propSignals[k] then d.propSignals[k]:Fire() end
+    if k == "Health" and o.ClassName == "Humanoid" and old ~= v and d.props.HealthChanged then d.props.HealthChanged:Fire(v) end
     if k == "Health" and o.ClassName == "Humanoid" and (old or 100) > 0 and v <= 0 and d.props.Died then d.props.Died:Fire() end
 end
 
