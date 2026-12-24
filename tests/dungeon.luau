@@ -54,7 +54,7 @@ local function holder(class, name, parent)
     return f
 end
 local mapChests = holder("Folder", "MapChests", workspace)
--- o: chests = nomes nos letreiros dos baus do fim, inMap (eles ficam em MapChests), stay, quiet (a tela nao diz que acabou), map (nome), plain (salas sem numero), noBroom, scroll = { room, name, at (salas limpas para ele nascer) }, mob = nome dos NPCs
+-- o: chests = nomes nos letreiros dos baus do fim, inMap (eles ficam em MapChests), stay, quiet (a tela nao diz que acabou), map (nome), plain (salas sem numero), noBroom, scroll = { room, name, at (salas limpas para ele nascer) }, mob = nome dos NPCs, all (os NPCs de cada sala nascem quando ele passa, sem esperar a anterior)
 local function dungeon(o)
     for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
     if D and not D.over then D.folder:Destroy() end
@@ -140,7 +140,7 @@ service("RunService").Heartbeat:Connect(function(dt)
             piece(room, "Wall", AT + r + Vector3.new(100, 45, 0), Vector3.new(2, 90, 200))
             for n = 1, 3 do piece(D.spawns, "Spawn", AT + r + Vector3.new(n * 9 - 18, 0, 15), Vector3.new(4, 1, 4)) end
         end
-        if not D.woke[i] and d < 90 and D.cleared >= i - 1 then
+        if not D.woke[i] and d < 90 and (D.o.all or D.cleared >= i - 1) then
             D.woke[i] = 3
             for n = 1, 3 do
                 local m = W.spawnMob(i == 6 and n == 3 and "Bandit Chief" or D.o.mob or "Bandit Mage", AT + r + Vector3.new(n * 9 - 18, 3, 15), D.o.weak and 10 or 40)
@@ -290,6 +290,7 @@ end
 -- 1c) o pergaminho num corredor que so carrega de perto; NPCs que morrem num golpe, sem posicao de combate escolhida ainda
 C.Combat.Best, T.Combat.id = "", nil
 table.clear(T.Combat.log)
+C.Farm.ScrollFirst = false
 start({ weak = true, chests = { "Tester" }, scroll = { side = true, name = "Salamander Scroll" } })
 T.Farm.set(true)
 ok, took = until_(400, function() return #D.taken > 0 end)
@@ -297,6 +298,36 @@ check("procura o pergaminho nos corredores depois das salas", ok and D.cleared =
 check("e ja tinha aberto o bau dele", #D.got == 1 and D.got[1].name == "Tester", log())
 check("golpe que mata conta para a posicao", string.find(table.concat(T.Combat.log, " ; "), " 0 acertos", 1, true) == nil, table.concat(T.Combat.log, " ; "))
 check("o boss de la nao muda o lugar do boss do mapa", T.Store.position("mobs", "Bandit Chief") == nil, tostring(T.Store.position("mobs", "Bandit Chief")))
+
+C.Farm.ScrollFirst = true
+
+-- 1d) pedido do Pedro: antes de matar, ver se tem o pergaminho e ir direto nele
+for _, o in ipairs({ { scroll = { room = 5 } }, { scroll = { side = true, name = "Salamander Scroll" }, all = true } }) do
+    start(o)
+    T.Farm.set(true)
+    local where = o.all and "num corredor, com os NPCs das salas ja acordados" or "numa sala do fim"
+    ok, took = until_(150, function() return #D.taken > 0 end)
+    check("pega antes de matar qualquer um, " .. where, ok and D.kills == 0 and took < 60, ("%.0f s | "):format(took) .. log())
+    ok, took = until_(300, function() return D.cleared == 6 end)
+    check("depois volta e limpa tudo, " .. where, ok and D.kills == 18 and D.voids == 0 and #D.taken == 1, ("%.0f s | "):format(took) .. log())
+    if not o.all then check("comecando pela primeira sala", string.find(Dg.trail[1] or "", "01_Sala3", 1, true) == 1, table.concat(Dg.trail, " // ")) end
+end
+start({ all = true })
+T.Farm.set(true)
+ok, took = until_(150, function() return D.kills > 0 end)
+check("nao tem pergaminho: olha tudo e so entao luta, da primeira sala", ok and S.dungeon.sweep == nil and took < 100 and (AT + ROOMS[1] - root().Position).Magnitude < 150, ("%.0f s | "):format(took) .. log())
+ok = until_(300, function() return D.cleared == 6 end)
+check("e limpa as seis", ok and D.voids == 0, log())
+text = H.Report()
+check("relatorio: o que a procura achou", string.find(text, "procura: terminou | passada: StreamingEnabled nil, ", 1, true) ~= nil, string.match(text, "Mana Dungeon: .-\nMortes"))
+workspace.StreamingEnabled = false
+start({ scroll = { room = 3, at = 2 } })
+T.Farm.set(true)
+ok, took = until_(150, function() return D.kills > 0 end)
+check("o jogo manda tudo de uma vez: nao perde tempo passando", ok and took < 20, ("%.0f s | "):format(took) .. log())
+ok = until_(200, function() return #D.taken > 0 end)
+check("nasceu no meio da luta: larga os NPCs e pega", ok and D.cleared == 2 and string.find(S.dungeon.first or "", "ja lutando", 1, true) ~= nil, tostring(S.dungeon.first) .. " " .. log())
+workspace.StreamingEnabled = nil
 
 -- 2) a vassoura nao monta la dentro: o voo do script faz o caminho todo; e o pergaminho nasce depois, numa sala que ele ja limpou
 start({ noBroom = true, scroll = { room = 1, name = "Undine Scroll", at = 5, deaf = true } })
@@ -379,6 +410,12 @@ for _, by in ipairs({ "voo do script", "vassoura" }) do
     ok, took = until_(200, function() return D.cleared == 6 end)
     check("e ligando de novo segue de onde estava, de " .. by, ok and D.voids == 0 and #Dg.log == 0, ("%.0f s | "):format(took) .. log())
 end
+start({})
+T.Farm.set(true)
+ok = until_(60, function() return S.dungeon and S.dungeon.sweep and S.dungeon.sweep.places >= 2 and floorUnder(root().Position, 1000) == nil end)
+T.Farm.set(false)
+local fine, said = safe()
+check("desligou no vazio durante a procura: para em pe num piso", ok and fine, tostring(ok) .. " " .. said)
 start({})
 C.Combat.Best, T.Combat.id = "2/Deep", nil
 T.Farm.set(true)
