@@ -165,9 +165,16 @@
       grimoires-era.wiki/mining-guide: a jazida ("Iron Deposit") quebra batendo com a picareta ate a vida dela acabar. NAO medido: nome, pasta e vida da jazida no
       mapa, onde nascem as raras, quanto demoram para voltar, como a picareta vai para a mao e por qual pedido o golpe chega ao servidor. O hub tenta um jeito
       por vez e fica com o que fizer a vida da jazida, a contagem do jogo ou a mochila mudar; o relatorio (linha "Mineracao") traz tudo isso.
+    v46: MEDIDO no relatorio da v45 (25/12/2026, PlaceVersion 2767): o modo World boss funciona no jogo (39 abates: Emberbound 8, Stonebound 6, Galebound 6 e outros,
+      quase todos em 11 a 17 s; a Crimson Witch Queen, em 122 s); os Archons voltam como "Awakened <nome>"; o Demon Bone Boss volta uns 29 minutos depois de cair.
+      Contra ele deu "tempo em 300 s": nenhum golpe contou nesse tempo, e o hub largou o boss vivo por 5 minutos sem avisar. Agora o hub fica enquanto a vida do
+      boss cair, seja de quem for o golpe, larga so depois de 2 min 30 sem ela cair, diz por que na tela e volta em 2 minutos ou assim que ela cair de novo.
+      NAO medido: por que os golpes nao contaram; a linha "luta:" traz agora a ficha da luta. Jazida: Workspace.OpenWorld.Ores.OreSpot, tag Rock, com MiningOre=Silver,
+      MiningActive=true, MiningHealth, MiningMaxHealth e Health=170 e GroundY; o tipo vem do MiningOre. O mapa carrega aos pedacos (StreamingEnabled true). Na mochila,
+      Equipped=true e a peca vestida e VanityEquipped=true so a aparencia, que nao conta mais como vestida.
 ]]
 
-local VERSION = 45
+local VERSION = 46
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -942,7 +949,7 @@ local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, boards =
 -- (Mythic em grimoires-era.wiki/materials, lido em 24/12/2026). PLAIN: os comuns. Os outros seguem a raridade que o jogo da ao item (Mine.rare).
 local WEAK = { __mode = "k" }
 local Mine = { nodes = {}, info = setmetatable({}, WEAK), work = setmetatable({}, WEAK), rest = setmetatable({}, WEAK), kindRest = {}, kindFails = {}, got = {}, total = 0, fails = 0,
-    log = {}, notes = {}, seen = {}, live = setmetatable({}, WEAK), found = {}, readAt = -99, foundAt = -99, roundAt = -math.huge, pressAt = -99, fullAt = -math.huge, noPick = -math.huge, noteAt = -99,
+    log = {}, notes = {}, sites = {}, swaps = {}, seen = {}, live = setmetatable({}, WEAK), found = {}, readAt = -99, foundAt = -99, roundAt = -math.huge, pressAt = -99, fullAt = -math.huge, noPick = -math.huge, noteAt = -99,
     REACH = 5, LOOK = 4, BACK = 240, -- studs ate a jazida; segundos em cada jeito de bater; segundos ate olhar um lugar de novo enquanto a volta nao foi medida
     KINDS = { { "Diamond", "Diamante" }, { "Ruby", "Rubi" }, { "Esmerald", "Esmeralda" }, { "Mana", "Mana" }, { "Gold", "Ouro" }, { "Silver", "Prata" }, { "Iron", "Ferro" }, { "Copper", "Cobre" }, { "Coal", "Carvão" } },
     RARE = { Diamond = true, Ruby = true, Esmerald = true, Mana = true }, PLAIN = { Coal = true, Copper = true, Iron = true, Silver = true, Stone = true },
@@ -950,15 +957,15 @@ local Mine = { nodes = {}, info = setmetatable({}, WEAK), work = setmetatable({}
         silver = "Silver", prata = "Silver", iron = "Iron", ferro = "Iron", copper = "Copper", cobre = "Copper", coal = "Coal", carvao = "Coal", stone = "Stone", pedra = "Stone" },
     NODE = wordSet("ore deposit vein minerio jazida"), HOME = wordSet("ore deposit vein mining mineral mine") }
 
--- Que minerio um nome cita ("Esmerald Ore" -> "Esmerald"), se ele e nome de jazida e se o tipo e um dos conhecidos.
+-- Que minerio um nome cita ("Esmerald Ore" -> "Esmerald") e se ele e nome de jazida. Tipo fora da lista so vale quando vem do atributo MiningOre: a v45
+-- adivinhava pelo nome e tomou "OreSpot" e um golem por minerios.
 function Mine.kindOf(text)
-    local node, kind, rest = false, nil, nil
+    local node, kind = false, nil
     for w in string.gmatch(Logic.key(text), "%S+") do
-        if Mine.NODE[w] then node = true elseif Mine.WORDS[w] then kind = kind or Mine.WORDS[w] else rest = rest or w end
+        if Mine.NODE[w] then node = true elseif Mine.WORDS[w] then kind = kind or Mine.WORDS[w] end
     end
-    if kind then return kind, node, true end
-    if node and rest and #rest >= 4 then return string.upper(string.sub(rest, 1, 1)) .. string.sub(rest, 2), true, false end
-    return nil, node, false
+    if kind then return kind, node end
+    return nil, node
 end
 function Mine.isHome(name)
     for w in string.gmatch(Logic.key(name), "%S+") do if Mine.HOME[w] then return true end end
@@ -5479,12 +5486,56 @@ function Combat.hold(target, root)
     return math.max(Move.offset.Magnitude + 3, CONFIG.Combat.Range)
 end
 
--- maxTime: segundos sem acertar para desistir do mob; acertando, luta ate um dos dois morrer.
+-- Ficha da luta com boss: vida, alcance, golpes e o que mudou nele. Diz no relatorio se os golpes nao entram ou se ele so tem muita vida. Devolve true
+-- se a vida, ou um escudo guardado em atributo, baixou desde a ultima olhada.
+function Combat.sheet(target, f, step, dist, reach)
+    local hp, fell = target.hum.Health, false
+    if dist <= reach then f.near += step else f.far += step end
+    f.close = math.min(f.close, dist)
+    if hp < f.hp then f.lost, f.falls, fell = f.lost + f.hp - hp, f.falls + 1, true end
+    f.hp, f.ids[Combat.id or "?"] = hp, true
+    if os.clock() - f.readAt < 1 then return fell end
+    f.readAt = os.clock()
+    for k, v in pairs(target.model:GetAttributes()) do
+        local was, low = f.attrs[k], string.lower(k)
+        if was ~= nil and was ~= v then
+            f.turns[k] = (f.turns[k] or 0) + 1
+            if type(v) == "number" and type(was) == "number" and v < was and (string.find(low, "health", 1, true) or string.find(low, "shield", 1, true) or string.find(low, "barrier", 1, true)) then fell = true end
+        end
+        f.attrs[k] = v
+    end
+    local n = 0
+    for _, m in ipairs(World.hostiles(target.root.Position, 60)) do
+        if m.model ~= target.model then n += 1; f.around[m.model.Name] = true end
+    end
+    f.crowd = math.max(f.crowd, n)
+    return fell
+end
+function Combat.newSheet(target)
+    local ok, size = pcall(function() return target.model:GetExtentsSize() end)
+    return { hp = target.hum.Health, first = target.hum.Health, max = target.hum.MaxHealth, lost = 0, falls = 0, near = 0, far = 0, close = math.huge, readAt = -99, attrs = {}, turns = {},
+        around = {}, crowd = 0, ids = {}, hits = Combat.hits, swings = Combat.clicks, size = ok and typeof(size) == "Vector3" and size or nil }
+end
+function Combat.sheetText(f)
+    local turns, ids, around = {}, {}, {}
+    for k, n in pairs(f.turns) do table.insert(turns, ("%s x%d=%s"):format(k, n, string.sub(tostring(f.attrs[k]), 1, 24))) end
+    for id in pairs(f.ids) do table.insert(ids, id) end
+    for name in pairs(f.around) do if #around < 5 then table.insert(around, name) end end
+    table.sort(turns)
+    table.sort(ids)
+    return ("vida %d para %d de %d, baixou %d vez(es), %d no total | %d acertos em %d golpes | no alcance %d s, fora %d s, mais perto %.1f studs | tamanho %s | posicoes %s | mudou nele: %s | em volta: %s"):format(
+        f.first, f.hp, f.max, f.falls, f.lost, Combat.hits - f.hits, Combat.clicks - f.swings, f.near, f.far, f.close < 1e5 and f.close or -1,
+        f.size and ("%dx%dx%d"):format(f.size.X, f.size.Y, f.size.Z) or "?", table.concat(ids, " "), #turns > 0 and string.sub(table.concat(turns, " "), 1, 260) or "nada",
+        f.crowd > 0 and f.crowd .. " (" .. table.concat(around, ", ") .. ")" or "ninguem")
+end
+
+-- maxTime: segundos sem acertar para desistir do mob; acertando, luta ate um dos dois morrer. Num boss vale o tempo sem ele perder vida nenhuma, seja de quem for o golpe.
 -- probe: mob que talvez nem possa apanhar. Se o ataque ja funcionou antes, desiste dele em vez de trocar o ataque.
 function Combat.fight(target, maxTime, alive, probe)
     local started, lastHp, last = os.clock(), target.hum.Health, os.clock()
     local lastHit, nextHit, farSince, attacked, lastLife = os.clock(), 0, os.clock(), false, nil
-    local result, boss = "parado", World.isBoss(target.model) or State.mode() == "Boss" and not probe -- mob que so ocupa a espera nao deixa bau
+    local result, boss = "parado", target.world or World.isBoss(target.model) or State.mode() == "Boss" and not probe -- mob que so ocupa a espera nao deixa bau
+    local sheet = boss and Combat.newSheet(target) or nil
     Combat.mastery = nil
     State.hint = nil
     while alive() do
@@ -5534,11 +5585,12 @@ function Combat.fight(target, maxTime, alive, probe)
             Combat.skills(dist, target)
             if os.clock() - farSince > 5 then -- parede ou desnivel no caminho
                 Move.stop()
-                if not Move.to(target.root.Position, CONFIG.Combat.Range * 0.7, alive) then result = "tempo"; break end
+                if not Move.to(target.root.Position, CONFIG.Combat.Range * 0.7, alive) and not sheet then result = "tempo"; break end -- boss que corre: vai atras de novo
                 farSince = os.clock()
             end
         end
         lastLife = life
+        if sheet and Combat.sheet(target, sheet, step, dist, reach) then started = os.clock() end
         local gain, dropped = Combat.gain(), target.hum.Health < lastHp
         local casting = os.clock() - Combat.lastCast < Combat.CAST
         if casting then lastHit += step end
@@ -5568,7 +5620,7 @@ function Combat.fight(target, maxTime, alive, probe)
     end
     Move.combat = false
     Move.stop()
-    return result
+    return result, sheet
 end
 
 ------------------------------------------------------------------------------------------------
@@ -6211,7 +6263,7 @@ end
 -- Lord 18:11, Elf Leader 14:45, Demon Bone Boss 06:36 e Valil 04:28; os bosses comuns voltam em menos de 1 minuto. Os outros Archons entram por serem
 -- do mesmo grupo na wiki grimoires-era.wiki/bosses (24/12/2026) ou pelo nome. Boss com contagem acima de SLOW segundos entra sozinho.
 -- WIKI: drops que a mesma pagina da, so para quando o painel ainda nao foi lido. A forma que dropa e a corrompida, o Hollow King.
-local Hunt = { SLOW = 90, rows = {}, rest = {}, bad = {}, kills = {}, log = {}, stats = {}, tries = {}, readAt = -99, scanAt = -math.huge,
+local Hunt = { SLOW = 90, rows = {}, rest = {}, bad = {}, kills = {}, log = {}, long = {}, stats = {}, tries = {}, readAt = -99, scanAt = -math.huge,
     WORLD = { "Elf Leader", "Galebound Archon", "Stormbound Archon", "Tidebound Archon", "Emberbound Archon", "Stonebound Archon", "Shadow Lord", "Valil", "Demon Bone Boss" },
     WIKI = { ["Elf Leader"] = { "Dungeon Key", "Relic" } } }
 
@@ -6275,7 +6327,7 @@ function Hunt.bag()
                 local field = tostring(f)
                 if f == "HotbarSlot" then it.slot = tonumber(x) end
                 if f == "Amount" then it.n = x
-                elseif string.find(string.lower(field), "equip", 1, true) and x ~= false and x ~= "" and x ~= 0 then it.on, it.flag = true, field .. "=" .. tostring(x)
+                elseif string.find(string.lower(field), "equip", 1, true) and not string.find(string.lower(field), "vanity", 1, true) and x ~= false and x ~= "" and x ~= 0 then it.on, it.flag = true, field .. "=" .. tostring(x)
                 elseif x ~= it.name and x ~= false and x ~= "" then table.insert(it.more, field .. "=" .. (type(x) == "table" and Logic.dump(x, 2, 60) or string.sub(tostring(x), 1, 40))) end
             end
             table.sort(it.more)
@@ -6524,6 +6576,25 @@ function Hunt.turning(r)
     return turning and not later
 end
 
+-- Larga o boss por um tempo. O motivo fica na tela enquanto ele estiver vivo. hum: se a vida dele cair antes disso, volta na hora.
+Hunt.DRY, Hunt.AWAY = 150, 120 -- segundos sem ele perder vida nenhuma ate largar; segundos longe
+function Hunt.pause(r, seconds, why, hum)
+    Hunt.rest[r.name], r.skip, r.watch = os.clock() + seconds, why, hum and { hum = hum, hp = hum.Health } or nil
+end
+function Hunt.paused(r)
+    local left = math.max(Hunt.rest[r.name] or -99, Hunt.bad[r.name] or -99) - os.clock()
+    return r.on and r.up and r.skip and left > 0 and left or nil
+end
+
+-- Por que um marcado esta vivo e o hub esta em outra coisa; nil se nao ha nenhum assim.
+function Hunt.waiting()
+    for _, r in ipairs(not Hunt.cur and Hunt.list or {}) do
+        local left = Hunt.paused(r)
+        if left then return ("%s está vivo, mas %s. Volto nele em %s"):format(r.name, r.skip, Logic.formatTime(left)) end
+    end
+    return nil
+end
+
 function Hunt.left(r) return r.secs and math.max(0, r.secs - (os.clock() - r.at)) end
 function Hunt.spot(r)
     for _, n in ipairs(Hunt.targets(r)) do
@@ -6541,18 +6612,21 @@ function Hunt.pick(root)
     for _, r in ipairs(Hunt.list) do
         if r.on then
             Hunt.marked += 1
+            local seen = r.watch -- os mobs chegam ao cliente mesmo de longe (MEDIDO na v3)
+            if seen and seen.hum.Parent and seen.hum.Health > 0 and seen.hum.Health < seen.hp then Hunt.rest[r.name], r.watch = nil, nil elseif seen then seen.hp = seen.hum.Health end
             if (Hunt.rest[r.name] or -99) <= now then
                 local targets, mob = Hunt.targets(r), nil
-                for _, m in ipairs(World.mobs(targets, root.Position, math.huge)) do
+                local mobs = World.mobs(targets, root.Position, math.huge)
+                for _, m in ipairs(mobs) do
                     if not mob or m.model:GetAttribute("Boss") == true and mob.model:GetAttribute("Boss") ~= true then mob = m end -- ajudante com o mesmo nome nao conta
                 end
                 local spot = Hunt.spot(r)
                 local dist = mob and mob.dist or spot and (spot - root.Position).Magnitude or 1e6
-                local c = { row = r, targets = targets, mob = mob, spot = spot, dist = dist }
+                local c = { row = r, targets = targets, mob = mob, spot = spot, dist = dist, more = #mobs > 1 }
                 c.turning = not mob and dist < 600 and Hunt.turning(r)
                 c.up = not mob and not c.turning and r.up == true and spot ~= nil and (Hunt.bad[r.name] or -99) <= now
                 if mob and (Park.bad[mob.model.Name] or 0) > now then
-                    Hunt.rest[r.name] = Park.bad[mob.model.Name] -- matou o jogador duas vezes
+                    Hunt.pause(r, Park.bad[mob.model.Name] - now, "te matou duas vezes")
                 elseif mob or c.turning or c.up then
                     c.rank = c.turning and -2 or Hunt.cur == r.name and -1 or dist
                     if not best or c.rank < best.rank then best = c end
@@ -6573,23 +6647,32 @@ function Hunt.fight(w, on)
     local function alive() return on() and m.hum.Health > 0 and m.model.Parent ~= nil end
     State.status, State.hint = (m.dist > 60 and "World boss: indo até " or "World boss: lutando com ") .. label, nil
     if m.dist > 25 and not Move.to(m.root.Position, 12, alive) then
-        if alive() then Hunt.rest[r.name] = os.clock() + 10 end
+        if alive() then Hunt.pause(r, 10, "não consegui chegar nele") end
         return
     end
     State.status = "World boss: lutando com " .. label
     Park.fight = { name = label, at = os.clock() }
     local started, pos = os.clock(), m.root.Position
-    local result = Combat.fight(m, 300, on)
+    m.world = true
+    local result, sheet = Combat.fight(m, w.more and 40 or Hunt.DRY, on)
+    local took = os.clock() - started
     Park.fight.at = os.clock()
     if result == "abate" then
         State.kills += 1
         Hunt.kills[r.name] = (Hunt.kills[r.name] or 0) + 1
         Farm.loot(pos)
     elseif result == "tempo" or result == "imune" then
-        Hunt.rest[r.name] = os.clock() + 300 -- nao esta tomando dano
+        if w.more then State.skipMob[m.model] = os.clock() + 60 -- outro com o mesmo nome por perto: pode ser aquele
+        else Hunt.pause(r, Hunt.AWAY, "não perdeu vida em " .. Logic.formatTime(Hunt.DRY), m.hum) end
     end
-    table.insert(Hunt.log, ("%s: %s em %d s"):format(label, result, os.clock() - started))
-    if #Hunt.log > 10 then table.remove(Hunt.log, 1) end
+    if result == "abate" and took < 60 or took < 3 then
+        table.insert(Hunt.log, ("%s: %s em %d s"):format(label, result, took))
+        if #Hunt.log > 10 then table.remove(Hunt.log, 1) end
+    else -- estas duram: so a ultima de cada boss, com a ficha
+        for i = #Hunt.long, 1, -1 do if Hunt.long[i].name == label then table.remove(Hunt.long, i) end end
+        table.insert(Hunt.long, { name = label, text = ("%s: %s em %d s%s"):format(label, result, took, sheet and " | " .. Combat.sheetText(sheet) or "") })
+        if #Hunt.long > 4 then table.remove(Hunt.long, 1) end
+    end
 end
 
 -- Uma volta da caca. Devolve false quando nao ha o que fazer nela e o farm deve seguir com a missao.
@@ -6620,7 +6703,7 @@ function Hunt.step(root)
         end
         if w.up then -- o painel diz vivo e aqui nao tem ninguem
             r.hereAt = r.hereAt and os.clock() - r.hereAt < 20 and r.hereAt or os.clock()
-            if os.clock() - r.hereAt > 8 then Hunt.bad[r.name], r.hereAt = os.clock() + 120, nil end
+            if os.clock() - r.hereAt > 8 then Hunt.bad[r.name], r.hereAt, r.skip = os.clock() + 120, nil, "não achei ele no lugar que conheço" end
         elseif Hunt.left(r) and Hunt.left(r) <= 0 then -- o tempo acabou e ele nao veio
             r.zeroAt = r.zeroAt and os.clock() - r.zeroAt < 60 and r.zeroAt or os.clock()
             if os.clock() - r.zeroAt > 30 then Hunt.rest[r.name], r.zeroAt = os.clock() + 120, nil end
@@ -6640,6 +6723,8 @@ function Hunt.line()
         end
     end
     if n == 0 then return "Nenhum marcado ainda." end
+    local why = Hunt.waiting()
+    if why then return why end
     if #up > 0 then return "Vivo agora: " .. table.concat(up, ", ") end
     return soon and ("Próximo: %s em %s"):format(soon.name, Logic.formatTime(Hunt.left(soon))) or n .. " marcados, nenhum vivo agora"
 end
@@ -8828,6 +8913,8 @@ end
 
 -- Vida da jazida, de onde o jogo mostrar: Humanoid, atributo, valor solto ou a placa ("70/110"). nil: nao achei.
 function Mine.hp(inst)
+    local left = tonumber(inst:GetAttribute("MiningHealth")) -- MEDIDO; ela tem tambem Health, com o mesmo numero
+    if left then return math.min(left, tonumber(inst:GetAttribute("Health")) or left), tonumber(inst:GetAttribute("MiningMaxHealth")) end
     for k, v in pairs(inst:GetAttributes()) do
         local n = type(v) == "number" and string.lower(k)
         if n == "health" or n == "hp" or n == "currenthealth" or n == "hitsleft" or n == "durability" then return v end
@@ -8853,8 +8940,9 @@ end
 -- Ainda da para bater nela? Jazida quebrada pode sumir do mapa, ficar invisivel, zerar a vida ou so mudar um atributo.
 function Mine.alive(inst)
     if not inst:IsDescendantOf(workspace) then return false end
-    local hp = Mine.hp(inst)
-    if hp and hp <= 0 then return false end
+    local hp, active = Mine.hp(inst), inst:GetAttribute("MiningActive")
+    if hp and hp <= 0 or active == false then return false end
+    if active == true then return true end
     for k, v in pairs(inst:GetAttributes()) do
         local n = string.lower(k)
         if v == true and (n == "mined" or n == "depleted" or n == "broken" or n == "destroyed" or n == "respawning" or n == "empty") then return false end
@@ -8882,19 +8970,21 @@ end
 function Mine.look(inst, hint)
     local c = Mine.info[inst]
     if c and os.clock() < c.till and (c.kind or not hint) then return c end
-    local kind, node, known = Mine.kindOf(inst.Name)
+    local kind, node = Mine.kindOf(inst.Name)
+    local ore = inst:GetAttribute("MiningOre") -- MEDIDO: Workspace.OpenWorld.Ores.OreSpot, MiningOre=Silver
+    if type(ore) == "string" and ore ~= "" then kind, node = Mine.kindOf(ore) or (string.gsub(ore, "%s*Ore$", "")), true else ore = nil end
     for k, v in pairs(kind and {} or inst:GetAttributes()) do -- OreType = "Ruby"
-        if type(v) == "string" and not kind and (Mine.isHome(k) or Mine.WORDS[Logic.key(v)]) then kind, known = Mine.WORDS[Logic.key(v)] or Mine.kindOf(v), Mine.WORDS[Logic.key(v)] ~= nil end
+        if type(v) == "string" and Mine.isHome(k) then kind = kind or Mine.kindOf(v) end
     end
-    if not kind and hint then kind, known, node = hint, Mine.label(hint) ~= hint or Mine.WORDS[string.lower(hint)] ~= nil, true end
+    if not kind and hint then kind, node = hint, true end
     local banned, p = false, inst
     while p and p ~= workspace do -- na mao ou na roupa de alguem, e as coisas dos NPCs
         banned = banned or p:IsA("Tool") or p:IsA("Accessory") or p ~= inst and p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") ~= nil or p.Name == NAMES.Mobs
         p = p.Parent
     end
     for _, d in ipairs(kind and not banned and inst:GetDescendants() or {}) do banned = banned or d:IsA("ProximityPrompt") and World.isTrade(d) end
-    local why = kind and not banned and Mine.why(inst) or nil
-    c = { kind = kind, why = why, ok = kind ~= nil and not banned and (node and known or why ~= nil) and (node or known), till = os.clock() + 10 + math.random() * 5 }
+    local why = kind and not banned and (ore and "MiningOre" or Mine.why(inst)) or nil
+    c = { kind = kind, why = why, ok = kind ~= nil and not banned and (node or why ~= nil), till = os.clock() + 10 + math.random() * 5 }
     Mine.info[inst] = c
     return c
 end
@@ -8948,6 +9038,11 @@ end
 function Mine.read()
     local now = os.clock()
     Mine.readAt = now
+    if not Mine.clean then -- lugares que a v45 guardou com o nome errado
+        Mine.clean = true
+        local list = Store.place().ores
+        for i = #list, 1, -1 do if list[i][1] == "Spot" or list[i][1] == "Golem" then table.remove(list, i); markDirty() end end
+    end
     if now - Mine.foundAt > 6 then Mine.gather() end
     local nodes, done, count = {}, {}, {}
     local function offer(inst, hint)
@@ -8969,7 +9064,13 @@ function Mine.read()
     local up, _, _, root = {}, World.character()
     for _, n in ipairs(nodes) do
         local s = Mine.spot(n.kind, n.pos, Mine.on(n.kind))
-        if n.up then count[n.kind] = (count[n.kind] or 0) + 1 end
+        if n.up then count[n.kind] = (count[n.kind] or 0) + 1 else Mine.work[n.inst] = nil end -- o mesmo objeto volta cheio depois: comeca do zero
+        if n.why == "MiningOre" then -- mede se o mesmo lugar troca de minerio
+            local at = ("%d %d %d"):format(n.pos.X, n.pos.Y, n.pos.Z)
+            local was = Mine.sites[at]
+            if was and was ~= n.kind then local t = was .. " para " .. n.kind; Mine.swaps[t] = (Mine.swaps[t] or 0) + 1 end
+            Mine.sites[at] = n.kind
+        end
         if s and n.up then up[s] = true end
     end
     local known = {}
@@ -9332,7 +9433,7 @@ function Mine.line()
 end
 
 -- Para o relatorio: o que falta medir da mineracao.
-function Mine.report(add)
+function Mine.report(add, short)
     Mine.foundAt = -99
     Mine.read()
     local char, _, root = World.character()
@@ -9351,7 +9452,7 @@ function Mine.report(add)
     for _, line in ipairs(Mine.notes) do add("  aviso na tela: %s", line) end
     local function describe(inst, kind, tail)
         local list, kids = {}, {}
-        for k, v in pairs(inst:GetAttributes()) do table.insert(list, k .. "=" .. string.sub(tostring(v), 1, 30)) end
+        for k, v in pairs(inst:GetAttributes()) do if string.sub(k, 1, 4) ~= "RBX_" then table.insert(list, k .. "=" .. string.sub(tostring(v), 1, 30)) end end
         for _, c in ipairs(inst:GetChildren()) do if #kids < 6 then table.insert(kids, c.ClassName .. " " .. c.Name) end end
         table.sort(list)
         local ok, tags = pcall(function() return CollectionService:GetTags(inst) end)
@@ -9363,11 +9464,13 @@ function Mine.report(add)
     if root then table.sort(nodes, function(a, b) return (a.pos - root.Position).Magnitude < (b.pos - root.Position).Magnitude end) end
     for _, n in ipairs(nodes) do
         per[n.kind] = (per[n.kind] or 0) + 1
-        if per[n.kind] <= 2 and shown < 14 then
+        if per[n.kind] <= (short and 1 or 2) and shown < (short and 6 or 14) then
             shown += 1
             add("  %s%s", Mine.on(n.kind) and "[x] " or "[ ] ", describe(n.inst, n.kind, " | " .. (n.up and "inteira" or "quebrada") .. (n.why and " | " .. n.why or "")))
         end
     end
+    if next(Mine.swaps) then add("  o mesmo lugar trocou de minerio: %s", Logic.dump(Mine.swaps, 2, 200)) end
+    if short then return end -- fora do modo Minerar, o resto so ocuparia o espaco da copia
     local doubt, told = 0, {}
     for _, set in ipairs({ World.ores, World.gems, Mine.found }) do
         for inst in pairs(set) do
@@ -10317,7 +10420,7 @@ function Farm.bag()
         local st = stat(it)
         local text = it.name .. (tonumber(it.n) ~= 1 and " x" .. tostring(it.n) or "")
         if it.on or gives(it) then
-            local line = ("  %s%s%s%s"):format(it.on and "[" .. (it.flag or "equipado") .. "] " or "", text, st.text ~= "" and " {" .. st.text .. "}" or "", st.other and " outra tabela {" .. st.other .. "}" or "")
+            local line = ("  %s%s%s"):format(it.on and "[" .. (it.flag or "equipado") .. "] " or "", text, st.text ~= "" and " {" .. st.text .. "}" or "")
             if #it.more > 0 then line ..= " " .. string.sub(table.concat(it.more, " "), 1, 90) end
             size += #line
             if size < 3000 then table.insert(out, line) end
@@ -10381,7 +10484,7 @@ function Farm.report()
         Broom.flying and " (viajando)" or "", Broom.turn.n > 0 and ("vai para %.0f graus fora de onde a camera olha"):format(Broom.turn.sum / Broom.turn.n) or "direcao ainda nao medida",
         Broom.rise and ("sobe ate %d studs por segundo com a camera para cima"):format(Broom.rise) or "subida ainda nao medida",
         Broom.sink and ("desce ate %d"):format(-Broom.sink) or "descida ainda nao medida", Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
-    for _, line in ipairs(Broom.log) do add("  %s", line) end
+    for i = math.max(1, #Broom.log - 3), #Broom.log do add("  %s", Broom.log[i]) end
     local sc = Combat.id and Combat.score[Combat.id]
     local how, marks = {}, {}
     for k, n in pairs(Foe.how) do table.insert(how, k .. " " .. n) end
@@ -10390,8 +10493,8 @@ function Farm.report()
     table.sort(marks, function(a, b) return a[2].n > b[2].n end)
     add("Revide: %s | golpes levados %d | quem bateu: %s", CONFIG.Combat.HitBack and "ligado" or "desligado", Foe.hits, #how > 0 and table.concat(how, ", ") or "ninguem")
     for _, line in ipairs(Foe.log) do add("  revidou: %s", line) end
-    for i = 1, math.min(#marks, 14) do marks[i] = ("%s=%s (%dx)"):format(marks[i][1], marks[i][2].value, marks[i][2].n) end
-    add("  ao apanhar mudou: %s", #marks > 0 and table.concat(marks, " | ", 1, math.min(#marks, 14)) or "nada")
+    for i = 1, math.min(#marks, 6) do marks[i] = ("%s=%s (%dx)"):format(marks[i][1], marks[i][2].value, marks[i][2].n) end
+    add("  ao apanhar mudou: %s", #marks > 0 and table.concat(marks, " | ", 1, math.min(#marks, 6)) or "nada")
     if Foe.other then add("  atributos de outro player: %s", Foe.other) end
     if Dungeon.runs > 0 then
         local d = State.dungeon
@@ -10409,19 +10512,20 @@ function Farm.report()
     Hunt.readAt = -99
     Hunt.read()
     add("World boss: %s | %s | mortos: %s", CONFIG.Farm.Mode == "World" and "ligado" or "desligado", Hunt.line(), next(Hunt.kills) and Logic.dump(Hunt.kills, 2, 200) or "nenhum")
+    for _, l in ipairs(Hunt.long) do add("  luta: %s", l.text) end
+    for _, line in ipairs(Hunt.log) do add("  luta: %s", line) end
     for _, r in ipairs(Hunt.list) do
         local items = {}
-        for _, item in ipairs(r.items) do
+        for _, item in ipairs(r.on and r.items or {}) do
             local st = Hunt.stats[Logic.key(item)]
             local verdict, text = Hunt.judge(item)
             table.insert(items, (r.says and r.says[item] or item) .. (not st and " {nao achei}" or not st.material and st.text ~= "" and " {" .. st.text .. "}" or "")
                 .. (verdict and " [" .. (verdict == "melhor" and "melhor: " or "") .. text .. "]" or ""))
         end
         add("  %s%s | %s | drops (%s): %s", r.on and "[x] " or "[ ] ", r.name, not r.seen and "sem painel" or r.up and "vivo" or Hunt.left(r) and "nasce em " .. Logic.formatTime(Hunt.left(r)) or "?",
-            #r.items > 0 and r.from or "nao lidos", string.sub(table.concat(items, ", "), 1, 600))
+            #r.items > 0 and r.from or "nao lidos", r.on and string.sub(table.concat(items, ", "), 1, 600) or string.sub(table.concat(r.show or r.items, ", "), 1, 160))
     end
-    for _, line in ipairs(Hunt.log) do add("  luta: %s", line) end
-    if CONFIG.Farm.Mode ~= "Mine" then Mine.report(add) end
+    if CONFIG.Farm.Mode ~= "Mine" then Mine.report(add, true) end
     add("Mortes: %d | na posicao atual perde %s da vida por minuto%s", Combat.deaths, sc and (sc.near or 0) > 1 and ("%d%%"):format(Combat.hurt(sc) * 6000) or "?",
         Combat.guard and " | medindo posicoes onde apanhe menos" or "")
     for _, line in ipairs(Combat.deathLog) do add("  morreu: %s", line) end
@@ -11369,7 +11473,7 @@ function UI.build()
     watch(function() return State.status end, function(v) statusText.Text = v end)
     watch(function() return Logic.formatTime(Farm.elapsed()) end, function(v) timeText.Text = v end)
     local function missionLine()
-        if CONFIG.Farm.Mode == "World" and (Hunt.cur or not CONFIG.Farm.WorldFill or not State.farming) then
+        if CONFIG.Farm.Mode == "World" and (Hunt.cur or not CONFIG.Farm.WorldFill or not State.farming or Hunt.waiting()) then
             local n = 0
             for _, k in pairs(Hunt.kills) do n += k end
             return Hunt.line(), "×" .. n, 0

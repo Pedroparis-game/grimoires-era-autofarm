@@ -120,7 +120,7 @@ moduleData[items] = { ["Torn Black Cloak"] = { AccessoryType = "Back", Rarity = 
 moduleData[clothes] = { ["Drifter Ice Pants"] = { Damage = 1, Health = 260 }, ["Furtrim Crimson Pants"] = { Damage = 3, Health = 160, Strength = 30 }, ["Old Coat"] = { Damage = 2, Health = 90 } }
 moduleData[recipes] = { GrimoireTorn_Fire = { Key = "Fire", MagicIcon = "rbxassetid://96676941555314" }, GrimoireTorn_Blade = { Key = "Blade", MagicIcon = "rbxassetid://94744051253919" } }
 
--- a mochila: Item, Amount e HotbarSlot MEDIDOS na v43; o nome da marca de equipado e inventado (contem "equip")
+-- a mochila: Item, Amount e HotbarSlot MEDIDOS na v43; Equipped (vestido) e VanityEquipped (so aparencia), na v45
 local function pack(v)
     local function esc(x) return (string.gsub(x, "[\\:|;=]", "\\%0")) end
     if type(v) ~= "table" then return (type(v) == "number" and "N:" or type(v) == "boolean" and "B:" or "S:") .. tostring(v) end
@@ -134,7 +134,7 @@ local function pack(v)
 end
 local function wear(extra)
     local list = { { Item = "Iron Ore", Amount = 825, HotbarSlot = 4 }, { Item = "Cape", Amount = 2, Equipped = true }, { Item = "Heraldic Lily Pendant", Amount = 1, Equipped = true },
-        { Item = "Furtrim Purple Pants", Amount = 1, Equipped = true }, { Item = "Leather Cape", Amount = 2, Level = 3 }, { Item = "Old Coat", Amount = 1 }, { Item = "Mystery Thing", Amount = 1 } }
+        { Item = "Furtrim Purple Pants", Amount = 1, Equipped = true }, { Item = "Leather Cape", Amount = 2, Level = 3 }, { Item = "Old Coat", Amount = 1, VanityEquipped = true }, { Item = "Mystery Thing", Amount = 1 } }
     if extra then table.insert(list, extra) end
     LocalPlayer:SetAttribute("Inventory", pack(list))
 end
@@ -268,6 +268,47 @@ W.mobs[strong] = nil
 strong:Destroy()
 panels["Shadow Lord"].dead(1200)
 
+-- 8b) boss que demora: fica nele enquanto a vida cai, seja de quem for o golpe. No relatorio da v45 o hub largou o Demon Bone Boss vivo depois de 300 s
+Hunt.bad, Hunt.rest = {}, {}
+local bone = Vector3.new(-1800, 3, 900)
+if not Hunt.rows["Demon Bone Boss"].on then Hunt.toggle("Demon Bone Boss") end
+panels["Demon Bone Boss"].alive()
+local tank = spawnBoss("Demon Bone Boss", bone, 5000, { immune = true, panel = "Demon Bone Boss" })
+until_(60, function() return dist(bone) < 20 end)
+n = k("Bandit")
+local bleed = true
+task.spawn(function() while bleed and tank.Parent do task.wait(5); if bleed then W.mobs[tank].hum.Health -= 10 end end end)
+runSim(330)
+check("a vida dele cai devagar: nao larga nem depois de 300 s", dist(bone) < 60 and k("Bandit") == n, S.status .. " | " .. dist(bone))
+bleed = false
+local took
+ok, took = until_(200, function() return Hunt.cur == nil end)
+check("nao cai mais nada: larga em dois minutos e meio", ok and took > 100 and took < 170, tostring(took))
+check("e diz por que", string.find(Hunt.line(), "Demon Bone Boss está vivo, mas não perdeu vida em 2m30. Volto nele em", 1, true) ~= nil and Hunt.line() == Hunt.waiting(), Hunt.line())
+ok = until_(80, function() return k("Bandit") > n end)
+check("faz a missao nesse tempo", ok and Hunt.cur == nil, S.status)
+W.mobs[tank].hum.Health -= 10
+ok, took = until_(20, function() return Hunt.cur == "Demon Bone Boss" end)
+check("alguem tirou vida dele: volta na hora", ok and took < 5, tostring(took))
+W.mobs[tank].o.immune = nil
+W.mobs[tank].hum.Health = 600
+ok = until_(120, function() return k("Demon Bone Boss") == 1 end)
+check("e mata", ok, S.status)
+local fight = string.match(H.Report(), "luta: (Demon Bone Boss: [^\n]+)") or ""
+check("relatorio: a ficha da luta que demorou", string.find(fight, "baixou %d+ vez%(es%)") ~= nil and string.find(fight, "no alcance %d+ s, fora") ~= nil and string.find(fight, "posicoes ") ~= nil, fight)
+
+-- dois com o mesmo nome, e o mais perto nao apanha: tenta o outro
+panels["Demon Bone Boss"].alive()
+local fake = spawnBoss("Demon Bone Boss", bone, 5000, { immune = true })
+spawnBoss("Demon Bone Boss", bone + Vector3.new(-90, 0, 0), 100, { panel = "Demon Bone Boss" })
+n = k("Bandit")
+ok, took = until_(130, function() return k("Demon Bone Boss") == 2 end)
+check("o primeiro nao apanha: vai no outro do mesmo nome", ok and k("Bandit") <= n + 2, tostring(took) .. " | " .. S.status)
+W.mobs[fake] = nil
+fake:Destroy()
+Hunt.toggle("Demon Bone Boss")
+Hunt.bad = {}
+
 -- 9) sem a missao na espera: vai para o lugar do proximo
 C.Farm.WorldFill = false
 Hunt.rest = {}
@@ -282,6 +323,7 @@ runSim(2)
 check("nenhum marcado: avisa", string.find(tostring(S.hint), "Nenhum world boss marcado", 1, true) ~= nil, tostring(S.hint))
 
 -- 10) relatorio, parar e trocar de modo
+Hunt.toggle("Shadow Lord")
 local rep = H.Report()
 check("relatorio lista os drops", string.find(rep, "Shadow Lord", 1, true) ~= nil and string.find(rep, "1.5% Torn Black Cloak {Back Damage=7 DamageMultiplier=1.5 Strength=150} [melhor: dano de 3.5 para 7]", 1, true) ~= nil and string.find(rep, "drops (jogo)", 1, true) ~= nil, string.sub(rep, 1, 200))
 local bag = string.match(rep, "Seus itens:.-\nVoo") or ""
@@ -289,7 +331,7 @@ local function has(t) return string.find(bag, t, 1, true) ~= nil end
 check("relatorio: os itens, quantos e o que cada um da", has("7 item(ns)") and has("[Equipped=true] Cape x2 {Back Damage=3.5 DamageMultiplier=1.5}") and has("Leather Cape x2 {Back Damage=4.5 Strength=90} Level=3")
     and has("Old Coat {Shirt Damage=2 Health=90}") and has("Iron Ore x825") and has("Mystery Thing"), bag)
 check("o equipado e o melhor de cada espaco, sem juntar atributos", has("Back | equipado: Cape | Damage: Leather Cape (4.5) ; DamageMultiplier: o equipado (1.5)") and has("Shirt | equipado: nada | Damage: Old Coat (2)"), bag)
-check("numeros so da tabela com Stats, e a outra a parte", string.find(rep, "Furtrim Crimson Pants {Pants Damage=9 FlatDamage=55 Strength=230}", 1, true) ~= nil and T.Hunt.stats[T.Logic.key("Furtrim Crimson Pants")].other == "Damage=3 Health=160 Strength=30",
+check("numeros so da tabela com Stats, e a outra a parte", T.Hunt.stats[T.Logic.key("Furtrim Crimson Pants")].text == "Pants Damage=9 FlatDamage=55 Strength=230" and T.Hunt.stats[T.Logic.key("Furtrim Crimson Pants")].other == "Damage=3 Health=160 Strength=30",
     tostring(T.Hunt.stats[T.Logic.key("Furtrim Crimson Pants")].other))
 check("raca e grimorio aparecem; giro e titulo nao", has("Race=Elf") and has("CurrentGrimoire=EvolvedMagna") and not has("RaceSpins") and not has("Title"), bag)
 LocalPlayer:SetAttribute("Inventory", "X:estranho")

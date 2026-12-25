@@ -1,7 +1,8 @@
 ---------------- testes do modo Minerar ----------------
 -- MEDIDO: os nomes dos minerios na mochila (Coal, Copper Ore, Ruby Ore, Esmerald Ore...), Item/Amount/HotbarSlot e os atributos MiningOresMined e MiningExp do
--- jogador. Da wiki: "Iron Deposit" e a picareta. Todo o resto daqui e inventado: pastas, atributos e vida da jazida, como a picareta vai para a mao, por onde o
--- golpe chega, tempos e distancias.
+-- jogador; e, no relatorio da v45, a jazida: Workspace.OpenWorld.Ores.OreSpot com MiningOre=Silver, MiningActive=true, MiningHealth, MiningMaxHealth e Health=170.
+-- Da wiki: "Iron Deposit" e a picareta. O resto e inventado: o que muda quando a jazida quebra, como a picareta vai para a mao, por onde o golpe chega, tempos e
+-- distancias.
 local passed, failed = 0, 0
 local function check(name, ok, detail)
     if ok then passed += 1 else
@@ -36,21 +37,25 @@ moduleData[items] = { ["Gold Ore"] = { Type = "Material", Rarity = "Rare" }, ["S
 local G = { dug = {}, order = {}, wrong = 0, air = 0, need = "ataque", potion = 0 }
 local function dug(k) return G.dug[k] or 0 end
 local field = Instance.new("Folder")
-field.Name, field.Parent = "Ores", workspace
+field.Name = "Ores"
+local openWorld = Instance.new("Folder")
+openWorld.Name, openWorld.Parent, field.Parent = "OpenWorld", workspace, openWorld
 -- jazida: Model com o nome, uma pedra dentro e vida num atributo; back: segundos ate voltar; far: so existe com o jogador perto (mapa aos pedacos)
 local veins = {}
 local function vein(name, kind, pos, o)
     o = o or {}
     local v = { name = name, kind = kind, pos = pos, o = o, hp = o.hp or 40 }
+    local function set(m, hp, active) for k, x in pairs({ Health = hp, MiningHealth = hp, MiningMaxHealth = v.hp, MiningActive = active, MiningOre = kind }) do m:SetAttribute(k, x) end end
     function v.show()
+        if v.body then set(v.body, v.hp, true); v.model, v.left = v.body, v.hp; return end
         local m = Instance.new("Model")
         m.Name = name
         newPart("Rock", pos, m).Anchored = true
-        if not o.plain then m:SetAttribute("Health", v.hp) end
+        if name == "OreSpot" then set(m, v.hp, true); v.body = m elseif not o.plain then m:SetAttribute("Health", v.hp) end
         m.Parent = o.parent or field
         v.model, v.left = m, v.hp
     end
-    function v.hide() if v.model then v.model:Destroy(); v.model = nil end end
+    function v.hide() if v.body then set(v.body, 0, false); v.model = nil elseif v.model then v.model:Destroy(); v.model = nil end end
     if not o.far then v.show() end
     table.insert(veins, v)
     return v
@@ -74,7 +79,7 @@ local function strike(way)
         if v.model and (v.pos - root().Position).Magnitude < 8 then
             if v.o.hard then return end
             v.left -= 10
-            if not v.o.plain then v.model:SetAttribute("Health", v.left) end
+            if v.body then v.body:SetAttribute("MiningHealth", v.left) elseif not v.o.plain then v.model:SetAttribute("Health", v.left) end
             if v.left <= 0 then
                 v.hide()
                 v.at = SIM.time + (v.o.back or 1e9)
@@ -109,9 +114,10 @@ local function until_(limit, fn)
     return fn(), SIM.time - t
 end
 
-vein("Coal Deposit", "Coal", Vector3.new(60, 3, 0))
+vein("OreSpot", "Coal", Vector3.new(60, 3, 0))
+vein("OreSpot", "Silver", Vector3.new(300, 3, 60))
 vein("Iron Deposit", "Iron", Vector3.new(80, 3, 0))
-vein("Ruby Deposit", "Ruby", Vector3.new(400, 3, 0), { back = 30 })
+vein("OreSpot", "Ruby", Vector3.new(400, 3, 0), { back = 30 })
 vein("EsmeraldOre", "Esmerald", Vector3.new(500, 3, 40))
 vein("Gold Deposit", "Gold", Vector3.new(560, 3, -40))
 -- o que tem o nome e nao e jazida
@@ -119,6 +125,10 @@ local stall = Instance.new("Model")
 stall.Name, stall.Parent = "Ruby Ore", workspace
 local buy = Instance.new("ProximityPrompt")
 buy.ActionText, buy.ObjectText, buy.Parent = "Buy", "Ruby Ore", newPart("Crate", Vector3.new(20, 3, 20), stall)
+local golem = Instance.new("Model") -- a v45 tomou um golem e a palavra "Spot" por minerios
+golem.Name, golem.Parent = "Ore Golem", field
+golem:SetAttribute("Health", 500)
+newPart("Body", Vector3.new(40, 3, 40), golem)
 newPart("Diamond Floor", Vector3.new(30, 3, 30), workspace)
 newPart("Forest Core", Vector3.new(35, 3, 30), workspace)
 
@@ -140,10 +150,28 @@ check("se o jogo diz que nao e raro, desmarca", on() == "Diamond, Ruby, Esmerald
 T.Hunt.stats[T.Logic.key("Gold Ore")].rarity = "Rare"
 local seen = {}
 for _, n in ipairs(Mine.nodes) do seen[n.kind] = (seen[n.kind] or 0) + 1 end
-check("reconhece as jazidas, sem a banca nem o piso", #Mine.nodes == 5 and seen.Ruby == 1 and seen.Diamond == nil and seen.Esmerald == 1, T.Logic.dump(seen, 2, 200))
+check("reconhece as jazidas, sem a banca nem o piso", #Mine.nodes == 6 and seen.Silver == 1 and seen.Spot == nil and seen.Golem == nil and seen.Ruby == 1 and seen.Diamond == nil and seen.Esmerald == 1, T.Logic.dump(seen, 2, 200))
 check("a lista mostra o que esta a vista", string.find(texts(rowOf("Ruby")), "Rubi / 1 à vista", 1, true) ~= nil and string.find(texts(rowOf("Diamond")), "ainda não vi", 1, true) ~= nil, texts(rowOf("Ruby")))
 local k1, n1 = Mine.kindOf("Esmerald Ore")
-check("nomes: Emerald e Esmerald sao o mesmo; Core nao e Ore", k1 == "Esmerald" and n1 and Mine.kindOf("EmeraldDeposit_2") == "Esmerald" and Mine.kindOf("Forest Core") == nil and Mine.kindOf("Mythril Ore") == "Mythril")
+check("nomes: Emerald e Esmerald sao o mesmo; Core nao e Ore", k1 == "Esmerald" and n1 and Mine.kindOf("EmeraldDeposit_2") == "Esmerald" and Mine.kindOf("Forest Core") == nil and Mine.kindOf("Mythril Ore") == nil)
+local odd = Instance.new("Model")
+odd.Name, odd.Parent = "OreSpot", field
+odd:SetAttribute("MiningOre", "Mythril")
+odd:SetAttribute("MiningActive", false)
+newPart("Rock", Vector3.new(900, 3, 900), odd)
+local places = T.Store.place().ores
+table.insert(places, { "Spot", 1, 2, 3 })
+Mine.clean, Mine.foundAt = nil, -99
+Mine.read()
+local mythril
+for _, x in ipairs(Mine.nodes) do if x.inst == odd then mythril = x end end
+check("minerio novo vale quando o jogo da o nome no MiningOre", mythril ~= nil and mythril.kind == "Mythril" and not mythril.up)
+local left = 0
+for _, p in ipairs(places) do if p[1] == "Spot" then left += 1 end end
+check("apaga o lugar guardado com o nome errado", left == 0)
+odd:Destroy()
+Mine.foundAt = -99
+Mine.read()
 
 -- 2) sem picareta: avisa e faz a missao
 for i = 1, 5 do W.spawnMob("Bandit", Vector3.new(-80 - i * 6, 3, 20), 20) end
@@ -237,7 +265,7 @@ ok = until_(60, function() return dug("mob Bandit") > kills end)
 check("e segue com a missao", ok, say())
 
 -- 8) mapa aos pedacos: lembra o lugar e vai olhar de novo
-for _, v in ipairs(veins) do v.hide(); v.gone = true end
+for _, v in ipairs(veins) do v.hide(); v.gone = true; if v.body then v.body:Destroy() end end
 table.clear(C.Places[tostring(game.PlaceId)].ores)
 workspace.StreamingEnabled = true
 local far = vein("Ruby Vein", "Ruby", Vector3.new(1500, 3, -900), { far = true, back = 60 })
@@ -273,7 +301,7 @@ local rep = H.Report()
 local part = string.match(rep, "Mineracao: .-\nSeus itens") or ""
 local function has(t) return string.find(part, t, 1, true) ~= nil end
 check("relatorio: a mineracao vem antes dos itens", has("Mineracao: ligada") and has("jeito que pegou: ferramenta") and has("MiningLevel=7") and has("picareta: Tool Steel Pickaxe"), string.sub(part, 1, 600))
-check("relatorio: cada jazida, com caminho e vida", has("[x] Ruby | Model Workspace.Ores.Ruby Deposit") and string.find(part, "vida %d%d%d%d") ~= nil and has("jazida: Ruby em ") == false and has("jazida: Rubi em "), part)
+check("relatorio: cada jazida, com caminho e vida", has("[x] Ruby | Model Workspace.OpenWorld.Ores.Ruby Deposit") and string.find(part, "vida %d%d%d%d") ~= nil and has("jazida: Ruby em ") == false and has("jazida: Rubi em "), part)
 check("relatorio: o que ficou em duvida", has("duvida: Ruby | Model Workspace.Ruby Ore") and has("duvida: Diamond | Part Workspace.Diamond Floor"), part)
 check("relatorio: o aviso da tela", has("Your bag is full!"), part)
 press(U.controls["Minerar"])
