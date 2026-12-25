@@ -276,7 +276,7 @@ panels["Demon Bone Boss"].alive()
 local tank = spawnBoss("Demon Bone Boss", bone, 5000, { immune = true, panel = "Demon Bone Boss" })
 until_(60, function() return dist(bone) < 20 end)
 n = k("Bandit")
-local bleed = true
+local bleed, rep = true, nil
 task.spawn(function() while bleed and tank.Parent do task.wait(5); if bleed then W.mobs[tank].hum.Health -= 10 end end end)
 runSim(330)
 check("a vida dele cai devagar: nao larga nem depois de 300 s", dist(bone) < 60 and k("Bandit") == n, S.status .. " | " .. dist(bone))
@@ -306,8 +306,152 @@ ok, took = until_(130, function() return k("Demon Bone Boss") == 2 end)
 check("o primeiro nao apanha: vai no outro do mesmo nome", ok and k("Bandit") <= n + 2, tostring(took) .. " | " .. S.status)
 W.mobs[fake] = nil
 fake:Destroy()
+
+-- 8c) o Demon Bone Boss como o Pedro explicou: as maos caem no chao, cada uma com um aviso; batendo nas duas ele deita, e so deitado perde vida. Ha cristais em
+-- volta, com a placa "CRISTAL" do print, e eles nao precisam ser tocados. Inventado: medidas, golpes por mao, tempos e o texto do aviso
+local Shell = T.Shell
+check("nomes: o que e cristal ou mao", Shell.kind("CRISTAL") == 1 and Shell.kind("Soul Crystals") == 1 and Shell.isHand("BoneHand_L") and Shell.isHand("Mão") and not Shell.isHand("Handle")
+    and Shell.kind("HIT THE HAND!") == 2 and Shell.kind("Bata na mão!") == 2 and Shell.kind("1% Crystalized Blood") == nil and Shell.kind("Beast Tamer") == nil)
+local gems, G = {}, { broken = 0, gem = 0, hand = 0, order = {}, wasted = 0, falls = 0 }
+local function gem(pos)
+    local part = newPart("Part", pos, workspace)
+    local gui, l, bar = Instance.new("BillboardGui"), Instance.new("TextLabel"), Instance.new("Frame")
+    l.Text, l.Parent, bar.Size, bar.Parent, gui.Parent = "CRISTAL", gui, UDim2.new(1, 0, 0, 6), gui, part
+    table.insert(gems, { part = part, bar = bar, hp = 60 })
+end
+local function ring() for _, o in ipairs({ { 45, 45 }, { -45, 45 }, { 45, -45 }, { -45, -45 } }) do gem(bone + Vector3.new(o[1], 8, o[2])) end end
+local giant, head, hands
+local swing = W.damage
+W.damage = function(m)
+    if m == giant and (G.open == false or G.open == nil and #gems > 0) then G.wasted += 1; return end
+    swing(m)
+end
+local function strike(center)
+    for i, g in ipairs(gems) do
+        if (g.part.Position - center).Magnitude < 5 then
+            G.gem += 1
+            if G.hard then return true end
+            g.hp -= 10
+            g.bar.Size = UDim2.new(math.max(g.hp, 0) / 60, 0, 0, 6)
+            if g.hp <= 0 then g.part:Destroy(); table.remove(gems, i); G.broken += 1 end
+            return true
+        end
+    end
+    for _, h in ipairs(hands or {}) do
+        if h.down and (h.part.Position - center).Magnitude < 6 then
+            h.left -= 1
+            G.hand += 1
+            if h.left == 0 then h.lift() end
+            return true
+        end
+    end
+end
+W.onAttack = function()
+    if W.lastHit and SIM.time - W.lastHit < 0.2 then return end
+    local me = root()
+    if strike(me.Position + me.CFrame.LookVector * 4) then W.lastHit = SIM.time else W.swing() end
+end
+-- o gigante: corpo no alto, cabeca e duas maos; both: as duas caem juntas e sem aviso
+local function colossus(hp, both)
+    giant = spawnBoss("Demon Bone Boss", bone + Vector3.new(0, 14, 0), hp, { panel = "Demon Bone Boss" })
+    head = newPart("Head", bone + Vector3.new(0, 30, 0), giant)
+    newPart("Feet", bone, giant)
+    G.open, hands = false, {}
+    local me = giant
+    for i, name in ipairs({ "LeftHand", "RightHand" }) do
+        local x = i == 1 and 24 or -24
+        local h = { name = name, part = newPart(name, bone + Vector3.new(x, 26, 10), giant) }
+        function h.fall()
+            h.down, h.left = true, 12
+            h.part.CFrame = CFrame.new(bone + Vector3.new(x, 1, 10))
+            if not both then
+                local gui, l = Instance.new("BillboardGui"), Instance.new("TextLabel")
+                l.Text, l.Parent, gui.Parent, h.gui = "HIT THE HAND!", gui, h.part, gui
+            end
+        end
+        function h.lift()
+            h.down = false
+            table.insert(G.order, name)
+            if h.gui then h.gui:Destroy() end
+            h.part.CFrame = CFrame.new(bone + Vector3.new(x, 26, 10))
+            local other = hands[3 - i]
+            if not both and i == 1 then task.delay(3, function() if me.Parent then other.fall() end end) return end
+            if other.down then return end
+            G.open, G.falls = true, G.falls + 1 -- as duas: deita por 12 s
+            table.insert(G.order, "deitou")
+            head.CFrame = CFrame.new(bone + Vector3.new(20, 2, 0))
+            task.delay(12, function()
+                if not me.Parent or giant ~= me then return end
+                G.open = false
+                head.CFrame = CFrame.new(bone + Vector3.new(0, 30, 0))
+                hands[1].fall()
+                if both then hands[2].fall() end
+            end)
+        end
+        hands[i] = h
+    end
+    task.delay(4, function() hands[1].fall(); if both then hands[2].fall() end end)
+end
+local function finish(n)
+    local ok, took = until_(240, function() return k("Demon Bone Boss") == n end)
+    return ok, took, ("%s | golpes na bolha %d, nas maos %d, em cristal %d | %s | %s"):format(tostring(took), G.wasted, G.hand, G.gem, table.concat(G.order, ","), S.status)
+end
+panels["Demon Bone Boss"].alive()
+ring()
+colossus(700)
+n = k("Bandit")
+local say
+ok, took, say = finish(3)
+check("bate em cada mao que cai, espera ele deitar e mata", ok and G.falls >= 2 and table.concat(G.order, ",", 1, 3) == "LeftHand,RightHand,deitou", say)
+check("sem tocar nos cristais nem ir para a missao", G.gem == 0 and k("Bandit") == n, say)
+rep = H.Report()
+check("relatorio: em que mao bateu e o que houve", string.find(rep, "protecao: [^\n]*'HIT THE HAND!' a mao subiu") ~= nil and string.find(rep, "LeftHand", 1, true) ~= nil, string.match(rep, "protecao[^\n]+"))
+G.order, G.hand, G.wasted = {}, 0, 0
+panels["Demon Bone Boss"].alive()
+colossus(300, true)
+ok, took, say = finish(4)
+check("as duas no chao e sem aviso: bate numa e depois na outra", ok and G.gem == 0, say)
+
+-- bater nas maos nao adianta: depois de um minuto tenta os cristais em vez de desistir
+panels["Demon Bone Boss"].alive()
+hands, G.open = nil, nil
+giant = spawnBoss("Demon Bone Boss", bone, 200, { panel = "Demon Bone Boss" })
+newPart("LeftHand", bone + Vector3.new(10, 0, 0), giant)
+ok, took, say = finish(5)
+check("maos nao adiantaram: tenta os cristais", ok and G.broken == 4 and took > 60, say)
+
+-- objeto sem nome que ajude, mas com vida
+methods.GetPartBoundsInRadius = function(self, pos, r)
+    local out = {}
+    for _, d in ipairs(self:GetDescendants()) do if d:IsA("BasePart") and (d.Position - pos).Magnitude <= r then table.insert(out, d) end end
+    return out
+end
+panels["Demon Bone Boss"].alive()
+local seal = Instance.new("Model")
+seal.Name, seal.Parent = "Seal", workspace
+seal:SetAttribute("Health", 50)
+gems = { { part = newPart("Core", bone + Vector3.new(0, 4, 50), seal), bar = {}, hp = 50 } }
+giant = spawnBoss("Demon Bone Boss", bone, 200, { panel = "Demon Bone Boss" })
+ok, took, say = finish(6)
+check("sem mao nem placa: acha pela vida do objeto", ok and #gems == 0, say)
+
+-- nada adianta: larga e diz por que
+G.hard = true
+panels["Demon Bone Boss"].alive()
+ring()
+giant = spawnBoss("Demon Bone Boss", bone, 200, { panel = "Demon Bone Boss" })
+newPart("LeftHand", bone + Vector3.new(10, 0, 0), giant)
+until_(60, function() return Hunt.cur == "Demon Bone Boss" and dist(bone) < 60 end)
+ok, took = until_(260, function() return Hunt.cur == nil end)
+check("nada adianta: larga e diz por que", ok and string.find(Hunt.line(), "mas bati nas mãos e ele não perdeu vida. Volto nele em", 1, true) ~= nil, tostring(took) .. " | " .. Hunt.line())
+for _, g in ipairs(gems) do g.part:Destroy() end
+gems = {}
+W.mobs[giant] = nil
+giant:Destroy()
+W.onAttack, W.damage = nil, swing
 Hunt.toggle("Demon Bone Boss")
 Hunt.bad = {}
+for _, p in pairs(panels) do p.dead(1200) end
 
 -- 9) sem a missao na espera: vai para o lugar do proximo
 C.Farm.WorldFill = false
@@ -324,7 +468,7 @@ check("nenhum marcado: avisa", string.find(tostring(S.hint), "Nenhum world boss 
 
 -- 10) relatorio, parar e trocar de modo
 Hunt.toggle("Shadow Lord")
-local rep = H.Report()
+rep = H.Report()
 check("relatorio lista os drops", string.find(rep, "Shadow Lord", 1, true) ~= nil and string.find(rep, "1.5% Torn Black Cloak {Back Damage=7 DamageMultiplier=1.5 Strength=150} [melhor: dano de 3.5 para 7]", 1, true) ~= nil and string.find(rep, "drops (jogo)", 1, true) ~= nil, string.sub(rep, 1, 200))
 local bag = string.match(rep, "Seus itens:.-\nVoo") or ""
 local function has(t) return string.find(bag, t, 1, true) ~= nil end

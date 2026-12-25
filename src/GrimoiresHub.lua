@@ -172,9 +172,16 @@
       NAO medido: por que os golpes nao contaram; a linha "luta:" traz agora a ficha da luta. Jazida: Workspace.OpenWorld.Ores.OreSpot, tag Rock, com MiningOre=Silver,
       MiningActive=true, MiningHealth, MiningMaxHealth e Health=170 e GroundY; o tipo vem do MiningOre. O mapa carrega aos pedacos (StreamingEnabled true). Na mochila,
       Equipped=true e a peca vestida e VanityEquipped=true so a aparencia, que nao conta mais como vestida.
+    v47: o Demon Bone Boss, como o Pedro explicou em 25/12/2026: as maos dele caem no chao com um aviso para bater nelas; batendo em cada uma ele deita, e ai perde
+      vida. MEDIDO no print dele: o boss dentro de uma bolha, com a vida parada, uma mao no chao e quatro cristais com a placa "CRISTAL" e barra propria. No segundo
+      relatorio da v45 ele caiu em 69 s, com o hub batendo so no corpo. Agora, com a vida dele parada, o hub bate na mao que estiver embaixo, depois na outra, e
+      experimenta o corpo entre uma volta e outra; quando a cabeca desce ou a vida cai, fica no corpo (Shell). Os cristais so entram se um minuto batendo nas maos
+      nao mudar nada; a grimoireseras.wiki/guides/bone-pact (lida em 25/12/2026) cita o objetivo "Break the Soul Crystals". NAO medido: nome e classe das maos, o
+      texto do aviso, quanto cada uma aguenta e como o jogo marca que ele deitou; as linhas "protecao:" do relatorio trazem isso. A barra Mastery em portugues
+      diz "MÁX", que a v46 nao reconhecia.
 ]]
 
-local VERSION = 46
+local VERSION = 47
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -5369,7 +5376,7 @@ end
 -- Quanto a maestria subiu desde a ultima leitura (so sobe com golpe seu); nil se ela nao existe.
 function Combat.gain()
     local n = NAMES.MasteryXp
-    if string.find(string.lower(Screen.value(NAMES.Mastery, "Bar") or ""), "max", 1, true) then return nil end -- MEDIDO: "MAX", e a barra nao anda mais
+    if string.find(Logic.fold(Screen.value(NAMES.Mastery, "Bar") or ""), "max", 1, true) then return nil end -- MEDIDO: "MAX" ou "MÁX", e a barra nao anda mais
     local cur, rank = LocalPlayer:GetAttribute(n[2]), LocalPlayer:GetAttribute(n[1])
     if type(cur) == "number" then
         cur += tonumber(LocalPlayer:GetAttribute(n[4])) or 0
@@ -5486,6 +5493,323 @@ function Combat.hold(target, root)
     return math.max(Move.offset.Magnitude + 3, CONFIG.Combat.Range)
 end
 
+------------------------------------------------------------------------------------------------
+-- Boss protegido: o Demon Bone Boss. O Pedro explicou (25/12/2026): as maos dele caem no chao e aparece um aviso para bater na mao; batendo em cada uma ele deita,
+-- e ai da para bater nele; os cristais em volta nao precisam ser destruidos. MEDIDO no print dele ("Câmara dos Ossos"): o boss dentro de uma bolha roxa com a vida
+-- parada, uma mao no chao fora dela e quatro cristais com a placa "CRISTAL" e barra propria. NAO medido: o nome e a classe das maos, o texto do aviso, quanto uma
+-- mao aguenta e como o jogo marca que ele deitou. Os cristais, e outros objetos com vida, so entram se bater nas maos nao adiantar por um minuto.
+------------------------------------------------------------------------------------------------
+local Shell = { RANGE = 300, HAND = 8, PROBE = 2.8, LATE = 60, bad = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), list = {}, log = {}, said = {}, known = {}, broken = 0,
+    at = -99, sayAt = -99, guis = {}, guiAt = -99, wide = {}, wideAt = -99, WORDS = { crystal = 1, cristal = 1, cristai = 1, hand = 2, mao = 2 },
+    SPOTS = { function() return Move.side * 3 end, function() return Vector3.new(0, 3, 0) end, function() return Move.side * 1.5 end, function() return Move.side * 5 + Vector3.new(0, 1, 0) end } }
+
+-- "CRISTAL", "Soul Crystals": 1; "Hit the hand!", "BoneHand_L": 2; "Crystalized Blood" e frases longas: nada.
+function Shell.kind(text)
+    local rank, n = nil, 0
+    for w in string.gmatch(Logic.key(text), "%S+") do rank, n = rank or Shell.WORDS[w], n + 1 end
+    return n <= (rank == 2 and 8 or 4) and rank or nil
+end
+function Shell.isHand(name)
+    local low = string.lower(name)
+    return string.find(low, "hand", 1, true) ~= nil and not string.find(low, "handle", 1, true) or Shell.kind(name) == 2
+end
+-- Onde o alvo esta: a peca, ou o Bone/Attachment que a placa ou o esqueleto apontam.
+function Shell.pos(c)
+    if not c.spot then return c.part.Position end
+    local ok, cf = pcall(function() return c.spot.TransformedWorldCFrame end) -- so Bone tem: a posicao com a animacao
+    return ok and typeof(cf) == "CFrame" and cf.Position or c.spot.WorldPosition
+end
+
+-- "Demon Bone Arm" e parente de "Demon Bone Boss"; outro boss igual a ele nao e.
+function Shell.kin(name, boss)
+    local a, b = Logic.key(name), " " .. Logic.key(boss) .. " "
+    for w in string.gmatch(a, "%S+") do if w ~= "boss" and #w > 3 and string.find(b, " " .. w .. " ", 1, true) then return " " .. a .. " " ~= b end end
+    return false
+end
+
+-- Vida guardada num atributo do proprio objeto, ou no Humanoid dele.
+function Shell.vital(inst)
+    for k, v in pairs(inst:GetAttributes()) do
+        local n = type(v) == "number" and string.lower(k)
+        if n == "health" or n == "hp" or n == "currenthealth" or n == "hitsleft" or n == "durability" then return v end
+    end
+    local hum = inst:IsA("Model") and inst:FindFirstChildOfClass("Humanoid")
+    if hum then return hum.Health end
+    return nil
+end
+
+-- Vida do alvo (nil se o jogo nao mostra) e o tamanho somado das barras da placa, que diminui a cada golpe.
+function Shell.left(c)
+    local hp, bar = Shell.vital(c.part) or c.model and Shell.vital(c.model), nil
+    for _, d in ipairs(c.gui and c.gui:GetDescendants() or {}) do
+        if d:IsA("TextLabel") then hp = hp or (Logic.vital(d.Text)) end
+        if d:IsA("Frame") or d:IsA("ImageLabel") then bar = (bar or 0) + d.Size.X.Scale end
+    end
+    return hp, bar
+end
+function Shell.alive(c)
+    if not c.part:IsDescendantOf(workspace) or c.spot and not c.spot.Parent or c.gui and (not c.gui.Parent or not c.gui.Enabled) or c.solid and c.part.Transparency >= 1 then return false end
+    local hp = Shell.left(c)
+    return not hp or hp > 0
+end
+
+-- Tudo o que se destroi perto do boss. wide: procura tambem objetos com vida que nao dizem o que sao.
+function Shell.find(target, wide)
+    local now, at, body, out, used, shared = os.clock(), target.root.Position, target.model, {}, {}, {}
+    local function add(part, rank, name, gui, spot)
+        local key = spot or part
+        if not part or not part:IsA("BasePart") or used[key] or key == target.root then return end
+        local c = { part = part, key = key, rank = rank, name = name, gui = gui, spot = spot, solid = not spot and part.Transparency < 1 }
+        local pos = Shell.pos(c)
+        if (pos - at).Magnitude > Shell.RANGE then return end
+        for _, o in ipairs(rank == 2 and out or {}) do if o.rank == 2 and (Shell.pos(o) - pos).Magnitude < 6 then return end end -- a peca e a caixa de acerto da mesma mao
+        local model = part:FindFirstAncestorOfClass("Model")
+        if model and World.isPlayer(model) then return end
+        if model and (body == model or body:IsDescendantOf(model)) then model = nil end
+        if model then shared[model] = (shared[model] or 0) + 1 end
+        used[key], c.model = true, model
+        table.insert(out, c)
+    end
+    if now - Shell.guiAt > 3 then -- a placa pode estar na tela do jogador, apontando para o objeto
+        Shell.guiAt, Shell.guis = now, {}
+        local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        for _, d in ipairs(pg and pg:GetDescendants() or {}) do if d:IsA("BillboardGui") then Shell.guis[d] = true end end
+    end
+    for _, set in ipairs({ World.boards, Shell.guis }) do
+        for gui in pairs(set) do
+            local on, spot = gui.Adornee or gui.Parent, nil
+            if on and on:IsA("Attachment") then on, spot = on.Parent, on end
+            if on and (on:IsA("BasePart") or on:IsA("Model")) and gui.Parent then
+                local i = Shell.info[gui]
+                if not i or now > i.till then
+                    i = { till = now + 4 + math.random() * 2 }
+                    for _, l in ipairs(gui:GetDescendants()) do
+                        if l:IsA("TextLabel") and not i.rank and #l.Text < 60 then i.rank, i.text = Shell.kind(l.Text), l.Text end
+                    end
+                    if i.rank and string.find(gui:GetFullName(), "BossIndicators", 1, true) then i.rank = nil end -- os drops do painel
+                    Shell.info[gui] = i
+                end
+                if i.rank and gui.Enabled then add(on:IsA("Model") and World.rootOf(on) or on, i.rank, i.text, gui, spot) end
+            end
+        end
+    end
+    for hum in pairs(World.humanoids) do
+        local model = hum.Parent
+        local rank = model and model ~= body and model:IsA("Model") and hum.Health > 0 and (Shell.kind(model.Name) or wide and Shell.kin(model.Name, body.Name) and 2)
+        if rank and not shared[model] then add(World.rootOf(model), rank, model.Name) end -- o que ja veio pela placa nao entra de novo
+    end
+    for _, d in ipairs(body:GetDescendants()) do
+        if d:IsA("BasePart") then if Shell.isHand(d.Name) then add(d, 2, d.Name) end
+        elseif d:IsA("Bone") and Shell.isHand(d.Name) then add(d:FindFirstAncestorWhichIsA("BasePart") or target.root, 2, d.Name, nil, d) end
+    end
+    if wide then
+        if now - Shell.wideAt > 3 then
+            Shell.wideAt, Shell.wide = now, {}
+            local ok, parts = pcall(workspace.GetPartBoundsInRadius, workspace, at, 200)
+            for _, p in ipairs(ok and parts or {}) do
+                local owner = p
+                for _ = 1, 3 do
+                    if owner == nil or owner == workspace or owner == body or body:IsDescendantOf(owner) then break end
+                    local hp = Shell.vital(owner)
+                    if hp then
+                        local mob = owner:IsA("Model") and owner:FindFirstChildOfClass("Humanoid") ~= nil
+                        if hp > 0 and not mob and owner:GetAttribute("MiningOre") == nil and not p:IsDescendantOf(body) then table.insert(Shell.wide, { p, owner.Name }) end
+                        break
+                    end
+                    owner = owner.Parent
+                end
+            end
+        end
+        local owners = {}
+        for _, w in ipairs(Shell.wide) do
+            local model = w[1].Parent and w[1]:FindFirstAncestorOfClass("Model") or w[1]
+            if w[1].Parent and not owners[model] then owners[model] = true; add(w[1], 3, w[2]) end
+        end
+    end
+    for _, c in ipairs(out) do if c.model and shared[c.model] > 1 then c.model = nil end end -- quatro cristais no mesmo Model: a vida de cada um fica na peca
+    return out
+end
+
+-- Ele deitou? A cabeca (ou a peca mais alta) desceu mais de um terco da altura dele. So para bosses grandes; deitado e sem perder vida por 10 s, nao era isso.
+function Shell.lying(target, sheet)
+    if not sheet.top or not sheet.top.Parent then
+        local head, high, low
+        for _, d in ipairs(target.model:GetDescendants()) do
+            if d:IsA("BasePart") and d.Transparency < 1 then
+                if not head and Logic.key(d.Name) == "head" then head = d end
+                if not high or d.Position.Y > high.Position.Y then high = d end
+                if not low or d.Position.Y < low then low = d.Position.Y end
+            end
+        end
+        sheet.top, sheet.topMax, sheet.low = head or high, -math.huge, low
+        if not sheet.top then return false end
+    end
+    local y, now = sheet.top.Position.Y, os.clock()
+    sheet.topMax = math.max(sheet.topMax, y)
+    local tall = sheet.topMax - sheet.low
+    if tall < 12 or sheet.topMax - y < tall * 0.35 then sheet.lieAt = nil; return false end
+    if not sheet.lieAt then sheet.lieAt, sheet.lies = now, sheet.lies + 1 end
+    return now - math.max(sheet.lieAt, sheet.fellAt or -99) < 10
+end
+
+-- Aviso na tela que fala em mao: guarda o texto para o relatorio.
+function Shell.listen(sheet)
+    if os.clock() - Shell.sayAt < 1 then return end
+    Shell.sayAt = os.clock()
+    for _, t in ipairs(Screen.scan().texts) do
+        if #t.Text < 80 and Shell.kind(t.Text) == 2 and Screen.onScreen(t) then
+            sheet.shy = true
+            if #Shell.said < 5 and not table.find(Shell.said, t.Text) then
+                table.insert(Shell.said, t.Text)
+                Shell.note(t.Text, ("aviso na tela: '%s' em %s"):format(t.Text, Screen.path(t)))
+            end
+        end
+    end
+end
+
+-- No que bater agora em vez do corpo; nil se o boss esta perdendo vida ou deitado, ou se e hora de experimentar o corpo. Uma volta: cada mao que esta embaixo (a
+-- que tem aviso primeiro), depois o corpo por uns segundos.
+function Shell.due(target, sheet)
+    local now = os.clock()
+    local quiet = now - (sheet.fellAt or sheet.at)
+    if sheet.fellAt and quiet < 3 or not sheet.fellAt and not sheet.shy and quiet < 4 then return nil end
+    Shell.listen(sheet)
+    if Shell.lying(target, sheet) or now - sheet.probeAt < Shell.PROBE then return nil end
+    if now - Shell.at > 0.5 or Shell.owner ~= target.model then
+        local many = #Shell.list > 0 and Shell.owner == target.model
+        Shell.at, Shell.owner, Shell.list = now, target.model, Shell.find(target, quiet > (many and Shell.LATE or 12))
+        if #Shell.list == 0 and quiet > 12 and not sheet.told then sheet.told = true; Shell.survey(target) end
+    end
+    local _, _, root = World.character()
+    local low, hands, best, bestD = math.huge, 0, nil, nil
+    for _, c in ipairs(root and Shell.list or {}) do
+        if c.rank == 2 and Shell.alive(c) then low, hands = math.min(low, Shell.pos(c).Y), hands + 1 end
+    end
+    for _, c in ipairs(hands > 0 and Shell.list or {}) do
+        local pos = Shell.pos(c)
+        if c.rank == 2 and not sheet.slapped[c.key] and (c.gui or pos.Y <= low + 6) and Shell.alive(c) then
+            local d = (pos - root.Position).Magnitude + (c.gui and 0 or 1000)
+            if not best or d < bestD then best, bestD = c, d end
+        end
+    end
+    if best then return best end
+    if next(sheet.slapped) then table.clear(sheet.slapped); sheet.probeAt = now end
+    if quiet < (hands > 0 and Shell.LATE or 12) then return nil end
+    for _, c in ipairs(root and Shell.list or {}) do
+        local d = (Shell.pos(c) - root.Position).Magnitude
+        if c.rank ~= 2 and (Shell.bad[c.key] or 0) <= now and (not best or d < bestD) and Shell.alive(c) then best, bestD = c, d end
+    end
+    return best
+end
+
+-- key: linhas da mesma coisa ficam so com a ultima e a contagem.
+function Shell.note(key, line)
+    local n = 1
+    for i = #Shell.log, 1, -1 do if Shell.log[i].key == key then n += table.remove(Shell.log, i).n end end
+    table.insert(Shell.log, { key = key, n = n, line = line })
+    if #Shell.log > 8 then table.remove(Shell.log, 1) end
+end
+function Shell.describe(inst)
+    local list = {}
+    for k, v in pairs(inst:GetAttributes()) do if string.sub(k, 1, 4) ~= "RBX_" then table.insert(list, k .. "=" .. string.sub(tostring(v), 1, 20)) end end
+    table.sort(list)
+    return ("%s %s%s"):format(inst.ClassName, inst:GetFullName(), #list > 0 and " {" .. string.sub(table.concat(list, " "), 1, 140) .. "}" or "")
+end
+-- O boss nao perde vida e o hub nao achou nada para quebrar: guarda o que ha em volta, para o relatorio.
+function Shell.survey(target)
+    local texts, hands = {}, {}
+    for _, set in ipairs({ World.boards, Shell.guis }) do
+        for gui in pairs(set) do
+            local on = gui.Adornee or gui.Parent
+            local part = on and (on:IsA("BasePart") and on or on:IsA("Model") and World.rootOf(on) or on:IsA("Attachment") and on.Parent)
+            local label = gui:FindFirstChildWhichIsA("TextLabel", true)
+            if part and part:IsA("BasePart") and label and #texts < 8 and (part.Position - target.root.Position).Magnitude < 250 then table.insert(texts, ("'%s' em %s"):format(string.sub(label.Text, 1, 30), on:GetFullName())) end
+        end
+    end
+    for _, d in ipairs(target.model:GetDescendants()) do if d:IsA("BasePart") and #hands < 12 then table.insert(hands, d.Name) end end
+    Shell.note("em volta", ("%s nao perde vida e nao achei o que quebrar | placas perto: %s | partes dele: %s"):format(target.model.Name, #texts > 0 and table.concat(texts, " ; ") or "nenhuma", table.concat(hands, ", ")))
+end
+
+-- Voa ate o alvo e bate nele. Mao: por HAND segundos (mais, se ela tem aviso), ate ela subir, sumir, ou o boss deitar ou perder vida. O resto: ate quebrar.
+-- Devolve true se mudou alguma coisa.
+function Shell.smash(on, c, target, sheet)
+    local status, boss, hand = State.status, target.model.Name, c.rank == 2
+    State.status = hand and "Batendo na mão do " .. boss or ("Quebrando %s que protege %s"):format(c.rank == 1 and "o cristal" or c.name, boss)
+    local first, bar0 = Shell.left(c)
+    local hp, bar, spot, swings, nextHit, life = first, bar0, 1, 0, 0, target.hum.Health
+    local began, lastFall, arrived, startY, why = os.clock(), os.clock(), nil, nil, nil
+    local where, wait, moved = Shell.describe(c.spot or c.model or c.part), hand and 2.5 or (first or bar0) and 3 or 6, false
+    local proxy = c.spot and Shell.proxy()
+    local part = proxy or c.part
+    Broom.dismount()
+    while on() do
+        if not Shell.alive(c) then why = hand and "sumiu" or "quebrou"; break end
+        local char, _, root = World.character()
+        if not char or Act.busy then break end
+        Combat.draw(char)
+        local pos = Shell.pos(c)
+        if proxy then proxy.CFrame = CFrame.new(pos) end
+        if Move.follow ~= part then
+            local d = Vector3.new(root.Position.X - pos.X, 0, root.Position.Z - pos.Z)
+            Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
+            Move.goal, Move.follow, Move.followAt = nil, part, os.clock()
+        end
+        Move.combat, Move.offset, Move.upright = true, Shell.SPOTS[spot](), false
+        local dist = (pos - root.Position).Magnitude
+        if dist <= Move.offset.Magnitude + 3 then
+            if not arrived then arrived, lastFall, startY = os.clock(), os.clock(), pos.Y end
+            if os.clock() >= nextHit then
+                nextHit, swings = os.clock() + CONFIG.Combat.Interval, swings + 1
+                Combat.hit({ root = part })
+            end
+            Combat.skills(dist, { root = part })
+        end
+        task.wait(0.05)
+        local now, size = Shell.left(c)
+        if now and hp and now < hp or size and bar and size < bar - 1e-4 then lastFall, moved = os.clock(), true end
+        hp, bar = now, size
+        if State.bossFight and State.bossFight.model == target.model then State.bossFight.at = os.clock() end
+        if hand then
+            if target.hum.Health < life then why = "o boss perdeu vida"; break end
+            if Shell.lying(target, sheet) then why = "ele deitou"; break end
+            if arrived and Shell.pos(c).Y > startY + 8 then why = "a mao subiu"; break end
+            if arrived and os.clock() - arrived > (c.gui and 20 or Shell.HAND) then break end
+        end
+        if os.clock() - lastFall > (arrived and wait or 20) then
+            if not arrived or spot == #Shell.SPOTS and not hand then break end
+            spot, lastFall = spot % #Shell.SPOTS + 1, os.clock()
+        end
+    end
+    local here = on() and World.character() ~= nil
+    local good = here and (why ~= nil and why ~= "a mao subiu" or moved)
+    if why == "quebrou" and here then Shell.broken += 1 elseif here and not hand then Shell.bad[c.key] = os.clock() + 30 end
+    if hand then
+        sheet.slapped[c.key] = true
+        if good then Shell.known[boss] = true end
+    end
+    Shell.note(c.name .. (why or ""), ("%s: '%s' %s em %.0f s, %d golpes, posicao %d | vida %s para %s, barra %s para %s | altura %.0f, boss %.0f | %s"):format(boss, c.name, why or "nada mudou", os.clock() - began, swings, spot,
+        tostring(first), tostring(hp), tostring(bar0), tostring(bar), startY or -1, sheet.body.Position.Y, where))
+    if proxy then proxy:Destroy() end
+    Shell.at, State.status, Move.combat = -99, status, false
+    Move.stop()
+    return good
+end
+-- Peca invisivel, so deste cliente, para o voo seguir um ponto do esqueleto.
+function Shell.proxy()
+    local p = Instance.new("Part")
+    p.Name, p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Transparency, p.Size, p.Parent = "GrimoiresHubPonto", true, false, false, false, 1, Vector3.new(1, 1, 1), workspace
+    return p
+end
+
+-- Deitado e sem perder vida com golpe no centro: alterna o centro e a cabeca, que estao longe um do outro num boss grande.
+function Shell.turn(target, sheet)
+    local now = os.clock()
+    if not sheet.lieAt then target.root = sheet.body
+    elseif now - math.max(sheet.lieAt, sheet.fellAt or -99, sheet.partAt) > 4 then
+        target.root, sheet.partAt = target.root == sheet.body and sheet.top.Parent and sheet.top or sheet.body, now
+    end
+end
+
 -- Ficha da luta com boss: vida, alcance, golpes e o que mudou nele. Diz no relatorio se os golpes nao entram ou se ele so tem muita vida. Devolve true
 -- se a vida, ou um escudo guardado em atributo, baixou desde a ultima olhada.
 function Combat.sheet(target, f, step, dist, reach)
@@ -5493,6 +5817,7 @@ function Combat.sheet(target, f, step, dist, reach)
     if dist <= reach then f.near += step else f.far += step end
     f.close = math.min(f.close, dist)
     if hp < f.hp then f.lost, f.falls, fell = f.lost + f.hp - hp, f.falls + 1, true end
+    if fell then f.fellAt, f.works = os.clock(), target.root.Name end
     f.hp, f.ids[Combat.id or "?"] = hp, true
     if os.clock() - f.readAt < 1 then return fell end
     f.readAt = os.clock()
@@ -5514,7 +5839,7 @@ end
 function Combat.newSheet(target)
     local ok, size = pcall(function() return target.model:GetExtentsSize() end)
     return { hp = target.hum.Health, first = target.hum.Health, max = target.hum.MaxHealth, lost = 0, falls = 0, near = 0, far = 0, close = math.huge, readAt = -99, attrs = {}, turns = {},
-        around = {}, crowd = 0, ids = {}, hits = Combat.hits, swings = Combat.clicks, size = ok and typeof(size) == "Vector3" and size or nil }
+        around = {}, crowd = 0, ids = {}, at = os.clock(), body = target.root, partAt = -99, probeAt = -99, slapped = {}, smashed = 0, lies = 0, shy = Shell.known[target.model.Name] or Logic.hasWords(target.model.Name, "demon bone"), hits = Combat.hits, swings = Combat.clicks, size = ok and typeof(size) == "Vector3" and size or nil }
 end
 function Combat.sheetText(f)
     local turns, ids, around = {}, {}, {}
@@ -5523,8 +5848,8 @@ function Combat.sheetText(f)
     for name in pairs(f.around) do if #around < 5 then table.insert(around, name) end end
     table.sort(turns)
     table.sort(ids)
-    return ("vida %d para %d de %d, baixou %d vez(es), %d no total | %d acertos em %d golpes | no alcance %d s, fora %d s, mais perto %.1f studs | tamanho %s | posicoes %s | mudou nele: %s | em volta: %s"):format(
-        f.first, f.hp, f.max, f.falls, f.lost, Combat.hits - f.hits, Combat.clicks - f.swings, f.near, f.far, f.close < 1e5 and f.close or -1,
+    return ("bateu %d vez(es) em mao ou protecao, deitou %d vez(es)%s | vida %d para %d de %d, baixou %d vez(es), %d no total | %d acertos em %d golpes | no alcance %d s, fora %d s, mais perto %.1f studs | tamanho %s | posicoes %s | mudou nele: %s | em volta: %s"):format(
+        f.smashed, f.lies, f.works and ", apanhou em " .. f.works or "", f.first, f.hp, f.max, f.falls, f.lost, Combat.hits - f.hits, Combat.clicks - f.swings, f.near, f.far, f.close < 1e5 and f.close or -1,
         f.size and ("%dx%dx%d"):format(f.size.X, f.size.Y, f.size.Z) or "?", table.concat(ids, " "), #turns > 0 and string.sub(table.concat(turns, " "), 1, 260) or "nada",
         f.crowd > 0 and f.crowd .. " (" .. table.concat(around, ", ") .. ")" or "ninguem")
 end
@@ -5559,6 +5884,15 @@ function Combat.fight(target, maxTime, alive, probe)
             started, lastHit, last, lastLife, farSince = started + os.clock() - before, os.clock(), os.clock(), nil, nil
             continue
         end
+        local shell = sheet and Shell.due(target, sheet)
+        if shell then -- o corpo nao perde vida: as maos vem primeiro
+            if Shell.smash(function() return alive() and target.hum.Health > 0 and target.model.Parent ~= nil end, shell, target, sheet) then started = os.clock() end
+            sheet.smashed, attacked = sheet.smashed + 1, true
+            lastHit, last, lastLife, farSince = os.clock(), os.clock(), nil, nil
+            if os.clock() - started > maxTime then result = "tempo"; break end
+            continue
+        end
+        if sheet then Shell.turn(target, sheet) end
         if os.clock() - started > maxTime then result = "tempo"; break end
         if Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then lastHit = os.clock() end -- cena da historia: ninguem apanha
         Combat.draw(char)
@@ -5620,6 +5954,7 @@ function Combat.fight(target, maxTime, alive, probe)
     end
     Move.combat = false
     Move.stop()
+    if sheet then target.root = sheet.body end
     return result, sheet
 end
 
@@ -6663,7 +6998,7 @@ function Hunt.fight(w, on)
         Farm.loot(pos)
     elseif result == "tempo" or result == "imune" then
         if w.more then State.skipMob[m.model] = os.clock() + 60 -- outro com o mesmo nome por perto: pode ser aquele
-        else Hunt.pause(r, Hunt.AWAY, "não perdeu vida em " .. Logic.formatTime(Hunt.DRY), m.hum) end
+        else Hunt.pause(r, Hunt.AWAY, sheet and sheet.smashed > 0 and "bati nas mãos e ele não perdeu vida" or "não perdeu vida em " .. Logic.formatTime(Hunt.DRY), m.hum) end
     end
     if result == "abate" and took < 60 or took < 3 then
         table.insert(Hunt.log, ("%s: %s em %d s"):format(label, result, took))
@@ -10512,6 +10847,7 @@ function Farm.report()
     Hunt.readAt = -99
     Hunt.read()
     add("World boss: %s | %s | mortos: %s", CONFIG.Farm.Mode == "World" and "ligado" or "desligado", Hunt.line(), next(Hunt.kills) and Logic.dump(Hunt.kills, 2, 200) or "nenhum")
+    for _, l in ipairs(Shell.log) do add("  protecao: %s%s", l.n > 1 and l.n .. "x, a ultima: " or "", l.line) end
     for _, l in ipairs(Hunt.long) do add("  luta: %s", l.text) end
     for _, line in ipairs(Hunt.log) do add("  luta: %s", line) end
     for _, r in ipairs(Hunt.list) do
@@ -11611,7 +11947,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, Mine = Mine, ROUTE = ROUTE },
+    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, Mine = Mine, Shell = Shell, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end
