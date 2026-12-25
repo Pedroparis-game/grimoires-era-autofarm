@@ -365,6 +365,7 @@ INST[UIS].extra.GetFocusedTextBox = function() return SIM.typing end
 SIM.keysDown = {}
 INST[UIS].extra.IsKeyDown = function(_, key) return SIM.keysDown[key.Name] == true end
 local Players = service("Players")
+function methods:UnequipTools() for _, t in ipairs(self.Parent:GetChildren()) do if t:IsA("Tool") then t.Parent = Players.LocalPlayer:FindFirstChildOfClass("Backpack") end end end
 local HttpService = service("HttpService")
 local StarterGui = service("StarterGui")
 INST[StarterGui].extra.SetCore = function() end

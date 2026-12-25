@@ -160,9 +160,14 @@
       WeaponStat, Race e Lineage. Agora so vem marcado o world boss que dropa algo melhor do que o jogador usa no mesmo espaco, ou a Dungeon Key: melhor e ganhar no
       dano ou no atributo do ataque (Magic com o grimorio) sem perder no outro. Roupa aparece em duas tabelas do jogo com numeros diferentes (Furtrim Crimson Pants:
       Damage 3 e 9), e a v43 misturava as duas; vale a que tem Stats, em que o PvpDamage e sempre metade do Damage. NAO medido: para que serve a outra.
+    v45: modo Minerar (Mine), pedido do Pedro: so os minerios raros, "diamante, rubi, esmeralda e etc". MEDIDO: a mochila dele tem Coal, Copper Ore, Iron Ore, Silver
+      Ore, Gold Ore, Ruby Ore e Esmerald Ore (o jogo escreve assim), e o jogador tem os atributos MiningOresMined, MiningExp e MiningLevel. DA WIKI
+      grimoires-era.wiki/mining-guide: a jazida ("Iron Deposit") quebra batendo com a picareta ate a vida dela acabar. NAO medido: nome, pasta e vida da jazida no
+      mapa, onde nascem as raras, quanto demoram para voltar, como a picareta vai para a mao e por qual pedido o golpe chega ao servidor. O hub tenta um jeito
+      por vez e fica com o que fizer a vida da jazida, a contagem do jogo ou a mochila mudar; o relatorio (linha "Mineracao") traz tudo isso.
 ]]
 
-local VERSION = 44
+local VERSION = 45
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -219,10 +224,12 @@ local EXP_CODES = { ["NewEventSoon??"] = true, XmasExp = true, UPDATE1 = true }
 
 local DEFAULT_CONFIG = {
     Farm = {
-        Mode = "Auto",      -- "Auto" (missao pelo nivel) | "Current" (a missao que esta na tela) | "Mobs" (so mata) | "Boss" (so o boss escolhido) | "World" (world bosses)
+        Mode = "Auto",      -- "Auto" (missao pelo nivel) | "Current" (a missao que esta na tela) | "Mobs" (so mata) | "Boss" (so o boss escolhido) | "World" (world bosses) | "Mine" (minerios)
         Boss = "",          -- modo "Boss": o nome escolhido na aba Boss
         World = {},         -- modo "World": { ["Elf Leader"] = true ou false } so para quem o jogador marcou ou desmarcou; o resto segue Hunt.useful
         WorldFill = true,   -- modo "World": sem nenhum vivo, faz a missao atual; false = espera no lugar do proximo
+        Ores = {},          -- modo "Mine": { Ruby = true ou false } so para o que o jogador marcou ou desmarcou; o resto segue Mine.rare
+        MineFill = true,    -- modo "Mine": sem minerio marcado a vista, faz a missao atual; false = espera
         Mobs = {},          -- modo "Mobs": { ["Bandit"] = true }
         ExtraMobs = "",     -- nomes extras separados por virgula
         LootChests = false,
@@ -893,8 +900,8 @@ end
 
 local function markDirty() Store.dirty = true end
 
--- Modo que vale para as missoes: o World boss, enquanto nenhum esta vivo, segue a missao atual.
-function State.mode() return CONFIG.Farm.Mode == "World" and "Current" or CONFIG.Farm.Mode end
+-- Modo que vale para as missoes: o World boss e o Minerar, enquanto nao ha o que cacar, seguem a missao atual.
+function State.mode() return (CONFIG.Farm.Mode == "World" or CONFIG.Farm.Mode == "Mine") and "Current" or CONFIG.Farm.Mode end
 
 function Store.place()
     local id = tostring(game.PlaceId)
@@ -908,6 +915,7 @@ function Store.place()
     if type(p.signs) ~= "table" then p.signs = {} end -- placas dos NPCs de missao ja lidas
     if type(p.slow) ~= "table" then p.slow = {} end -- bosses que o painel mostrou demorando a voltar: world bosses
     if type(p.drops) ~= "table" then p.drops = {} end -- nome do painel -> drops que ele lista
+    if type(p.ores) ~= "table" then p.ores = {} end -- lugares de minerio ja vistos: { tipo, x, y, z, segundos que levou para voltar }
     if type(p.back) ~= "table" then p.back = {} end -- segundos que cada boss leva para renascer (p.lastMob e p.lastMax: mob e quantidade da ultima missao comum)
     return p
 end
@@ -928,15 +936,50 @@ end
 ------------------------------------------------------------------------------------------------
 -- Mundo: personagem, mobs e NPCs achados pelo nome
 ------------------------------------------------------------------------------------------------
-local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, boards = {}, ores = {}, born = {}, names = {} }
+local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, boards = {}, ores = {}, gems = {}, homes = {}, born = {}, names = {} }
+
+-- Modo Minerar; as funcoes ficam na parte do ciclo do farm. KINDS: nome do jogo e nome na tela, na ordem da lista. RARE: os que o Pedro pediu, mais o de mana
+-- (Mythic em grimoires-era.wiki/materials, lido em 24/12/2026). PLAIN: os comuns. Os outros seguem a raridade que o jogo da ao item (Mine.rare).
+local WEAK = { __mode = "k" }
+local Mine = { nodes = {}, info = setmetatable({}, WEAK), work = setmetatable({}, WEAK), rest = setmetatable({}, WEAK), kindRest = {}, kindFails = {}, got = {}, total = 0, fails = 0,
+    log = {}, notes = {}, seen = {}, live = setmetatable({}, WEAK), found = {}, readAt = -99, foundAt = -99, roundAt = -math.huge, pressAt = -99, fullAt = -math.huge, noPick = -math.huge, noteAt = -99,
+    REACH = 5, LOOK = 4, BACK = 240, -- studs ate a jazida; segundos em cada jeito de bater; segundos ate olhar um lugar de novo enquanto a volta nao foi medida
+    KINDS = { { "Diamond", "Diamante" }, { "Ruby", "Rubi" }, { "Esmerald", "Esmeralda" }, { "Mana", "Mana" }, { "Gold", "Ouro" }, { "Silver", "Prata" }, { "Iron", "Ferro" }, { "Copper", "Cobre" }, { "Coal", "Carvão" } },
+    RARE = { Diamond = true, Ruby = true, Esmerald = true, Mana = true }, PLAIN = { Coal = true, Copper = true, Iron = true, Silver = true, Stone = true },
+    WORDS = { diamond = "Diamond", diamante = "Diamond", ruby = "Ruby", rubi = "Ruby", rubie = "Ruby", esmerald = "Esmerald", emerald = "Esmerald", esmeralda = "Esmerald", mana = "Mana", gold = "Gold", ouro = "Gold",
+        silver = "Silver", prata = "Silver", iron = "Iron", ferro = "Iron", copper = "Copper", cobre = "Copper", coal = "Coal", carvao = "Coal", stone = "Stone", pedra = "Stone" },
+    NODE = wordSet("ore deposit vein minerio jazida"), HOME = wordSet("ore deposit vein mining mineral mine") }
+
+-- Que minerio um nome cita ("Esmerald Ore" -> "Esmerald"), se ele e nome de jazida e se o tipo e um dos conhecidos.
+function Mine.kindOf(text)
+    local node, kind, rest = false, nil, nil
+    for w in string.gmatch(Logic.key(text), "%S+") do
+        if Mine.NODE[w] then node = true elseif Mine.WORDS[w] then kind = kind or Mine.WORDS[w] else rest = rest or w end
+    end
+    if kind then return kind, node, true end
+    if node and rest and #rest >= 4 then return string.upper(string.sub(rest, 1, 1)) .. string.sub(rest, 2), true, false end
+    return nil, node, false
+end
+function Mine.isHome(name)
+    for w in string.gmatch(Logic.key(name), "%S+") do if Mine.HOME[w] then return true end end
+    return false
+end
+function Mine.isPick(name)
+    local n = Logic.fold(name)
+    return (string.find(n, "pickaxe", 1, true) or string.find(n, "picareta", 1, true)) ~= nil
+end
 
 function World.track(inst)
     if inst:IsA("Humanoid") then World.humanoids[inst] = true
     elseif inst:IsA("ProximityPrompt") then World.prompts[inst] = true
     elseif inst:IsA("ClickDetector") then World.clicks[inst] = true
     elseif inst:IsA("BillboardGui") then World.boards[inst] = true
+    elseif inst:IsA("Folder") then
+        if Mine.isHome(inst.Name) then World.homes[inst] = true end
     elseif inst:IsA("Model") or inst:IsA("BasePart") then
-        if string.find(string.lower(inst.Name), "chest", 1, true) then World.chests[inst] = true end
+        local low = string.lower(inst.Name)
+        if string.find(low, "chest", 1, true) then World.chests[inst] = true end
+        for _, w in ipairs({ "ruby", "diamond", "emerald", "esmerald" }) do if string.find(low, w, 1, true) then World.gems[inst] = true end end
         -- "Iron Deposit" e o nome na wiki; o do objeto nao foi medido. "Ore" com maiuscula e no fim da palavra: "Core" e "Forest" ficam de fora
         if string.find(inst.Name, "Deposit", 1, true) or string.find(inst.Name, "Ore%f[%L]") then World.ores[inst] = true end
     end
@@ -948,6 +991,7 @@ connect(workspace.DescendantAdded, function(inst)
 end)
 connect(workspace.DescendantRemoving, function(inst)
     World.humanoids[inst], World.prompts[inst], World.clicks[inst], World.chests[inst], World.boards[inst], World.ores[inst] = nil, nil, nil, nil, nil, nil
+    World.gems[inst], World.homes[inst] = nil, nil
     World.born[inst], World.names[inst], State.skipMob[inst] = nil, nil, nil
 end)
 
@@ -5283,6 +5327,7 @@ function Combat.armed(slot)
     if not char then return nil end
     local out = char:GetAttribute(NAMES.GrimoireOut)
     local grimoire = out ~= nil and out ~= "" and out ~= false
+    if Mine.held(char) then return false end -- com a picareta na mao nada bate, diga o que disser GrimoireOut
     if slot == "2" then return grimoire end
     return not grimoire and char:FindFirstChildOfClass("Tool") ~= nil
 end
@@ -5294,6 +5339,11 @@ function Combat.draw(char)
     if not SLOT_KEYS[slot] then return end
     local held = Combat.held
     local mine = held.char == char and held.slot == slot
+    local pick = Mine.held(char)
+    if pick and pick:IsA("Tool") then -- guarda a picareta antes: a tecla do slot pode achar que o grimorio ja esta fora
+        char:FindFirstChildOfClass("Humanoid"):UnequipTools()
+        task.wait(0.1)
+    end
     if Combat.armed(slot) then
         Combat.blind = 0
         return
@@ -5302,6 +5352,7 @@ function Combat.draw(char)
     if os.clock() - Combat.hitAt < 20 and mine or Quest.talking or Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then return end
     Combat.presses += 1
     Input.key(SLOT_KEYS[slot])
+    Mine.inHand = nil
     local limit = os.clock() + 1.5
     repeat task.wait(0.1) until Combat.armed(slot) or os.clock() > limit
     if not Combat.armed(slot) then Combat.blind += 1 end
@@ -6198,6 +6249,7 @@ function Hunt.weigh(st, item)
     local real = next(stats) ~= nil
     st.nums = real and stats or loose
     st.other = real and next(loose) and line(loose) or nil
+    st.rarity = info.Rarity
     st.material = info.Type == "Material" or st.has["NonEquippable=true"] == true
     st.slot = info.AccessoryType or info.Type == "Weapon" and "Weapon" or nil
     if not st.slot and next(st.nums) and not st.material then -- so na tabela de roupas, que nao diz o espaco: vale a ultima palavra do nome (Logic.key tira o plural)
@@ -6221,6 +6273,7 @@ function Hunt.bag()
             for _, f in ipairs({ "Item", "Name", "ItemName", "Id", "DisplayName" }) do it.name = it.name or type(v[f]) == "string" and v[f] ~= "" and v[f] or nil end
             for f, x in pairs(v) do
                 local field = tostring(f)
+                if f == "HotbarSlot" then it.slot = tonumber(x) end
                 if f == "Amount" then it.n = x
                 elseif string.find(string.lower(field), "equip", 1, true) and x ~= false and x ~= "" and x ~= 0 then it.on, it.flag = true, field .. "=" .. tostring(x)
                 elseif x ~= it.name and x ~= false and x ~= "" then table.insert(it.more, field .. "=" .. (type(x) == "table" and Logic.dump(x, 2, 60) or string.sub(tostring(x), 1, 40))) end
@@ -7092,8 +7145,7 @@ end
 function Track.pickaxe(char)
     for _, box in ipairs({ char, LocalPlayer:FindFirstChildOfClass("Backpack") }) do
         for _, t in ipairs(box:GetChildren()) do
-            local name = t:IsA("Tool") and Logic.fold(t.Name) or ""
-            if string.find(name, "pickaxe", 1, true) or string.find(name, "picareta", 1, true) then return t end
+            if t:IsA("Tool") and Mine.isPick(t.Name) then return t end
         end
     end
     return nil
@@ -7496,7 +7548,7 @@ function Park.tick()
     local now = os.clock()
     local dt = math.min(now - (Park.at or now), 5)
     Park.at = now
-    local t = State.farming and not State.dungeon and not State.world and Park.enabled() and Park.subject() or nil
+    local t = State.farming and not State.dungeon and not State.world and not State.mining and Park.enabled() and Park.subject() or nil
     if not t or t.kind == "level" then
         if t or not State.farming then Park.watch = nil end
         return -- painel escondido por uma conversa ou cena
@@ -8748,6 +8800,611 @@ function Dungeon.toggle()
     Farm.set(true)
 end
 
+------------------------------------------------------------------------------------------------
+-- Minerar: vai na jazida marcada mais perto, bate com a picareta ate ela quebrar e segue para a proxima. Os nomes, a lista de tipos e o que foi medido
+-- ficam junto de World.track e no topo do arquivo.
+------------------------------------------------------------------------------------------------
+function Mine.label(kind)
+    for _, k in ipairs(Mine.KINDS) do if k[1] == kind then return k[2] end end
+    return kind
+end
+
+-- Vem marcado sem o jogador tocar? Os que ele pediu, e o que o jogo chama de Rare para cima; sem a raridade lida, tudo que nao e dos comuns.
+function Mine.rare(kind)
+    if Mine.RARE[kind] or Mine.PLAIN[kind] then return Mine.RARE[kind] == true end
+    local st = Hunt.stats[Logic.key(kind .. " Ore")] or Hunt.stats[Logic.key(kind)]
+    return not (st and st.rarity and (st.rarity == "Common" or st.rarity == "Uncommon"))
+end
+function Mine.on(kind)
+    local own = CONFIG.Farm.Ores[kind]
+    if own ~= nil then return own end
+    return Mine.rare(kind)
+end
+function Mine.toggle(kind)
+    CONFIG.Farm.Ores[kind] = not Mine.on(kind)
+    Mine.kindRest[kind], Mine.kindFails[kind] = nil, nil
+    markDirty()
+end
+
+-- Vida da jazida, de onde o jogo mostrar: Humanoid, atributo, valor solto ou a placa ("70/110"). nil: nao achei.
+function Mine.hp(inst)
+    for k, v in pairs(inst:GetAttributes()) do
+        local n = type(v) == "number" and string.lower(k)
+        if n == "health" or n == "hp" or n == "currenthealth" or n == "hitsleft" or n == "durability" then return v end
+    end
+    for _, d in ipairs(inst:GetDescendants()) do
+        if d:IsA("Humanoid") then return d.Health, d.MaxHealth end
+        local n = d:IsA("ValueBase") and string.lower(d.Name)
+        if (n == "health" or n == "hp") and tonumber(d.Value) then return tonumber(d.Value) end
+        if d:IsA("TextLabel") then
+            local cur, max = Logic.vital(d.Text)
+            if cur then return cur, max end
+        end
+    end
+    return nil
+end
+
+-- Prompt da propria jazida; o de comprar ("Iron Ore" numa banca) nao conta.
+function Mine.prompt(inst)
+    for _, d in ipairs(inst:GetDescendants()) do if d:IsA("ProximityPrompt") and not World.isTrade(d) then return d end end
+    return nil
+end
+
+-- Ainda da para bater nela? Jazida quebrada pode sumir do mapa, ficar invisivel, zerar a vida ou so mudar um atributo.
+function Mine.alive(inst)
+    if not inst:IsDescendantOf(workspace) then return false end
+    local hp = Mine.hp(inst)
+    if hp and hp <= 0 then return false end
+    for k, v in pairs(inst:GetAttributes()) do
+        local n = string.lower(k)
+        if v == true and (n == "mined" or n == "depleted" or n == "broken" or n == "destroyed" or n == "respawning" or n == "empty") then return false end
+        if v == false and (n == "active" or n == "available" or n == "alive" or n == "canmine") then return false end
+    end
+    if inst:IsA("BasePart") and inst.Transparency < 1 then return true end
+    for _, d in ipairs(inst:GetDescendants()) do if d:IsA("BasePart") and d.Transparency < 1 then return true end end
+    return false
+end
+
+-- O que diz que um objeto e jazida, alem do nome. nil: nada.
+function Mine.why(inst)
+    if Mine.hp(inst) then return "vida" end
+    local ok, tags = pcall(function() return CollectionService:GetTags(inst) end)
+    for _, t in ipairs(ok and type(tags) == "table" and tags or {}) do if Mine.isHome(t) then return "tag " .. t end end
+    local p = inst.Parent
+    while p and p ~= workspace do
+        if World.homes[p] then return "pasta " .. p.Name end
+        p = p.Parent
+    end
+    return Mine.prompt(inst) and "prompt" or nil
+end
+
+-- Le um candidato uma vez a cada 10 a 15 segundos: que minerio e, e se e jazida (ok). hint: o tipo, quando quem diz e a pasta, a tag ou a placa.
+function Mine.look(inst, hint)
+    local c = Mine.info[inst]
+    if c and os.clock() < c.till and (c.kind or not hint) then return c end
+    local kind, node, known = Mine.kindOf(inst.Name)
+    for k, v in pairs(kind and {} or inst:GetAttributes()) do -- OreType = "Ruby"
+        if type(v) == "string" and not kind and (Mine.isHome(k) or Mine.WORDS[Logic.key(v)]) then kind, known = Mine.WORDS[Logic.key(v)] or Mine.kindOf(v), Mine.WORDS[Logic.key(v)] ~= nil end
+    end
+    if not kind and hint then kind, known, node = hint, Mine.label(hint) ~= hint or Mine.WORDS[string.lower(hint)] ~= nil, true end
+    local banned, p = false, inst
+    while p and p ~= workspace do -- na mao ou na roupa de alguem, e as coisas dos NPCs
+        banned = banned or p:IsA("Tool") or p:IsA("Accessory") or p ~= inst and p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") ~= nil or p.Name == NAMES.Mobs
+        p = p.Parent
+    end
+    for _, d in ipairs(kind and not banned and inst:GetDescendants() or {}) do banned = banned or d:IsA("ProximityPrompt") and World.isTrade(d) end
+    local why = kind and not banned and Mine.why(inst) or nil
+    c = { kind = kind, why = why, ok = kind ~= nil and not banned and (node and known or why ~= nil) and (node or known), till = os.clock() + 10 + math.random() * 5 }
+    Mine.info[inst] = c
+    return c
+end
+
+-- O que pode ser jazida sem o nome dizer: o que esta em pasta de minerio, com tag de minerio ou debaixo de uma placa "Ruby Deposit".
+function Mine.gather()
+    local found = {}
+    local function add(inst, kind) if inst:IsA("Model") or inst:IsA("BasePart") then found[inst] = kind or found[inst] or false end end
+    for home in pairs(World.homes) do
+        local own = Mine.kindOf(home.Name)
+        for _, c in ipairs(home:GetChildren()) do
+            if c:IsA("Folder") then for _, x in ipairs(c:GetChildren()) do add(x, Mine.kindOf(c.Name) or own) end else add(c, own) end
+        end
+    end
+    local ok, tags = pcall(function() return CollectionService:GetAllTags() end)
+    for _, t in ipairs(ok and type(tags) == "table" and tags or {}) do
+        if Mine.isHome(t) then for _, inst in ipairs(CollectionService:GetTagged(t)) do add(inst, (Mine.kindOf(t))) end end
+    end
+    for board in pairs(World.boards) do
+        local on = board.Adornee or board.Parent
+        if on and on:IsA("Attachment") then on = on.Parent end
+        for _, l in ipairs(on and board:GetDescendants() or {}) do
+            if l:IsA("TextLabel") and #l.Text < 40 then
+                local kind, node = Mine.kindOf(l.Text)
+                if kind and node and (string.find(Logic.key(l.Text), "deposit", 1, true) or Mine.hp(on)) then add(on, kind) end -- "Ruby Ore" sozinho pode ser a placa de uma banca
+            end
+        end
+    end
+    Mine.found, Mine.foundAt = found, os.clock()
+end
+
+-- Lugar guardado daquele minerio (a ate 12 studs); add: guarda se for novo.
+function Mine.spot(kind, pos, add)
+    local list = Store.place().ores
+    for _, s in ipairs(list) do
+        if s[1] == kind and math.abs(s[2] - pos.X) < 12 and math.abs(s[3] - pos.Y) < 12 and math.abs(s[4] - pos.Z) < 12 then return s end
+    end
+    if not add or #list >= 200 then return nil end
+    local s = { kind, math.floor(pos.X + 0.5), math.floor(pos.Y + 0.5), math.floor(pos.Z + 0.5) }
+    table.insert(list, s)
+    markDirty()
+    return s
+end
+function Mine.state(s)
+    local r = Mine.live[s]
+    if not r then r = { miss = 0 }; Mine.live[s] = r end
+    return r
+end
+
+-- Atualiza as jazidas do mapa, os lugares conhecidos e a lista da tela.
+function Mine.read()
+    local now = os.clock()
+    Mine.readAt = now
+    if now - Mine.foundAt > 6 then Mine.gather() end
+    local nodes, done, count = {}, {}, {}
+    local function offer(inst, hint)
+        local top, p = inst, inst.Parent
+        while p and p ~= workspace do -- a peca "Ruby" dentro do Model "Ruby Deposit" e a mesma jazida
+            if p:IsA("Model") and (World.ores[p] or World.gems[p] or Mine.found[p] ~= nil) then top = p end
+            p = p.Parent
+        end
+        if done[top] then return end
+        done[top] = true
+        local c = Mine.look(top, hint or nil)
+        local pos = c.ok and World.partPos(top)
+        if pos then table.insert(nodes, { inst = top, kind = c.kind, why = c.why, pos = pos, up = Mine.alive(top) }) end
+    end
+    for inst, kind in pairs(Mine.found) do if inst.Parent then offer(inst, kind) end end
+    for inst in pairs(World.ores) do offer(inst) end
+    for inst in pairs(World.gems) do offer(inst) end
+    Mine.nodes = nodes
+    local up, _, _, root = {}, World.character()
+    for _, n in ipairs(nodes) do
+        local s = Mine.spot(n.kind, n.pos, Mine.on(n.kind))
+        if n.up then count[n.kind] = (count[n.kind] or 0) + 1 end
+        if s and n.up then up[s] = true end
+    end
+    local known = {}
+    for _, s in ipairs(Store.place().ores) do
+        local r = Mine.state(s)
+        known[s[1]] = (known[s[1]] or 0) + 1
+        if up[s] then
+            if r.goneAt and r.near then -- voltou na frente do hub: mede quanto demora
+                local back = math.floor(now - r.goneAt)
+                if back >= 5 and (not s[5] or back < s[5]) then s[5] = back; markDirty() end
+            end
+            r.up, r.goneAt, r.miss = true, nil, 0
+        elseif r.up then
+            r.up, r.goneAt = false, now
+            r.near = root ~= nil and (Vector3.new(s[2], s[3], s[4]) - root.Position).Magnitude < 150
+        elseif r.near and root and (Vector3.new(s[2], s[3], s[4]) - root.Position).Magnitude > 150 then
+            r.near = false -- saiu de perto: a volta pode acontecer sem ele ver
+        end
+    end
+    local rows, listed = {}, {}
+    local function row(kind)
+        if listed[kind] then return end
+        listed[kind] = true
+        table.insert(rows, { kind = kind, up = count[kind] or 0, known = known[kind] or 0 })
+    end
+    for _, k in ipairs(Mine.KINDS) do row(k[1]) end
+    for kind in pairs(count) do row(kind) end
+    Mine.rows = rows
+end
+
+function Mine.pick(root)
+    local now, best, bestD = os.clock(), nil, nil
+    for _, n in ipairs(Mine.nodes) do
+        if n.up and Mine.on(n.kind) and (Mine.rest[n.inst] or 0) <= now and (Mine.kindRest[n.kind] or 0) <= now and n.inst.Parent then
+            local d = (n.pos - root.Position).Magnitude
+            if not best or d < bestD then best, bestD = n, d end
+        end
+    end
+    return best
+end
+
+-- Sinal de que o jogador tem picareta: a Tool, um item da mochila ou um atributo que cita uma.
+function Mine.owned(char)
+    local tool = char and Track.pickaxe(char)
+    if tool then return "Tool " .. tool.Name end
+    for _, it in ipairs(Hunt.bag() or {}) do if Mine.isPick(it.name) then return ("mochila: %s, slot %s%s"):format(it.name, tostring(it.slot), it.flag and ", " .. it.flag or "") end end
+    for k, v in pairs(LocalPlayer:GetAttributes()) do
+        if v ~= "" and v ~= false and v ~= 0 and (Mine.isPick(k) or type(v) == "string" and Mine.isPick(v)) then return ("atributo %s=%s"):format(k, string.sub(tostring(v), 1, 60)) end
+    end
+    return nil
+end
+-- Picareta na mao: a Tool, ou o objeto que apareceu quando o hub apertou a tecla dela. Um modelo com esse nome que ja estava no corpo pode ser so enfeite.
+function Mine.held(char)
+    for _, c in ipairs(char:GetChildren()) do if c:IsA("Tool") and Mine.isPick(c.Name) then return c end end
+    return Mine.inHand and Mine.inHand.Parent == char and Mine.inHand or nil
+end
+
+-- Teclas da barra que podem ser a da picareta: o slot que a mochila diz; sem ele, os numeros sem nenhum item em cima, para nunca gastar uma pocao.
+Mine.KEYS = { "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine" }
+function Mine.digits()
+    local taken, out = { [1] = true, [2] = true }, {} -- 1 e a arma, 2 o grimorio (MEDIDO)
+    for _, it in ipairs(Hunt.bag() or {}) do
+        if it.slot and Mine.isPick(it.name) then return { it.slot } end
+        if it.slot then taken[it.slot] = true end
+    end
+    if Mine.digit and not taken[Mine.digit] then return { Mine.digit } end
+    if Hunt.bag() then for d = 3, #Mine.KEYS do if not taken[d] then table.insert(out, d) end end end
+    return out
+end
+
+-- Picareta na mao. A tecla da barra tambem guarda, entao ela nao se repete logo.
+function Mine.wield(char, hum)
+    local tool = Track.pickaxe(char)
+    if tool then
+        if tool.Parent ~= char then hum:EquipTool(tool); task.wait(0.15) end
+        Combat.held = {}
+        return tool
+    end
+    local held = Mine.held(char)
+    if held or os.clock() - Mine.pressAt < 8 or not Mine.owned(char) then return held end
+    local before = {}
+    for _, c in ipairs(char:GetChildren()) do before[c] = true end
+    for _, d in ipairs(Mine.digits()) do
+        if Mine.KEYS[d] then
+            Input.key(Mine.KEYS[d])
+            local limit = os.clock() + 1
+            repeat
+                task.wait(0.1)
+                for _, c in ipairs(char:GetChildren()) do if not before[c] and Mine.isPick(c.Name) then Mine.inHand = c end end
+                held = Mine.held(char)
+            until held or os.clock() > limit
+            Combat.held = {}
+            if held then Mine.digit = d; return held end
+        end
+    end
+    Mine.pressAt = os.clock() -- apertou e nao viu a picareta: ela pode estar na mao com outro nome
+    return nil
+end
+
+-- Jeitos de bater, um por vez; o que ja funcionou vem primeiro. Nenhum foi medido.
+function Mine.ways(inst, tool)
+    local list, prompt, click = {}, Mine.prompt(inst), nil
+    for _, d in ipairs(inst:GetDescendants()) do if d:IsA("ClickDetector") then click = d end end
+    if prompt then table.insert(list, "prompt") end
+    if tool and tool:IsA("Tool") then table.insert(list, "ferramenta") end
+    if Combat.remote() then table.insert(list, "ataque") end
+    if click and type(fireclickdetector) == "function" then table.insert(list, "detector") end
+    if Input.mouseOk() then table.insert(list, "clique") end
+    local at = Mine.way and table.find(list, Mine.way)
+    if at then table.insert(list, 1, table.remove(list, at)) end
+    return list, prompt, click
+end
+
+-- O que muda quando um golpe pega: vida da jazida, contagem e XP de mineracao do jogador, e quantos daquele minerio ha na mochila.
+function Mine.mark(inst, kind)
+    local n = 0
+    for _, it in ipairs(Hunt.bag() or {}) do
+        local k, node = Mine.kindOf(it.name)
+        if k == kind and (node or Mine.WORDS[Logic.key(it.name)] or string.find(it.name, "Gem", 1, true)) then n += tonumber(it.n) or 1 end
+    end
+    return { hp = (Mine.hp(inst)), mined = tonumber(LocalPlayer:GetAttribute("MiningOresMined")) or 0, xp = tonumber(LocalPlayer:GetAttribute("MiningExp")) or 0, bag = n }
+end
+function Mine.moved(a, b)
+    if b.mined > a.mined then return "contagem", true end
+    if b.bag > a.bag then return "mochila", true end
+    if a.hp and b.hp and b.hp < a.hp then return "vida", false end
+    if b.xp ~= a.xp then return "xp", true end
+    return nil
+end
+
+-- Avisos do jogo que explicam por que nao minera, para a tela e para o relatorio.
+function Mine.watch()
+    if os.clock() - Mine.noteAt < 0.8 then return nil end
+    Mine.noteAt = os.clock()
+    local need
+    for _, t in ipairs(Screen.scan().texts) do
+        local text = Logic.fold(t.Text)
+        if #text > 5 and #text < 120 then
+            local pick = Mine.isPick(text)
+            local full = (string.find(text, "full", 1, true) or string.find(text, "chei", 1, true)) and (string.find(text, "bag", 1, true) or string.find(text, "inventory", 1, true) or string.find(text, "bolsa", 1, true) or string.find(text, "mochila", 1, true))
+            if (pick or full or string.find(text, "mining", 1, true) or string.find(text, "minera", 1, true)) and Screen.onScreen(t) then
+                if full then Mine.fullAt = os.clock() end
+                for _, w in ipairs(pick and { "need", "require", "better", "stronger", "precisa", "melhor", "fraca", "weak" } or {}) do if string.find(text, w, 1, true) then need = t.Text end end
+                local line = ("'%s' em %s"):format(string.gsub(t.Text, "%d+", "N"), Screen.path(t))
+                if not Mine.seen[line] and #Mine.notes < 12 then Mine.seen[line] = true; table.insert(Mine.notes, line) end
+            end
+        end
+    end
+    return need
+end
+
+function Mine.write(line)
+    table.insert(Mine.log, line)
+    if #Mine.log > 12 then table.remove(Mine.log, 1) end
+end
+
+-- Vai ate a jazida e bate ate ela quebrar. Apanhou: larga, revida e volta nela (Farm.step).
+function Mine.dig(n, on)
+    local inst, kind, name = n.inst, n.kind, Mine.label(n.kind)
+    local function alive() return on() and Mine.on(kind) and Mine.alive(inst) end
+    local _, _, root = World.character()
+    State.hint = nil
+    local w = Mine.work[inst] or { at = os.clock(), i = 1, swings = 0, tried = {} }
+    Mine.work[inst] = w
+    if (n.pos - root.Position).Magnitude > Mine.REACH + 1 then
+        State.status = "Indo até o minério: " .. name
+        if not Move.to(n.pos, Mine.REACH, alive) then
+            if alive() and World.character() then
+                Mine.rest[inst] = os.clock() + 60
+                Mine.write(name .. ": nao consegui chegar")
+            end
+            return
+        end
+    end
+    local char, hum = World.character()
+    if not char then return end
+    State.status = "Minerando " .. name
+    local tool = Mine.wield(char, hum)
+    local ways, prompt, click = Mine.ways(inst, tool)
+    local before, lastAt, began, need = Mine.mark(inst, kind), os.clock(), os.clock(), nil
+    local function finish(how, rest)
+        Move.stop()
+        local s = Mine.spot(kind, n.pos, true)
+        if how then
+            Mine.total += 1
+            Mine.got[kind] = (Mine.got[kind] or 0) + 1
+            Mine.fails, Mine.kindFails[kind], Mine.noPick = 0, nil, -math.huge
+            if s then local r = Mine.state(s); r.up, r.goneAt, r.near = false, os.clock(), true end
+        end
+        Mine.rest[inst] = os.clock() + rest
+        Mine.work[inst] = nil
+        n.up = false
+        Mine.write(("%s em %d, %d, %d: %s | %d golpes em %d s | jeito %s | %s"):format(name, n.pos.X, n.pos.Y, n.pos.Z, how or "nao quebrou", w.swings, os.clock() - w.at,
+            w.proof and Mine.way or table.concat(w.tried, ", "), w.proof and "mudou: " .. w.proof or "nada mudou"))
+    end
+    while true do
+        if not on() or not Mine.on(kind) then Move.stop(); return end
+        local now, body, r = World.character()
+        if not now or now ~= char then return end
+        if not Mine.alive(inst) then
+            if w.proof or w.swings >= 2 then finish("quebrou", 5) else Mine.work[inst], n.up = nil, false end -- sumiu sem golpe dele: outro jogador, ou saiu de perto
+            return
+        end
+        if Foe.due() then return end
+        if Mine.fullAt > began then Move.stop(); return end
+        local way = ways[(w.i - 1) % math.max(#ways, 1) + 1]
+        if way and not table.find(w.tried, way) then table.insert(w.tried, way) end
+        if tool and tool:IsA("Tool") and tool.Parent ~= now and tool.Parent then body:EquipTool(tool) end
+        if (n.pos - r.Position).Magnitude > 1 then r.CFrame = CFrame.lookAt(r.Position, n.pos) end
+        Move.stay()
+        w.swings += 1
+        if way == "ferramenta" then tool:Activate()
+        elseif way == "ataque" then Combat.remote():FireServer()
+        elseif way == "prompt" then Input.start(prompt, w.swings)
+        elseif way == "detector" then fireclickdetector(click)
+        elseif way == "clique" then Input.click(n.pos, true) end
+        task.wait(0.35)
+        need = Mine.watch() or need
+        local after = Mine.mark(inst, kind)
+        local proof, gain = Mine.moved(before, after)
+        if proof then
+            before, lastAt, w.proof, w.gain, Mine.way = after, os.clock(), proof, w.gain or gain, way
+        elseif os.clock() - lastAt > Mine.LOOK then
+            if w.gain then finish("deu minerio", Mine.BACK / 2); return end -- ela continua no mapa, mas parou de render
+            w.i, lastAt = w.i + 1, os.clock()
+            if w.i == #ways + 1 then Move.to(n.pos, 2, alive) end -- segunda volta, colado nela
+            if w.i > 2 * #ways then
+                if w.proof then finish(nil, 120); return end
+                finish(nil, 600)
+                Mine.fails += 1
+                Mine.kindFails[kind] = (Mine.kindFails[kind] or 0) + 1
+                if need or Mine.kindFails[kind] >= 3 and not Mine.got[kind] then Mine.kindRest[kind] = os.clock() + 900 end
+                if need then Mine.said = "O jogo avisou: " .. string.sub(need, 1, 100) end
+                if not Mine.owned(char) then Mine.noPick = os.clock() end
+                return
+            end
+        end
+    end
+end
+
+function Mine.streaming()
+    local ok, stream = pcall(function() return workspace.StreamingEnabled end)
+    return not (ok and stream == false)
+end
+
+-- Lugar conhecido que ja pode ter voltado. So faz falta quando o jogo carrega o mapa aos pedacos; cada visita sem nada dobra a espera, ate 30 minutos.
+function Mine.due(root)
+    if not Mine.streaming() then return nil end
+    local now, best, bestD = os.clock(), nil, nil
+    for _, s in ipairs(Store.place().ores) do
+        local r = Mine.state(s)
+        if Mine.on(s[1]) and not r.up and (Mine.kindRest[s[1]] or 0) <= now and now - math.max(r.goneAt or -math.huge, r.lookedAt or -math.huge) >= math.min((s[5] or Mine.BACK) * 2 ^ r.miss, 1800) then
+            local d = (Vector3.new(s[2], s[3], s[4]) - root.Position).Magnitude
+            if not best or d < bestD then best, bestD = s, d end
+        end
+    end
+    return best
+end
+
+-- Vai olhar um lugar; larga na hora em que aparece uma jazida marcada. Devolve se chegou a olhar.
+function Mine.visit(pos, on)
+    local function empty()
+        local _, _, root = World.character()
+        return on() and root ~= nil and Mine.pick(root) == nil
+    end
+    local there = Move.to(pos + Vector3.new(0, 15, 0), 20, empty)
+    local limit = os.clock() + 2.5
+    while there and empty() and not Foe.due() and os.clock() < limit do Move.stay(); task.wait(0.2) end
+    return empty()
+end
+
+-- Nenhum lugar de minerio marcado conhecido ainda: uma volta pelos lugares do mapa que o hub ja conhece, ate ver o primeiro. No maximo uma a cada 30 minutos.
+function Mine.tour(root, on)
+    if not Mine.streaming() then return false end
+    for _, s in ipairs(Store.place().ores) do if Mine.on(s[1]) then return false end end
+    local t = Mine.round
+    if not t then
+        if os.clock() - Mine.roundAt < 1800 then return false end
+        t = { left = {} }
+        local p = Store.place()
+        for _, kind in ipairs({ "givers", "mobs" }) do
+            for name in pairs(p[kind]) do
+                local pos, far = Store.position(kind, name), true
+                for _, o in ipairs(t.left) do far = far and (o - (pos or o)).Magnitude > 400 end
+                if pos and far and math.abs(pos.Y - root.Position.Y) < 2500 then table.insert(t.left, pos) end -- a Mana Dungeon fica la em cima
+            end
+        end
+        t.total = #t.left
+        Mine.round = t
+    end
+    local best, bestD
+    for i, pos in ipairs(t.left) do
+        local d = (pos - root.Position).Magnitude
+        if not best or d < bestD then best, bestD = i, d end
+    end
+    if not best then
+        Mine.round, Mine.roundAt = nil, os.clock()
+        return false
+    end
+    State.status, State.hint = ("Procurando minério raro: lugar %d de %d"):format(t.total - #t.left + 1, t.total), nil
+    Mine.visit(t.left[best], on)
+    if on() then table.remove(t.left, best) end
+    return true
+end
+
+-- Por que nao da para minerar agora; nil se da.
+function Mine.blocked()
+    if os.clock() - Mine.fullAt < 300 then return "Mochila cheia. Venda ou use itens para eu voltar a minerar." end
+    if os.clock() - Mine.noPick < 300 and not Mine.owned((World.character())) then return "Não achei picareta com você. Compre no Item Seller de Hayvale e equipe em Bolsa > Pickaxe." end
+    for _, r in ipairs(Mine.rows or {}) do if Mine.on(r.kind) then return nil end end
+    return "Nenhum minério marcado. Marque na aba Minerar."
+end
+
+-- Uma volta do modo. false: nada para minerar agora, e o farm segue com a missao.
+function Mine.step(root)
+    if CONFIG.Farm.Mode ~= "Mine" then State.mining = nil; return false end
+    if os.clock() - Mine.readAt > 1 then Mine.read() end
+    local function on() return Farm.alive() and CONFIG.Farm.Mode == "Mine" end
+    local why = Mine.blocked()
+    if why and why ~= Mine.told then notify(why) end
+    Mine.told = why
+    if not why then
+        local n = Mine.pick(root)
+        if n then
+            State.mining = n.kind
+            Mine.dig(n, on)
+            return true
+        end
+        local s = Mine.due(root)
+        if s then
+            State.mining, State.hint = s[1], nil
+            State.status = "Indo ver se voltou: " .. Mine.label(s[1])
+            if Mine.visit(Vector3.new(s[2], s[3], s[4]), on) then local r = Mine.state(s); r.lookedAt, r.miss = os.clock(), math.min(r.miss + 1, 6) end
+            return true
+        end
+        State.mining = "procura"
+        if Mine.tour(root, on) then return true end
+    end
+    State.mining = nil
+    if CONFIG.Farm.MineFill then return false end
+    State.status, State.hint = why and "Sem poder minerar" or "Esperando minério raro", why
+    if not Farm.fightBack(root) then Move.stay(); Farm.wait(0.5) end
+    return true
+end
+
+-- Uma linha para a tela.
+function Mine.line()
+    local why = Mine.blocked()
+    if why then return why end
+    local up, known = {}, 0
+    for _, r in ipairs(Mine.rows or {}) do
+        if Mine.on(r.kind) then
+            if r.up > 0 then table.insert(up, Mine.label(r.kind) .. (r.up > 1 and " ×" .. r.up or "")) end
+            known += r.known
+        end
+    end
+    if Mine.fails >= 3 and Mine.total == 0 then return "Cheguei no minério e ele não quebra. " .. (Mine.said or "Em Extras, aperte Gravar minha mineração, minere um na mão e cole no chat.") end
+    if #up > 0 then return "À vista: " .. table.concat(up, ", ") end
+    return known > 0 and ("Nenhum à vista agora. Lugares que já conheço: %d"):format(known) or "Ainda não vi nenhum dos marcados."
+end
+
+-- Para o relatorio: o que falta medir da mineracao.
+function Mine.report(add)
+    Mine.foundAt = -99
+    Mine.read()
+    local char, _, root = World.character()
+    local got, attrs = {}, {}
+    for kind, n in pairs(Mine.got) do table.insert(got, kind .. " x" .. n) end
+    for k, v in pairs(LocalPlayer:GetAttributes()) do
+        if (string.find(k, "Mining", 1, true) or Mine.isPick(k)) and v ~= 0 and v ~= false and v ~= "" then table.insert(attrs, k .. "=" .. string.sub(tostring(v), 1, 50)) end
+    end
+    table.sort(got)
+    table.sort(attrs)
+    add("Mineracao: %s | %s | quebrou %d%s | jeito que pegou: %s | StreamingEnabled %s", CONFIG.Farm.Mode == "Mine" and "ligada" or "desligada", Mine.line(), Mine.total,
+        #got > 0 and " (" .. table.concat(got, ", ") .. ")" or "", Mine.way or "nenhum ainda", tostring(select(2, pcall(function() return workspace.StreamingEnabled end))))
+    add("  picareta: %s | na mao: %s%s | atributos: %s", Mine.owned(char) or "NAO achei", char and Mine.held(char) and Mine.held(char).Name or "nao", Mine.digit and " | tecla " .. Mine.digit or "",
+        #attrs > 0 and table.concat(attrs, " ") or "nenhum")
+    for _, line in ipairs(Mine.log) do add("  jazida: %s", line) end
+    for _, line in ipairs(Mine.notes) do add("  aviso na tela: %s", line) end
+    local function describe(inst, kind, tail)
+        local list, kids = {}, {}
+        for k, v in pairs(inst:GetAttributes()) do table.insert(list, k .. "=" .. string.sub(tostring(v), 1, 30)) end
+        for _, c in ipairs(inst:GetChildren()) do if #kids < 6 then table.insert(kids, c.ClassName .. " " .. c.Name) end end
+        table.sort(list)
+        local ok, tags = pcall(function() return CollectionService:GetTags(inst) end)
+        local pos = World.partPos(inst)
+        return ("%s | %s %s | %s st | vida %s | tags %s | atributos %s | filhos %s%s"):format(tostring(kind), inst.ClassName, inst:GetFullName(), pos and root and ("%d"):format((pos - root.Position).Magnitude) or "?",
+            tostring((Mine.hp(inst))), ok and type(tags) == "table" and table.concat(tags, ",") or "?", string.sub(table.concat(list, " "), 1, 140), string.sub(table.concat(kids, ", "), 1, 120), tail or "")
+    end
+    local nodes, shown, per = table.clone(Mine.nodes), 0, {}
+    if root then table.sort(nodes, function(a, b) return (a.pos - root.Position).Magnitude < (b.pos - root.Position).Magnitude end) end
+    for _, n in ipairs(nodes) do
+        per[n.kind] = (per[n.kind] or 0) + 1
+        if per[n.kind] <= 2 and shown < 14 then
+            shown += 1
+            add("  %s%s", Mine.on(n.kind) and "[x] " or "[ ] ", describe(n.inst, n.kind, " | " .. (n.up and "inteira" or "quebrada") .. (n.why and " | " .. n.why or "")))
+        end
+    end
+    local doubt, told = 0, {}
+    for _, set in ipairs({ World.ores, World.gems, Mine.found }) do
+        for inst in pairs(set) do
+            local c = Mine.info[inst]
+            if c and not c.ok and not told[inst] and doubt < 8 and inst.Parent and not inst:IsDescendantOf(LocalPlayer.Character or inst) then
+                doubt, told[inst] = doubt + 1, true
+                add("  duvida: %s", describe(inst, c.kind))
+            end
+        end
+    end
+    local places = {}
+    for _, s in ipairs(Store.place().ores) do if #places < 20 then table.insert(places, ("%s %d, %d, %d%s"):format(s[1], s[2], s[3], s[4], s[5] and " volta em " .. s[5] .. " s" or "")) end end
+    if #places > 0 then add("  lugares: %s", table.concat(places, " ; ")) end
+    if #nodes == 0 then -- nada reconhecido: o que ha no mapa, para achar o nome certo
+        local tops, tags = {}, {}
+        for _, c in ipairs(workspace:GetChildren()) do if (c:IsA("Folder") or c:IsA("Model")) and not c:FindFirstChildOfClass("Humanoid") and #tops < 40 then table.insert(tops, c.Name) end end
+        local ok, all = pcall(function() return CollectionService:GetAllTags() end)
+        for _, t in ipairs(ok and type(all) == "table" and all or {}) do if #tags < 40 then table.insert(tags, t) end end
+        add("  nenhuma jazida reconhecida | pastas do mapa: %s | tags: %s", table.concat(tops, ", "), #tags > 0 and table.concat(tags, ", ") or "nao li")
+    end
+    local remotes, tables, loaded = {}, {}, {}
+    local ok, list = pcall(function() return getloadedmodules() end)
+    for _, m in ipairs(ok and type(list) == "table" and list or {}) do loaded[m] = true end
+    for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+        local hit = Mine.isHome(d.Name) or Mine.isPick(d.Name)
+        if hit and (d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("ModuleScript")) and #remotes < 25 then
+            table.insert(remotes, d.ClassName .. " " .. (string.gsub(d:GetFullName(), "^ReplicatedStorage%.", "")))
+            if d:IsA("ModuleScript") and loaded[d] and #tables < 3 then
+                local good, value = pcall(require, d)
+                if good and type(value) == "table" then table.insert(tables, d.Name .. " = " .. Logic.dump(value, 4, 700)) end
+            end
+        end
+    end
+    add("  pedidos e modulos: %s", #remotes > 0 and table.concat(remotes, " ; ") or "nenhum com nome de minerio")
+    for _, t in ipairs(tables) do add("  tabela %s", t) end
+end
+
 function Farm.step()
     if CONFIG.Safety.StopAfterMin > 0 and os.clock() - State.farmStart > CONFIG.Safety.StopAfterMin * 60 then
         Farm.set(false)
@@ -8766,6 +9423,7 @@ function Farm.step()
     if Dungeon.step(root) then return end
     if not Combat.lowHealth(hum) and Farm.bossChest(root) then return end
     if Hunt.step(root) then return end
+    if Mine.step(root) then return end
     local q = State.quest
     if q and not q.done then -- a missao de NPC em andamento, para saber quando ela ficou para tras
         local a = Quest.inActive(q.mob)
@@ -9711,6 +10369,7 @@ function Farm.report()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
     add("Nivel: %s (%s) | modo %s | voo %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
+    if CONFIG.Farm.Mode == "Mine" then Mine.report(add) end -- a copia corta o fim: no modo Minerar, ele vem antes dos itens
     table.insert(out, "Seus itens:")
     local ok, bag = pcall(Farm.bag)
     for _, line in ipairs(ok and bag or { "  erro ao ler: " .. tostring(bag) }) do table.insert(out, line) end
@@ -9762,6 +10421,7 @@ function Farm.report()
             #r.items > 0 and r.from or "nao lidos", string.sub(table.concat(items, ", "), 1, 600))
     end
     for _, line in ipairs(Hunt.log) do add("  luta: %s", line) end
+    if CONFIG.Farm.Mode ~= "Mine" then Mine.report(add) end
     add("Mortes: %d | na posicao atual perde %s da vida por minuto%s", Combat.deaths, sc and (sc.near or 0) > 1 and ("%d%%"):format(Combat.hurt(sc) * 6000) or "?",
         Combat.guard and " | medindo posicoes onde apanhe menos" or "")
     for _, line in ipairs(Combat.deathLog) do add("  morreu: %s", line) end
@@ -10343,12 +11003,14 @@ function UI.build()
     UI.controls.Start = startBtn
 
     local what = card(home, "O que fazer")
-    choice(what, "Modo", { { "Auto", "Por nível" }, { "Current", "Missão atual" }, { "Mobs", "Só mobs" }, { "Boss", "Boss" }, { "World", "World boss" } }, CONFIG.Farm, "Mode", function() State.quest = nil end)
+    choice(what, "Modo", { { "Auto", "Por nível" }, { "Current", "Missão atual" }, { "Mobs", "Só mobs" }, { "Boss", "Boss" } }, CONFIG.Farm, "Mode", function() State.quest = nil end)
+    choice(what, "Modo", { { "World", "World boss" }, { "Mine", "Minerar" } }, CONFIG.Farm, "Mode", function() State.quest = nil end)
     note(what, function()
         return ({ Auto = "Pega a melhor missão para o seu nível, mata os mobs e repete.",
             Current = "Segue a missão rastreada no jogo: conversa, mata, coleta, entrega e faz os minijogos. Se uma etapa travar, farma e volta nela depois.",
             Mobs = "Sem missão: mata os mobs marcados na aba Missões.",
             World = "Vai nos world bosses marcados na aba Boss." .. (CONFIG.Farm.WorldFill and " Sem nenhum vivo, faz a missão atual." or " Sem nenhum vivo, espera o próximo."),
+            Mine = "Vai nos minérios marcados na aba Minerar." .. (CONFIG.Farm.MineFill and " Sem nenhum à vista, faz a missão atual." or " Sem nenhum à vista, espera."),
             Boss = CONFIG.Farm.Boss == "" and "Sem missão: mata só um boss. Escolha qual na aba Boss."
                 or ("Caça %s. Enquanto ele está morto, farma a missão anterior ou mobs do seu nível."):format(CONFIG.Farm.Boss) })[CONFIG.Farm.Mode]
     end)
@@ -10404,6 +11066,49 @@ function UI.build()
         watch(function() return Store.position("givers", e.model) ~= nil or (World.giverCache[e.model] or {}).found ~= nil end, function(on) dot.BackgroundColor3 = on and C.good or C.item end)
         watch(function() return State.quest ~= nil and State.quest.entry == e end, function(on) name.TextColor3 = on and C.gold or C.text end)
     end
+
+    ---------------- Minerar ----------------
+    local mineTab = tab("Minerar")
+    local ore = card(mineTab, "Auto minerar")
+    note(ore, Mine.line, C.gold)
+    local function mining() return State.farming and CONFIG.Farm.Mode == "Mine" end
+    local pick = action(ore, "Minerar", function()
+        if mining() then Farm.set(false); return end
+        CONFIG.Farm.Mode, State.quest = "Mine", nil
+        markDirty()
+        Farm.set(true)
+    end)
+    watch(mining, function(on)
+        pick.Text = on and "PARAR" or "MINERAR"
+        anim(pick, { BackgroundColor3 = on and C.danger or C.accent })
+    end)
+    toggle(ore, "Missão enquanto espera", "Sem minério à vista: missão atual, e volta quando um aparecer", CONFIG.Farm, "MineFill")
+    for i = 1, 14 do
+        local r = row(ore, 28)
+        local b = textButton(r, "", 12, { Size = UDim2.fromScale(1, 1), BackgroundColor3 = C.item })
+        round(b, 8)
+        local dot = frame(b, { Size = UDim2.fromOffset(8, 8), Position = UDim2.fromOffset(10, 10), BackgroundColor3 = C.dim })
+        round(dot, 4)
+        local name = label(b, "", 12, C.text, MEDIUM, { Size = UDim2.new(0.5, -28, 1, 0), Position = UDim2.fromOffset(28, 0), TextTruncate = Enum.TextTruncate.AtEnd })
+        local info = label(b, "", 11, C.dim, REGULAR, { Size = UDim2.new(0.5, -10, 1, 0), Position = UDim2.fromScale(0.5, 0), TextXAlignment = Enum.TextXAlignment.Right })
+        local function it() return Mine.rows and Mine.rows[i] end
+        connect(b.MouseButton1Click, function() if it() then Mine.toggle(it().kind) end end)
+        watch(function() return it() ~= nil end, function(on) r.Visible = on end)
+        watch(function() return it() and Mine.label(it().kind) or "" end, function(v) name.Text = v end)
+        watch(function() return it() ~= nil and it().up > 0 end, function(on) dot.BackgroundColor3 = on and C.good or C.dim end)
+        watch(function()
+            local x = it()
+            if not x then return "" end
+            local got = Mine.got[x.kind] and ("  ·  quebrou %d"):format(Mine.got[x.kind]) or ""
+            return (x.up > 0 and x.up .. " à vista" or x.known > 0 and x.known .. (x.known == 1 and " lugar conhecido" or " lugares conhecidos") or "ainda não vi") .. got
+        end, function(v) info.Text = v end)
+        watch(function() return it() ~= nil and Mine.on(it().kind) end, function(on)
+            anim(b, { BackgroundColor3 = on and C.accent or C.item })
+            info.TextColor3 = on and WHITE or C.dim
+        end)
+        UI.controls["ore/" .. i] = b
+    end
+    note(ore, function() return "Roxo: ele minera. Os raros já vêm marcados; toque para mudar. Precisa de uma picareta equipada em Bolsa > Pickaxe." end)
 
     ---------------- Boss ----------------
     local bossTab = tab("Boss")
@@ -10608,6 +11313,7 @@ function UI.build()
     end
     note(rep, function() return "Aperte Gravar, bata num mob com a mão e use as skills por 12 segundos, e cole o resultado no chat." end)
     record("Gravar meu ataque", 12, "Bata num mob agora!")
+    record("Gravar minha mineração", 15, "Quebre um minério!")
     note(rep, function() return "Para o hub aprender um menu: aperte Gravar e, na mão, pegue uma recompensa, gaste um ponto ou entre numa masmorra." end)
     record("Gravar um menu", 25, "Faça na mão agora!")
     action(rep, "Copiar relatório", function(b)
@@ -10668,6 +11374,7 @@ function UI.build()
             for _, k in pairs(Hunt.kills) do n += k end
             return Hunt.line(), "×" .. n, 0
         end
+        if CONFIG.Farm.Mode == "Mine" and (State.mining or not CONFIG.Farm.MineFill or not State.farming) then return Mine.line(), "×" .. Mine.total, 0 end
         if CONFIG.Farm.Mode == "Boss" then
             local name = CONFIG.Farm.Boss
             if name == "" then return "Nenhum boss escolhido", "", 0 end
@@ -10753,6 +11460,7 @@ every(1, "etapa", Park.tick)
 every(0.5, "mapa", World.learn)
 every(1, "boss", Boss.learn)
 every(1, "world boss", Hunt.read)
+every(1, "minerio", function() if CONFIG.Farm.Mode == "Mine" or os.clock() - Mine.readAt > 10 then Mine.read() end end) -- nos outros modos so guarda os lugares por onde passa
 every(0.5, "vida", Combat.watch)
 every(0.15, "revide", Foe.poll)
 every(0.5, "esp", Esp.tick)
@@ -10799,7 +11507,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, ROUTE = ROUTE },
+    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, Mine = Mine, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end
