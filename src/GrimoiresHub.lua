@@ -156,9 +156,13 @@
       Type=Material nos materiais. A v41 marcava quase todo boss: contava o icone MagicIcon como dano e material como equipamento.
     v43: o relatorio mostra os itens do jogador (Farm.bag), so leitura. MEDIDO: o atributo Inventory do jogador e uma lista de tabelas com Amount e HotbarSlot. NAO medido:
       o campo que da o nome do item, o que marca o equipado, e os atributos de raca, linhagem e grimorio; o relatorio traz um item cru para acertar isso.
+    v44: MEDIDO no relatorio da v43: cada item da mochila tem Item (o nome), Amount, HotbarSlot e uma marca de equipado; o jogador tem CurrentGrimoire, EquippedWeapon,
+      WeaponStat, Race e Lineage. Agora so vem marcado o world boss que dropa algo melhor do que o jogador usa no mesmo espaco, ou a Dungeon Key: melhor e ganhar no
+      dano ou no atributo do ataque (Magic com o grimorio) sem perder no outro. Roupa aparece em duas tabelas do jogo com numeros diferentes (Furtrim Crimson Pants:
+      Damage 3 e 9), e a v43 misturava as duas; vale a que tem Stats, em que o PvpDamage e sempre metade do Damage. NAO medido: para que serve a outra.
 ]]
 
-local VERSION = 43
+local VERSION = 44
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -6156,49 +6160,144 @@ end
 -- Lord 18:11, Elf Leader 14:45, Demon Bone Boss 06:36 e Valil 04:28; os bosses comuns voltam em menos de 1 minuto. Os outros Archons entram por serem
 -- do mesmo grupo na wiki grimoires-era.wiki/bosses (24/12/2026) ou pelo nome. Boss com contagem acima de SLOW segundos entra sozinho.
 -- WIKI: drops que a mesma pagina da, so para quando o painel ainda nao foi lido. A forma que dropa e a corrompida, o Hollow King.
-local Hunt = { SLOW = 90, rows = {}, rest = {}, bad = {}, kills = {}, log = {}, stats = {}, readAt = -99, scanAt = -math.huge,
+local Hunt = { SLOW = 90, rows = {}, rest = {}, bad = {}, kills = {}, log = {}, stats = {}, tries = {}, readAt = -99, scanAt = -math.huge,
     WORLD = { "Elf Leader", "Galebound Archon", "Stormbound Archon", "Tidebound Archon", "Emberbound Archon", "Stonebound Archon", "Shadow Lord", "Valil", "Demon Bone Boss" },
     WIKI = { ["Elf Leader"] = { "Dungeon Key", "Relic" } } }
 
--- Quanto um item tem que dar para o boss ja vir marcado, por campo. MEDIDO na v41: Rose Magic=90, Torn Black Cloak Damage=7, Thief Mask Damage=6 e Cursed Skull
--- SkillDamage=2.5; as roupas dos Archons dao Damage de 1 a 3 e a Wrist Chains 2, e ficam de fora. Os cortes sao escolha do hub, e os campos de critico nao foram vistos.
-Hunt.POWER = { damage = { 4, "dano" }, magicdamage = { 4, "dano mágico" }, skilldamage = { 2, "dano de skill" }, magic = { 50, "magia" }, critdamage = { 4, "dano crítico" }, critchance = { 4, "chance crítica" } }
+-- Sem a mochila lida, quanto um item tem que dar para o boss ja vir marcado. Escolha do hub, a partir dos drops do relatorio da v41.
+Hunt.POWER = { Damage = 4, MagicDamage = 4, SkillDamage = 2, Magic = 50, CritDamage = 4, CritChance = 4 }
+Hunt.LABEL = { Damage = "dano", Magic = "magia", Strength = "força", SkillDamage = "dano de skill", MagicDamage = "dano mágico", DamageMultiplier = "multiplicador de dano",
+    FlatDamage = "dano fixo", CritDamage = "dano crítico", CritChance = "chance crítica" }
+-- Atributos que so desempatam quando o dano e o do ataque ficam iguais.
+Hunt.MINOR = { "SkillDamage", "MagicDamage", "DamageMultiplier", "FlatDamage", "CritDamage", "CritChance" }
+-- Atributos soltos, da tabela de roupas. MEDIDO na v41.
+Hunt.LOOSE = { "Damage", "Magic", "SkillDamage", "Strength", "Health", "Mana", "LifeSteal", "HealthRegen", "ManaRegen", "Defense", "Agility" }
 
--- Por que um drop e util: a chave da Mana Dungeon, ou item de vestir que da dano ou magia nas tabelas do jogo. nil: nao e, ou o hub ainda nao achou o item nelas.
-function Hunt.useful(item)
-    if Logic.hasWords(item, "Dungeon Key") then return "abre a Mana Dungeon" end
-    local st = Hunt.stats[Logic.key(item)]
-    return st and st.power
+-- O atributo do ataque do hub: o grimorio (slot 2) usa Magic; a arma (slot 1), o que o jogo diz em WeaponStat.
+function Hunt.main()
+    local weapon = LocalPlayer:GetAttribute("WeaponStat")
+    return CONFIG.Combat.Slot == "1" and (type(weapon) == "string" and weapon ~= "" and weapon or "Strength") or "Magic"
 end
 
--- Atributos que um item da. MEDIDO na v41: acessorio traz em Stats; roupa traz soltos (Damage, Strength, Health, Mana, HealthRegen, ManaRegen, LifeSteal).
-Hunt.GIVES = { "Damage", "Magic", "SkillDamage", "MagicDamage", "CritDamage", "CritChance", "Strength", "Health", "Mana", "LifeSteal", "HealthRegen", "ManaRegen", "Defense", "Agility" }
-
--- Junta o que as tabelas dizem do item: cada atributo (nums), o espaco em que se veste (slot), o que passa do corte (power) e um resumo para o relatorio (text).
+-- Junta o que as tabelas dizem do item: cada atributo (nums), o espaco em que se veste (slot) e um resumo para o relatorio (text).
 function Hunt.weigh(st, item)
-    local gives, short, info, material = {}, {}, {}, st.has["Type=Material"] or st.has["NonEquippable=true"]
-    st.nums = {}
+    local stats, loose, info = {}, {}, {}
     for f in pairs(st.has) do
         local path, value = string.match(f, "^(.-)=(.*)$")
         local name, n = string.match(path or "", "^Stats%.([^%.]+)$"), tonumber(value)
-        if not name and table.find(Hunt.GIVES, path) then name = path end
-        if name and n and n ~= 0 then st.nums[name] = n end
-        if path == "Rarity" or path == "Type" or path == "AccessoryType" then info[path] = value end
+        if name and n and n ~= 0 then stats[name] = n
+        elseif n and n ~= 0 and table.find(Hunt.LOOSE, path) then loose[path] = n
+        elseif path == "Rarity" or path == "Type" or path == "AccessoryType" then info[path] = value end
     end
-    for name, n in pairs(st.nums) do
-        local p = Hunt.POWER[string.lower(name)]
-        if p and n >= p[1] and not material then table.insert(gives, ("+%s de %s"):format(tostring(n), p[2])) end
-        table.insert(short, name .. "=" .. tostring(n))
+    local function line(nums)
+        local out = {}
+        for name, n in pairs(nums) do if name ~= "PvpDamage" then table.insert(out, name .. "=" .. tostring(n)) end end
+        table.sort(out)
+        return table.concat(out, " ")
     end
-    for name, value in pairs(info) do table.insert(short, name .. "=" .. value) end
-    table.sort(gives)
-    table.sort(short)
-    st.power, st.text = #gives > 0 and table.concat(gives, " e ") or nil, string.sub(table.concat(short, " "), 1, 130)
-    st.slot = info.AccessoryType
-    if not st.slot and next(st.nums) and not material then -- roupa nao traz o espaco nas tabelas vistas: vale a ultima palavra do nome
+    local real = next(stats) ~= nil
+    st.nums = real and stats or loose
+    st.other = real and next(loose) and line(loose) or nil
+    st.material = info.Type == "Material" or st.has["NonEquippable=true"] == true
+    st.slot = info.AccessoryType or info.Type == "Weapon" and "Weapon" or nil
+    if not st.slot and next(st.nums) and not st.material then -- so na tabela de roupas, que nao diz o espaco: vale a ultima palavra do nome (Logic.key tira o plural)
         local last = string.match(Logic.key(item), "(%S+)$")
-        st.slot = (last == "pants" and "Calça") or (last == "shirt" or last == "vest" or last == "coat") and "Camisa" or info.Type or "sem espaço nas tabelas"
+        st.slot = last == "pant" and "Pants" or (last == "shirt" or last == "vest" or last == "coat") and "Shirt" or "sem espaço nas tabelas"
     end
+    st.text = Logic.trim(string.sub((st.slot or info.Type or "") .. " " .. (next(st.nums) and line(st.nums) or info.Rarity or ""), 1, 170))
+end
+
+-- A mochila. MEDIDO na v43: { Item = "Health Potion", Amount = 999, HotbarSlot = 4 }; o equipado tem uma marca com "equip" no nome. nil: nao deu para ler.
+function Hunt.bag()
+    local raw = LocalPlayer:GetAttribute("Inventory")
+    if raw == Hunt.bagRaw then return Hunt.items, Hunt.sample end
+    Hunt.bagRaw, Hunt.items, Hunt.sample, Hunt.worn = raw, nil, nil, nil
+    local list = Logic.unpack(raw or "")
+    if type(list) ~= "table" then return nil end
+    local items = {}
+    for k, v in pairs(list) do
+        local it = { n = 1, more = {} }
+        if type(v) == "table" then
+            for _, f in ipairs({ "Item", "Name", "ItemName", "Id", "DisplayName" }) do it.name = it.name or type(v[f]) == "string" and v[f] ~= "" and v[f] or nil end
+            for f, x in pairs(v) do
+                local field = tostring(f)
+                if f == "Amount" then it.n = x
+                elseif string.find(string.lower(field), "equip", 1, true) and x ~= false and x ~= "" and x ~= 0 then it.on, it.flag = true, field .. "=" .. tostring(x)
+                elseif x ~= it.name and x ~= false and x ~= "" then table.insert(it.more, field .. "=" .. (type(x) == "table" and Logic.dump(x, 2, 60) or string.sub(tostring(x), 1, 40))) end
+            end
+            table.sort(it.more)
+            if it.on or not Hunt.sample then Hunt.sample = v end
+        elseif type(k) == "string" then
+            it.n = v
+        end
+        it.name = it.name or type(k) == "string" and k or "(sem nome)"
+        it.on = it.on or it.name == LocalPlayer:GetAttribute("EquippedWeapon")
+        table.insert(items, it)
+    end
+    Hunt.items = items
+    return items, Hunt.sample
+end
+
+-- O que o jogador usa e o que tem, por espaco: { Hat = { on = { maior de cada atributo }, names, own = { itens } } }. nil: mochila ou itens ainda nao lidos.
+function Hunt.gear()
+    local items = Hunt.bag()
+    if not items then return nil end
+    if Hunt.worn then return Hunt.worn end
+    local out = {}
+    for _, it in ipairs(items) do
+        local st = Hunt.stats[Logic.key(it.name)]
+        if not st and it.on and (Hunt.scanning or not Hunt.scanned) then return nil end
+        if st and st.slot and not st.material then
+            local s = out[st.slot] or { on = {}, names = {}, own = {} }
+            out[st.slot] = s
+            table.insert(s.own, st)
+            if it.on then
+                table.insert(s.names, it.name)
+                for name, n in pairs(st.nums) do s.on[name] = math.max(s.on[name] or n, n) end -- duas pecas marcadas no mesmo espaco: vale o maior das duas
+            end
+        end
+    end
+    Hunt.worn = out
+    return out
+end
+
+-- Este item seria uma melhora? "melhor", "troca" (ganha de um lado e perde do outro) ou nil, e a explicacao. Nao ha nota unica: quanto Magic vale perto de Damage nao
+-- foi medido, entao melhor e ganhar em um dos dois sem perder no outro; com os dois iguais, os de desempate decidem do mesmo jeito.
+function Hunt.judge(item)
+    local st = Hunt.stats[Logic.key(item)]
+    if not st or not st.nums or not st.slot or st.material then return nil end
+    local gear, up, down = Hunt.gear(), {}, {}
+    if not gear then
+        local gives = {}
+        for name, min in pairs(Hunt.POWER) do if (st.nums[name] or 0) >= min then table.insert(gives, ("%s %s"):format(Hunt.LABEL[name], tostring(st.nums[name]))) end end
+        table.sort(gives)
+        if Hunt.bag() or #gives == 0 then return nil end -- a mochila deu para ler: falta so achar os itens nas tabelas
+        return "melhor", table.concat(gives, " e ")
+    end
+    local s, main = gear[st.slot] or { on = {}, own = {} }, Hunt.main()
+    local function weigh(names)
+        for _, name in ipairs(names) do
+            local new, old = st.nums[name] or 0, s.on[name] or 0
+            if new ~= old then table.insert(new > old and up or down, ("%s de %s para %s"):format(Hunt.LABEL[name] or name, tostring(old), tostring(new))) end
+        end
+    end
+    weigh({ main, "Damage" })
+    if #up == 0 and #down == 0 then weigh(Hunt.MINOR) end
+    if #up == 0 then return nil end
+    for _, own in ipairs(s.own) do -- ja tem um igual ou melhor guardado
+        local covers = (own.nums[main] or 0) >= (st.nums[main] or 0) and (own.nums.Damage or 0) >= (st.nums.Damage or 0)
+        for _, name in ipairs(Hunt.MINOR) do covers = covers and (own.nums[name] or 0) >= (st.nums[name] or 0) end
+        if covers then return nil end
+    end
+    if #down == 0 then return "melhor", table.concat(up, " e ", 1, math.min(#up, 2)) end
+    return "troca", "troca: " .. table.concat(up, " e ", 1, math.min(#up, 2)) .. ", mas " .. table.concat(down, " e ", 1, math.min(#down, 2))
+end
+
+-- Por que um drop e util: a chave da Mana Dungeon, ou algo melhor do que o jogador usa. O segundo valor explica a troca, que aparece na lista mas nao marca o boss.
+function Hunt.useful(item)
+    if Logic.hasWords(item, "Dungeon Key") then return "abre a Mana Dungeon" end
+    local verdict, text = Hunt.judge(item)
+    return verdict == "melhor" and text or nil, verdict == "troca" and text or nil
 end
 
 -- Campos dos itens nas tabelas que o jogo ja carregou. O formato delas nao foi medido: acha pelo nome do item e guarda todos os campos simples.
@@ -6279,6 +6378,10 @@ function Hunt.read()
     Hunt.readAt = os.clock()
     local place, unknown, list = Store.place(), {}, {}
     local found = {}
+    local function want(item) -- tres buscas por nome bastam: o modulo dele pode carregar depois
+        if Hunt.stats[Logic.key(item)] == nil and (Hunt.tries[item] or 0) < 3 and not table.find(unknown, item) then table.insert(unknown, item) end
+    end
+    for _, it in ipairs(Hunt.bag() or {}) do want(it.name) end
     for _, p in ipairs(Boss.panels()) do
         found[p.name] = p
         if p.secs and p.secs > Hunt.SLOW and not place.slow[p.name] then place.slow[p.name] = true; markDirty() end
@@ -6309,15 +6412,15 @@ function Hunt.read()
         r.items = place.drops[name] or Hunt.WIKI[name] or {}
         r.why, r.show = {}, {}
         for _, item in ipairs(r.items) do
-            local why = Hunt.useful(item)
+            local why, swap = Hunt.useful(item)
             local label = r.says and string.match(r.says[item] or "", "^[%d%.]+%%.+") or item -- MEDIDO: "1% Rose", "3% Torn Grimoire (Blade)"
             if why then
                 table.insert(r.why, item .. ": " .. why)
                 table.insert(r.show, #r.why, label .. " (" .. why .. ")") -- os uteis primeiro
             else
-                table.insert(r.show, label)
+                table.insert(r.show, label .. (swap and " (" .. swap .. ")" or ""))
             end
-            if Hunt.stats[Logic.key(item)] == nil then table.insert(unknown, item) end
+            want(item)
         end
         r.on = CONFIG.Farm.World[name]
         if r.on == nil then r.on = #r.why > 0 end
@@ -6328,11 +6431,12 @@ function Hunt.read()
         return a.name < b.name
     end)
     Hunt.list = list
-    if #unknown > 0 and not Hunt.scanning and os.clock() - Hunt.scanAt > 120 and (Hunt.scans or 0) < 4 then
-        Hunt.scanning, Hunt.scanAt, Hunt.scans = true, os.clock(), (Hunt.scans or 0) + 1
+    if #unknown > 0 and not Hunt.scanning and os.clock() - Hunt.scanAt > 60 then
+        Hunt.scanning, Hunt.scanAt = true, os.clock()
+        for _, item in ipairs(unknown) do Hunt.tries[item] = (Hunt.tries[item] or 0) + 1 end
         task.spawn(function()
             local ok, err = pcall(Hunt.scanItems, unknown)
-            Hunt.scanning = nil
+            Hunt.scanning, Hunt.scanned, Hunt.worn = nil, true, nil
             if not ok then State.fault("itens do jogo", err) end
         end)
     end
@@ -9491,83 +9595,51 @@ end
 
 -- Tudo que falta medir no jogo, em texto. O mais importante vem primeiro, porque o chat corta mensagens longas: a area de
 -- transferencia leva ate 12 mil letras e o arquivo leva tudo.
--- Os itens do jogador, para o relatorio. Devolve a lista de linhas. O nome do campo de cada coisa nao foi medido, entao procura os provaveis e mostra o resto como veio.
+-- Os itens do jogador, para o relatorio. Devolve a lista de linhas.
 function Farm.bag()
-    local out, raw = {}, LocalPlayer:GetAttribute("Inventory")
-    local me, worn = {}, {}
-    local function wears(v) -- todo texto dentro de um atributo de equipado
-        if type(v) == "table" then for _, x in pairs(v) do wears(x) end elseif type(v) == "string" and #v > 2 then worn[v] = true end
-    end
+    local out, me = {}, {}
     for k, v in pairs(LocalPlayer:GetAttributes()) do
-        local low = string.lower(k)
-        if v ~= false and v ~= 0 and v ~= "" and not string.find(low, "spin", 1, true) and not string.find(low, "enabled", 1, true) then
-            for _, w in ipairs({ "race", "lineage", "grimoire", "clan", "spirit", "demon", "equip", "accessor", "weapon", "armor", "outfit" }) do
-                if string.find(low, w, 1, true) then
-                    local t = Logic.unpack(v)
-                    if w ~= "race" and w ~= "lineage" and w ~= "clan" and not string.find(low, "title", 1, true) then wears(t ~= nil and t or v) end
-                    table.insert(me, k .. "=" .. string.sub(type(t) == "table" and Logic.dump(t, 3, 160) or tostring(t ~= nil and t or v), 1, 160))
-                    break
-                end
+        local low, skip = string.lower(k), v == false or v == 0 or v == ""
+        for _, w in ipairs({ "spin", "enabled", "emote", "title", "since", "unlocked", "first" }) do skip = skip or string.find(low, w, 1, true) ~= nil end
+        for _, w in ipairs(skip and {} or { "race", "lineage", "grimoire", "clan", "spirit", "demon", "equip", "weapon" }) do
+            if string.find(low, w, 1, true) then
+                local t = Logic.unpack(v)
+                table.insert(me, k .. "=" .. string.sub(type(t) == "table" and Logic.dump(t, 3, 100) or tostring(t ~= nil and t or v), 1, 100))
+                break
             end
         end
     end
     table.sort(me)
-    table.insert(out, "  personagem: " .. (#me > 0 and string.sub(table.concat(me, " | "), 1, 1400) or "nenhum atributo com raca, linhagem, grimorio ou equipado no nome"))
-    local list = Logic.unpack(raw or "")
-    if type(list) ~= "table" then
-        table.insert(out, "  nao li a mochila: " .. string.sub(tostring(raw), 1, 300))
+    table.insert(out, "  personagem: " .. (#me > 0 and string.sub(table.concat(me, " | "), 1, 900) or "nenhum atributo com raca, linhagem, grimorio ou equipado no nome"))
+    local items, sample = Hunt.bag()
+    if not items then
+        table.insert(out, "  nao li a mochila: " .. string.sub(tostring(LocalPlayer:GetAttribute("Inventory")), 1, 300))
         return out
     end
-    local items, missing, sample = {}, {}, nil
-    for k, v in pairs(list) do
-        local it = { n = 1, more = {} }
-        if type(v) == "table" then
-            sample = sample or v
-            for _, f in ipairs({ "Name", "ItemName", "Item", "Id", "ID", "ItemId", "DisplayName", "Key" }) do it.name = it.name or type(v[f]) == "string" and v[f] ~= "" and v[f] or nil end
-            for f, x in pairs(v) do
-                if f == "Amount" then it.n = x
-                elseif x == true and string.find(string.lower(tostring(f)), "equip", 1, true) then it.on = true
-                elseif x ~= it.name and x ~= false and x ~= "" then table.insert(it.more, tostring(f) .. "=" .. (type(x) == "table" and Logic.dump(x, 2, 60) or string.sub(tostring(x), 1, 40))) end
-            end
-            table.sort(it.more)
-        elseif type(k) == "string" then
-            it.n = v
-        end
-        it.name = it.name or type(k) == "string" and k or "(sem nome)"
-        if worn[it.name] then it.on, worn[it.name] = true, nil end
-        if Hunt.stats[Logic.key(it.name)] == nil and not table.find(missing, it.name) then table.insert(missing, it.name) end
-        table.insert(items, it)
-    end
-    local count = #items
-    for n in pairs(worn) do if Hunt.stats[Logic.key(n)] == nil then table.insert(missing, n) end end
-    if #missing > 0 and not Hunt.scanning then
+    local missing = {}
+    for _, it in ipairs(items) do if Hunt.stats[Logic.key(it.name)] == nil and not table.find(missing, it.name) then table.insert(missing, it.name) end end
+    if #missing > 0 and not Hunt.scanning and not Hunt.scanned then
         local ok, err = pcall(Hunt.scanItems, missing)
+        Hunt.scanned, Hunt.worn = true, nil
         if not ok then State.fault("itens da mochila", err) end
-        for _, n in ipairs(missing) do Hunt.stats[Logic.key(n)] = Hunt.stats[Logic.key(n)] or { has = {}, nums = {}, text = "" } end
-    end
-    for n in pairs(worn) do -- equipado que nao esta na lista da mochila
-        local st = Hunt.stats[Logic.key(n)]
-        if st and next(st.has) then table.insert(items, { name = n, n = 1, more = {}, on = true }) end
     end
     -- primeiro o equipado, depois o que da atributo, depois o resto
-    local function gives(it)
-        local st = Hunt.stats[Logic.key(it.name)]
-        return st ~= nil and st.nums ~= nil and next(st.nums) ~= nil
-    end
+    local function stat(it) return Hunt.stats[Logic.key(it.name)] or { nums = {}, text = "" } end
+    local function gives(it) return next(stat(it).nums) ~= nil end
+    items = table.clone(items)
     table.sort(items, function(a, b)
         if (a.on == true) ~= (b.on == true) then return a.on == true end
-        if gives(a) ~= gives(b) then return gives(a) == true end
+        if gives(a) ~= gives(b) then return gives(a) end
         return a.name < b.name
     end)
-    table.insert(out, ("  mochila: %d item(ns) diferentes"):format(count))
-    -- por espaco, o maior de cada atributo. Sem nota unica: NAO foi medido se Damage e porcentagem ou valor fixo, nem quanto Magic vale perto dele
+    table.insert(out, ("  mochila: %d item(ns) diferentes | atributo do ataque: %s"):format(#items, Hunt.main()))
     local slots, order = {}, {}
     for _, it in ipairs(items) do
-        local st = gives(it) and Hunt.stats[Logic.key(it.name)]
-        if st and st.slot then
+        local st = stat(it)
+        if gives(it) and st.slot then
             if not slots[st.slot] then slots[st.slot] = { best = {} }; table.insert(order, st.slot) end
             local s = slots[st.slot]
-            if it.on then s.on = (s.on and s.on .. " + " or "") .. it.name .. " {" .. st.text .. "}" end
+            if it.on then s.on = (s.on and s.on .. " + " or "") .. it.name end
             for name, n in pairs(st.nums) do if not s.best[name] or n > s.best[name].n or n == s.best[name].n and it.on then s.best[name] = { n = n, item = it.name, on = it.on } end end
         end
     end
@@ -9575,28 +9647,33 @@ function Farm.bag()
     table.insert(out, "  melhor por espaco:" .. (#order == 0 and " nenhum item com numero nas tabelas" or ""))
     for _, slot in ipairs(order) do
         local s, parts = slots[slot], {}
-        for _, name in ipairs(Hunt.GIVES) do
+        for _, name in ipairs({ "Damage", "Magic", "SkillDamage", "DamageMultiplier", "FlatDamage", "Strength", "WeaponDamage", "Health", "Mana" }) do
             local b = s.best[name]
-            if b and #parts < 7 then table.insert(parts, ("mais %s: %s (%s)%s"):format(name, b.item, tostring(b.n), b.on and " ja equipado" or "")) end
+            if b then table.insert(parts, ("%s: %s (%s)"):format(name, b.on and "o equipado" or b.item, tostring(b.n))) end
         end
-        table.insert(out, ("    %s | equipado: %s | %s"):format(slot, s.on or "nao identificado", table.concat(parts, " ; ")))
+        table.insert(out, ("    %s | equipado: %s | %s"):format(slot, s.on or "nada", table.concat(parts, " ; ")))
     end
     if sample then table.insert(out, "  um item cru: " .. Logic.dump(sample, 3, 260)) end
     local rest, size = {}, 0
     for _, it in ipairs(items) do
-        local st = Hunt.stats[Logic.key(it.name)]
+        local st = stat(it)
         local text = it.name .. (tonumber(it.n) ~= 1 and " x" .. tostring(it.n) or "")
         if it.on or gives(it) then
-            local line = ("  %s%s%s%s"):format(it.on and "[equipado] " or "", text, st and st.text ~= "" and " {" .. st.text .. "}" or "", #it.more > 0 and " " .. string.sub(table.concat(it.more, " "), 1, 90) or "")
+            local line = ("  %s%s%s%s"):format(it.on and "[" .. (it.flag or "equipado") .. "] " or "", text, st.text ~= "" and " {" .. st.text .. "}" or "", st.other and " outra tabela {" .. st.other .. "}" or "")
+            if #it.more > 0 then line ..= " " .. string.sub(table.concat(it.more, " "), 1, 90) end
             size += #line
-            if size < 2600 then table.insert(out, line) end
+            if size < 3000 then table.insert(out, line) end
         else
             table.insert(rest, text)
         end
     end
-    if size >= 2600 then table.insert(out, "  (a lista continua em GrimoiresHub/mochila.txt)") end
-    if #rest > 0 then table.insert(out, "  outros: " .. string.sub(table.concat(rest, ", "), 1, 1500)) end
-    if Store.available then pcall(writefile, Store.dir .. "/mochila.txt", Logic.dump(list, 6, 200000)) end
+    if size >= 3000 then table.insert(out, "  (a lista continua em GrimoiresHub/mochila.txt)") end
+    if #rest > 0 then table.insert(out, "  outros: " .. string.sub(table.concat(rest, ", "), 1, 500)) end
+    if Store.available then
+        local all = {}
+        for _, it in ipairs(items) do table.insert(all, ("%s%s x%s | %s | %s"):format(it.on and "[equipado] " or "", it.name, tostring(it.n), stat(it).text, table.concat(it.more, " "))) end
+        pcall(writefile, Store.dir .. "/mochila.txt", table.concat(all, "\n"))
+    end
     return out
 end
 
@@ -9677,10 +9754,12 @@ function Farm.report()
         local items = {}
         for _, item in ipairs(r.items) do
             local st = Hunt.stats[Logic.key(item)]
-            table.insert(items, (r.says and r.says[item] or item) .. (st and " {" .. st.text .. "}" or " {nao achei nas tabelas}"))
+            local verdict, text = Hunt.judge(item)
+            table.insert(items, (r.says and r.says[item] or item) .. (not st and " {nao achei}" or not st.material and st.text ~= "" and " {" .. st.text .. "}" or "")
+                .. (verdict and " [" .. (verdict == "melhor" and "melhor: " or "") .. text .. "]" or ""))
         end
-        add("  %s%s | %s | drops (%s): %s | util: %s", r.on and "[x] " or "[ ] ", r.name, not r.seen and "sem painel" or r.up and "vivo" or Hunt.left(r) and "nasce em " .. Logic.formatTime(Hunt.left(r)) or "?",
-            #r.items > 0 and r.from or "nao lidos", string.sub(table.concat(items, ", "), 1, 500), #r.why > 0 and table.concat(r.why, ", ") or "nada")
+        add("  %s%s | %s | drops (%s): %s", r.on and "[x] " or "[ ] ", r.name, not r.seen and "sem painel" or r.up and "vivo" or Hunt.left(r) and "nasce em " .. Logic.formatTime(Hunt.left(r)) or "?",
+            #r.items > 0 and r.from or "nao lidos", string.sub(table.concat(items, ", "), 1, 600))
     end
     for _, line in ipairs(Hunt.log) do add("  luta: %s", line) end
     add("Mortes: %d | na posicao atual perde %s da vida por minuto%s", Combat.deaths, sc and (sc.near or 0) > 1 and ("%d%%"):format(Combat.hurt(sc) * 6000) or "?",
@@ -10371,7 +10450,7 @@ function UI.build()
         end)
         UI.controls["world/" .. i] = b
     end
-    note(world, function() return "Roxo: marcado. Já vem marcado quem dropa a Dungeon Key ou um item com bom dano ou magia. Toque para mudar. Os drops saem do painel do jogo." end)
+    note(world, function() return "Roxo: marcado. Já vem marcado quem dropa algo melhor do que você usa, ou a Dungeon Key. Toque para mudar. Os drops saem do painel do jogo." end)
     local hunt = card(bossTab, "Matar só um boss")
     note(hunt, function()
         local name = CONFIG.Farm.Boss

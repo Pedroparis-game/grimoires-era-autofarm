@@ -104,20 +104,23 @@ local function k(kind) return B.killed[kind] or 0 end
 
 panel("Elf Leader", "Elf Leader", { { "Unknown Relic", "1% Unknown Relic" }, { "GrimoireTorn_Blade", "3% Torn Grimoire (Blade)" }, { "Dungeon Key", "50% Dungeon Key" } })
 panel("Shadow Lord", "Shadow Lord", { { "Felis", "1.5% Felis" }, { "Torn Black Cloak", "1.5% Torn Black Cloak" } })
-panel("Galebound Archon", "Galebound Archon", { { "Rose", "1% Rose" }, { "Drifter Ice Pants", "1.5% Drifter Ice Pants" } })
-panel("Valil", "Valil, The Beast", { { "Ossian Relic", "1% Ossian Relic" }, { "Furtrim Crimson Vest", "1.5% Furtrim Crimson Vest" }, { "GrimoireTorn_Fire", "6% Torn Grimoire (Fire)" } })
+panel("Galebound Archon", "Galebound Archon", { { "Gale Magic Stone", "1% Gale Magic Stone" }, { "Drifter Ice Pants", "1.5% Drifter Ice Pants" } })
+panel("Valil", "Valil, The Beast", { { "Ossian Relic", "1% Ossian Relic" }, { "Furtrim Crimson Pants", "1.5% Furtrim Crimson Pants" }, { "Dark Boss Cape", "1.5% Dark Boss Cape" }, { "GrimoireTorn_Fire", "6% Torn Grimoire (Fire)" } })
 panel("Demon Bone Boss", "Demon Bone Boss")
 panel("Boar Boss", "Boar Boss", { { "Boar Hood", "2%" } }, 40)
 local items, clothes, recipes = Instance.new("ModuleScript"), Instance.new("ModuleScript"), Instance.new("ModuleScript")
 items.Name, clothes.Name, recipes.Name = "Items", "ArmorData", "ItemRecipes"
-moduleData[items] = { ["Torn Black Cloak"] = { AccessoryType = "Back", Rarity = "Mythic", Stats = { Damage = 7 } }, Rose = { AccessoryType = "Hat", Stats = { Magic = 90 } },
-    ["Ossian Relic"] = { Type = "Material", NonEquippable = true, Rarity = "Mythic", Damage = 50 }, ["Unknown Relic"] = { Type = "Material", NonEquippable = true } }
-moduleData[clothes] = { Felis = { HealthRegen = 48, Mana = 190 }, ["Drifter Ice Pants"] = { Damage = 1, Health = 260 }, ["Furtrim Crimson Vest"] = { Damage = 3, Health = 160, Strength = 35 } }
-moduleData[recipes] = { GrimoireTorn_Fire = { Key = "Fire", MagicIcon = "rbxassetid://96676941555314" }, GrimoireTorn_Blade = { Key = "Blade", MagicIcon = "rbxassetid://94744051253919" }, Rose = { Chance = 1 } }
+-- pecas e numeros do relatorio da v43
+moduleData[items] = { ["Torn Black Cloak"] = { AccessoryType = "Back", Rarity = "Mythic", Stats = { Damage = 7, DamageMultiplier = 1.5, PvpDamage = 3.5, Strength = 150 } },
+    ["Dark Boss Cape"] = { AccessoryType = "Back", Stats = { DamageMultiplier = 2, Magic = 95, SkillDamage = 7 } }, Cape = { AccessoryType = "Back", Rarity = "Epic", Stats = { Damage = 3.5, DamageMultiplier = 1.5 } },
+    ["Leather Cape"] = { AccessoryType = "Back", Stats = { Damage = 4.5, Strength = 90 } }, ["Heraldic Lily Pendant"] = { AccessoryType = "Necklace", Stats = { Magic = 120 } },
+    ["Drifter Ice Pants"] = { AccessoryType = "Pants", Stats = { Damage = 9, FlatDamage = 41, Magic = 230 } }, ["Furtrim Purple Pants"] = { AccessoryType = "Pants", Stats = { Damage = 9, FlatDamage = 69, Magic = 35, Strength = 185 } },
+    ["Furtrim Crimson Pants"] = { AccessoryType = "Pants", Stats = { Damage = 9, FlatDamage = 55, Strength = 230 } }, Felis = { AccessoryType = "Necklace", Stats = { Mana = 190, HealthRegen = 48 } },
+    ["Ossian Relic"] = { Type = "Material", NonEquippable = true, Rarity = "Mythic", Damage = 50 }, ["Unknown Relic"] = { Type = "Material", NonEquippable = true }, ["Iron Ore"] = { Type = "Material", Rarity = "Common" } }
+moduleData[clothes] = { ["Drifter Ice Pants"] = { Damage = 1, Health = 260 }, ["Furtrim Crimson Pants"] = { Damage = 3, Health = 160, Strength = 30 }, ["Old Coat"] = { Damage = 2, Health = 90 } }
+moduleData[recipes] = { GrimoireTorn_Fire = { Key = "Fire", MagicIcon = "rbxassetid://96676941555314" }, GrimoireTorn_Blade = { Key = "Blade", MagicIcon = "rbxassetid://94744051253919" } }
 
--- a mochila: Amount e HotbarSlot MEDIDOS; Name, o atributo de equipado e o de raca sao inventados
-moduleData[items]["Thief Mask"] = { AccessoryType = "Hat", Rarity = "Mythic", SellValue = 150, Stats = { Damage = 6 } }
-moduleData[items]["Iron Ore"] = { Type = "Material", Rarity = "Common" }
+-- a mochila: Item, Amount e HotbarSlot MEDIDOS na v43; o nome da marca de equipado e inventado (contem "equip")
 local function pack(v)
     local function esc(x) return (string.gsub(x, "[\\:|;=]", "\\%0")) end
     if type(v) ~= "table" then return (type(v) == "number" and "N:" or type(v) == "boolean" and "B:" or "S:") .. tostring(v) end
@@ -129,9 +132,16 @@ local function pack(v)
     for k, x in pairs(v) do table.insert(out, esc(pack(k)) .. "=" .. esc(pack(x))) end
     return "T:" .. table.concat(out, ";")
 end
-LocalPlayer:SetAttribute("Inventory", pack({ { Name = "Iron Ore", Amount = 825, HotbarSlot = 4 }, { Name = "Rose", Amount = 1 }, { Name = "Torn Black Cloak", Amount = 1, Level = 3 },
-    { Name = "Furtrim Crimson Vest", Amount = 2 }, { Name = "Mystery Thing", Amount = 1 } }))
-LocalPlayer:SetAttribute("EquippedAccessories", pack({ Hat = "Thief Mask" }))
+local function wear(extra)
+    local list = { { Item = "Iron Ore", Amount = 825, HotbarSlot = 4 }, { Item = "Cape", Amount = 2, Equipped = true }, { Item = "Heraldic Lily Pendant", Amount = 1, Equipped = true },
+        { Item = "Furtrim Purple Pants", Amount = 1, Equipped = true }, { Item = "Leather Cape", Amount = 2, Level = 3 }, { Item = "Old Coat", Amount = 1 }, { Item = "Mystery Thing", Amount = 1 } }
+    if extra then table.insert(list, extra) end
+    LocalPlayer:SetAttribute("Inventory", pack(list))
+end
+wear()
+LocalPlayer:SetAttribute("WeaponStat", "Strength")
+LocalPlayer:SetAttribute("CurrentGrimoire", "EvolvedMagna")
+LocalPlayer:SetAttribute("EquippedTitle", "Spirit Listener")
 LocalPlayer:SetAttribute("Race", "Elf")
 LocalPlayer:SetAttribute("RaceSpins", 12)
 
@@ -147,9 +157,21 @@ local function texts(b) local out = {}; for _, d in ipairs(b:GetDescendants()) d
 
 -- 1) lista, drops e marcados
 check("ja vem marcado so quem dropa algo util", on() == "Elf Leader, Galebound Archon, Shadow Lord", on())
-check("pelo dano ou pela magia nas tabelas do jogo", Hunt.rows["Shadow Lord"].why[1] == "Torn Black Cloak: +7 de dano" and Hunt.rows["Galebound Archon"].why[1] == "Rose: +90 de magia", table.concat(Hunt.rows["Shadow Lord"].why, ", "))
-check("icone, material e roupa fraca nao contam", #Hunt.rows["Valil"].why == 0 and #Hunt.rows["Galebound Archon"].why == 1 and #Hunt.rows["Elf Leader"].why == 1,
-    table.concat(Hunt.rows["Valil"].why, ", ") .. " | " .. table.concat(Hunt.rows["Elf Leader"].why, ", "))
+check("melhor do que ele usa, no mesmo espaco", Hunt.rows["Shadow Lord"].why[1] == "Torn Black Cloak: dano de 3.5 para 7" and Hunt.rows["Galebound Archon"].why[1] == "Drifter Ice Pants: magia de 35 para 230",
+    table.concat(Hunt.rows["Shadow Lord"].why, ", ") .. " | " .. table.concat(Hunt.rows["Galebound Archon"].why, ", "))
+check("icone, material, forca e troca nao marcam", #Hunt.rows["Valil"].why == 0 and #Hunt.rows["Elf Leader"].why == 1, table.concat(Hunt.rows["Valil"].why, ", ") .. " | " .. table.concat(Hunt.rows["Elf Leader"].why, ", "))
+check("mas a troca aparece explicada", string.find(texts(rowOf("Valil")), "1.5% Dark Boss Cape (troca: magia de 0 para 95, mas dano de 3.5 para 0)", 1, true) ~= nil, texts(rowOf("Valil")))
+wear({ Item = "Torn Black Cloak", Amount = 1 })
+runSim(2.5)
+check("ja tem a peca guardada: o boss dela desmarca", on() == "Elf Leader, Galebound Archon", on())
+wear()
+C.Combat.Slot = "1"
+Hunt.worn = nil
+runSim(2.5)
+check("atacando com a arma, vale a forca", string.find(on(), "Valil", 1, true) ~= nil and Hunt.rows["Valil"].why[1] == "Furtrim Crimson Pants: força de 185 para 230", on() .. " | " .. table.concat(Hunt.rows["Valil"].why, ", "))
+C.Combat.Slot = "2"
+runSim(2.5)
+check("e volta", on() == "Elf Leader, Galebound Archon, Shadow Lord", on())
 check("boss comum fica fora da lista", Hunt.rows["Boar Boss"] == nil)
 check("os drops aparecem ao lado de cada boss", string.find(texts(rowOf("Elf Leader")), "50% Dungeon Key (abre a Mana Dungeon)  ·  1% Unknown Relic", 1, true) ~= nil and string.find(texts(rowOf("Demon Bone Boss")), "drops ainda não lidos", 1, true) ~= nil,
     texts(rowOf("Elf Leader")) .. " | " .. texts(rowOf("Demon Bone Boss")))
@@ -261,14 +283,15 @@ check("nenhum marcado: avisa", string.find(tostring(S.hint), "Nenhum world boss 
 
 -- 10) relatorio, parar e trocar de modo
 local rep = H.Report()
-check("relatorio lista os drops", string.find(rep, "Shadow Lord", 1, true) ~= nil and string.find(rep, "1.5% Torn Black Cloak {AccessoryType=Back Damage=7 Rarity=Mythic}", 1, true) ~= nil and string.find(rep, "drops (jogo)", 1, true) ~= nil, string.sub(rep, 1, 200))
+check("relatorio lista os drops", string.find(rep, "Shadow Lord", 1, true) ~= nil and string.find(rep, "1.5% Torn Black Cloak {Back Damage=7 DamageMultiplier=1.5 Strength=150} [melhor: dano de 3.5 para 7]", 1, true) ~= nil and string.find(rep, "drops (jogo)", 1, true) ~= nil, string.sub(rep, 1, 200))
 local bag = string.match(rep, "Seus itens:.-\nVoo") or ""
 local function has(t) return string.find(bag, t, 1, true) ~= nil end
-check("relatorio: os itens, quantos e o que cada um da", has("5 item(ns)") and has("Furtrim Crimson Vest x2 {Damage=3 Health=160 Strength=35}") and has("Torn Black Cloak {AccessoryType=Back Damage=7 Rarity=Mythic} Level=3")
-    and has("Iron Ore x825") and has("Mystery Thing"), bag)
-check("o equipado e o melhor de cada espaco, sem juntar atributos", has("Hat | equipado: Thief Mask {AccessoryType=Hat Damage=6 Rarity=Mythic} | mais Damage: Thief Mask (6) ja equipado ; mais Magic: Rose (90)")
-    and has("Camisa | equipado: nao identificado | mais Damage: Furtrim Crimson Vest (3)"), bag)
-check("raca aparece e giro nao", has("Race=Elf") and not has("RaceSpins"), bag)
+check("relatorio: os itens, quantos e o que cada um da", has("7 item(ns)") and has("[Equipped=true] Cape x2 {Back Damage=3.5 DamageMultiplier=1.5}") and has("Leather Cape x2 {Back Damage=4.5 Strength=90} Level=3")
+    and has("Old Coat {Shirt Damage=2 Health=90}") and has("Iron Ore x825") and has("Mystery Thing"), bag)
+check("o equipado e o melhor de cada espaco, sem juntar atributos", has("Back | equipado: Cape | Damage: Leather Cape (4.5) ; DamageMultiplier: o equipado (1.5)") and has("Shirt | equipado: nada | Damage: Old Coat (2)"), bag)
+check("numeros so da tabela com Stats, e a outra a parte", string.find(rep, "Furtrim Crimson Pants {Pants Damage=9 FlatDamage=55 Strength=230}", 1, true) ~= nil and T.Hunt.stats[T.Logic.key("Furtrim Crimson Pants")].other == "Damage=3 Health=160 Strength=30",
+    tostring(T.Hunt.stats[T.Logic.key("Furtrim Crimson Pants")].other))
+check("raca e grimorio aparecem; giro e titulo nao", has("Race=Elf") and has("CurrentGrimoire=EvolvedMagna") and not has("RaceSpins") and not has("Title"), bag)
 LocalPlayer:SetAttribute("Inventory", "X:estranho")
 check("mochila em outro formato: mostra o texto cru", string.find(H.Report(), "nao li a mochila: X:estranho", 1, true) ~= nil)
 press(U.controls["Caçar world boss"])
