@@ -29,6 +29,7 @@ SCRIPT()
 runSim(1.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
+C.Move.UseBroom = false -- este mundo nao tem vassoura: sem isso cada viagem gastaria um R perdido
 local U, Eco = T.UI, T.Eco
 local function press(b) b.MouseButton1Click:Fire(); runSim(0.5) end
 local function until_(limit, fn)

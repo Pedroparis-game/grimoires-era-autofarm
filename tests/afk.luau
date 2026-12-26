@@ -85,6 +85,7 @@ SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
+C.Move.UseBroom = false -- este mundo nao tem vassoura: sem isso cada viagem gastaria um R perdido
 local L, Park = T.Logic, T.Park
 C.Farm.Mode = "Current"
 

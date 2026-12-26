@@ -189,9 +189,9 @@ check("parou no meio: fecha na hora", B.w.part.CanCollide and B.w.part.CanQuery 
 
 -- voo do script
 reset(Vector3.new(0, 3, 0))
-B.w = wall(60, 5000, { solid = true })
-t = trip(Vector3.new(120, 3, 0), 7)
-while root().Position.X < 57 and SIM.time - t.at < 20 do runSim(0.05) end
+B.w = wall(40, 5000, { solid = true })
+t = trip(Vector3.new(75, 3, 0), 7)
+while root().Position.X < 37 and SIM.time - t.at < 20 do runSim(0.05) end
 check("voo do script: tambem abre a parede", not B.w.part.CanCollide and not B.w.part.CanQuery, root().Position.X)
 check("e chega do outro lado com ela fechada", finish(t, 20) and t.ok and B.w.part.CanCollide, root().Position.X)
 
@@ -208,9 +208,9 @@ finish(t, 20)
 check("o chao nunca abre", t.ok and floor.CanCollide and floor.CanQuery and next(Move.open) == nil)
 W.cast = real
 reset(Vector3.new(0, 3, 0))
-B.w = wall(60, 5000, { loose = true })
-t = trip(Vector3.new(120, 3, 0), 7)
-while root().Position.X < 57 and SIM.time - t.at < 20 do runSim(0.05) end
+B.w = wall(40, 5000, { loose = true })
+t = trip(Vector3.new(75, 3, 0), 7)
+while root().Position.X < 37 and SIM.time - t.at < 20 do runSim(0.05) end
 check("peca solta (mob, carrinho) nao e parede", B.w.part.CanCollide, root().Position.X)
 S.farming = false
 runSim(0.5)
@@ -239,8 +239,13 @@ check("mira: parede perto faz subir mais em pe", L.broomAim(Vector3.new(0, 0, 0)
 
 -- perto nao monta
 reset(Vector3.new(0, 3, 0))
-t = trip(Vector3.new(120, 3, 0), 7)
+t = trip(Vector3.new(75, 3, 0), 7)
 check("perto vai pelo script, sem apertar R", finish(t, 20) and t.ok and B.presses == 0, B.presses)
+
+-- v56: trecho medio, que ate a v55 era todo do voo do script
+reset(Vector3.new(0, 3, 0))
+t = trip(Vector3.new(120, 3, 0), 7)
+check("120 studs: vai de vassoura", finish(t, 20) and t.ok and B.presses == 2 and Broom.why == "chegou", B.presses .. " " .. tostring(Broom.why))
 
 -- destino bem mais alto
 reset(Vector3.new(0, 3, 0))
@@ -293,6 +298,36 @@ runSim(2)
 check("R nao monta: segue pelo script na hora", Move.goal ~= nil and not hands())
 B.works = true
 check("volta a tentar no meio do caminho e chega montando", finish(t, 45) and t.ok and B.presses == 3, B.presses .. " " .. tostring(t.took))
+
+-- ja montou antes e o R se perde: aperta de novo; falhando mais, espera parado em vez de viajar pelo script
+reset(Vector3.new(0, 3, 0))
+Broom.ok, B.works = true, false
+t = trip(Vector3.new(4000, 3, 0), 7)
+runSim(1)
+B.works = true
+check("R perdido: aperta de novo e vai montado", finish(t, 60) and t.ok and B.presses == 3 and Broom.fails == 0, B.presses)
+reset(Vector3.new(0, 3, 0))
+Broom.ok, B.works, C.Move.FlySpeed = true, false, 300
+t = trip(Vector3.new(4000, 3, 0), 7)
+runSim(8)
+check("duas falhas seguidas: espera no lugar, sem voar pelo script", math.abs(root().Position.X) < 5 and Broom.fails >= 1, root().Position.X .. " " .. Broom.fails)
+runSim(6)
+check("na terceira o voo do script assume, para nao travar o farm", root().Position.X > 50 and Broom.fails >= 3, root().Position.X .. " " .. Broom.fails)
+B.works = true
+check("e ela volta logo que da", finish(t, 60) and t.ok and Broom.why == "chegou", Broom.why)
+C.Move.FlySpeed = 20
+
+-- chat aberto antes de sair
+reset(Vector3.new(0, 3, 0))
+C.Move.FlySpeed = 300
+SIM.typing = { ReleaseFocus = function() SIM.typing = nil end }
+T.Input.pressedAt = SIM.time
+t = trip(Vector3.new(4000, 3, 0), 7)
+runSim(5)
+check("digitando na hora de sair: espera, sem voar pelo script", math.abs(root().Position.X) < 5 and B.presses == 0, root().Position.X)
+SIM.typing = nil
+check("fechou o chat: vai de vassoura", finish(t, 60) and t.ok and B.presses == 2, B.presses)
+C.Move.FlySpeed = 20
 
 -- derrubado no meio
 reset(Vector3.new(0, 3, 0))
@@ -407,10 +442,16 @@ reset(Vector3.new(0, 3, 0))
 C.Farm.Mode, C.Farm.Mobs, C.Move.FlySpeed = "Mobs", { Ogre = true }, 60
 for i = 1, 3 do W.spawnMob("Ogre", Vector3.new(1500 + i * 30, 3, 0), 30) end
 T.Farm.step = realStep
-local hits = W.hits
+local hits, rides = W.hits, Broom.trips
 runSim(30)
+rides = Broom.trips - rides
 check("vai de vassoura e bate desmontado", W.hits - hits >= 9 and not mounted() and not hands() and S.kills >= 3, W.hits - hits .. " " .. S.status)
-check("entre mobs vizinhos nao monta", B.presses == 2, B.presses)
+local near = 0
+for i = Broom.trips - rides + 1, Broom.trips do
+    local from = tonumber(string.match(Broom.log[#Broom.log - (Broom.trips - i)] or "", ": (%d+) studs"))
+    if not from or from <= 80 then near += 1 end
+end
+check("entre mobs a 30 studs nao monta; so de 80 para cima", rides >= 1 and near == 0 and B.presses == rides * 2, rides .. " " .. B.presses)
 
 -- puxao e skill
 T.Farm.step = function() end

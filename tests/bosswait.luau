@@ -256,7 +256,7 @@ C.Quest.BossFill = true
 local M, Br = T.Move, T.Broom
 check("sem vassoura conta pelo voo do script", math.abs(M.eta(1100) - 10) < 0.01, M.eta(1100))
 C.Move.UseBroom, Br.pace, Br.nextAt, C.Move.FlySpeed = true, 100, -99, 20
-check("com a vassoura medida conta por ela, e perto pelo script", M.eta(5045) < 56 and M.eta(100) == 5, M.eta(5045) .. " " .. M.eta(100))
+check("com a vassoura medida conta por ela, e perto pelo script", M.eta(5045) < 56 and M.eta(70) == 3.5, M.eta(5045) .. " " .. M.eta(70))
 Br.nextAt = SIM.time + 60
 check("vassoura de castigo: volta a contar pelo script", M.eta(5000) == 250, M.eta(5000))
 
