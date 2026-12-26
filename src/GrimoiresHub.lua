@@ -179,9 +179,13 @@
       nao mudar nada; a grimoireseras.wiki/guides/bone-pact (lida em 25/12/2026) cita o objetivo "Break the Soul Crystals". NAO medido: nome e classe das maos, o
       texto do aviso, quanto cada uma aguenta e como o jogo marca que ele deitou; as linhas "protecao:" do relatorio trazem isso. A barra Mastery em portugues
       diz "MÁX", que a v46 nao reconhecia.
+    v48: o Pedro jogou a v47 e corrigiu em 26/12/2026: as vezes o jogo pede na tela para quebrar os cristais, e o hub demorava porque ia primeiro nas maos. Agora o
+      hub le a tela a cada meio segundo contra o Demon Bone Boss, e o aviso mais novo escolhe o alvo na hora: cristal, mao, ou o corpo quando os cristais acabam. Um
+      aviso que aparece no meio troca de alvo. Sem aviso, a ordem e a da v47. NAO medido: o texto do aviso; o hub reconhece as palavras crystal, cristal, hand e mao
+      com um verbo de bater ou quebrar, e o relatorio lista os textos que apareceram na luta ("textos novos na tela").
 ]]
 
-local VERSION = 47
+local VERSION = 48
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -5497,11 +5501,14 @@ end
 -- Boss protegido: o Demon Bone Boss. O Pedro explicou (25/12/2026): as maos dele caem no chao e aparece um aviso para bater na mao; batendo em cada uma ele deita,
 -- e ai da para bater nele; os cristais em volta nao precisam ser destruidos. MEDIDO no print dele ("Câmara dos Ossos"): o boss dentro de uma bolha roxa com a vida
 -- parada, uma mao no chao fora dela e quatro cristais com a placa "CRISTAL" e barra propria. NAO medido: o nome e a classe das maos, o texto do aviso, quanto uma
--- mao aguenta e como o jogo marca que ele deitou. Os cristais, e outros objetos com vida, so entram se bater nas maos nao adiantar por um minuto.
+-- mao aguenta e como o jogo marca que ele deitou. Em 26/12/2026 ele corrigiu: as vezes o jogo pede na tela para quebrar os cristais. O aviso mais novo escolhe o
+-- alvo na hora; sem aviso, as maos vem primeiro, e os cristais e outros objetos com vida so entram se elas nao adiantarem por um minuto.
 ------------------------------------------------------------------------------------------------
-local Shell = { RANGE = 300, HAND = 8, PROBE = 2.8, LATE = 60, bad = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), list = {}, log = {}, said = {}, known = {}, broken = 0,
-    at = -99, sayAt = -99, guis = {}, guiAt = -99, wide = {}, wideAt = -99, WORDS = { crystal = 1, cristal = 1, cristai = 1, hand = 2, mao = 2 },
+local Shell = { RANGE = 300, HAND = 8, PROBE = 2.8, LATE = 60, HOLD = 25, bad = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), list = {}, log = {}, texts = {}, calm = {}, calmAt = -99, known = {}, broken = 0,
+    at = -99, sayAt = -99, guis = {}, guiAt = -99, wide = {}, wideAt = -99, WORDS = { crystal = 1, cristal = 1, cristai = 1, hand = 2, mao = 2 }, VERBS = {},
     SPOTS = { function() return Move.side * 3 end, function() return Vector3.new(0, 3, 0) end, function() return Move.side * 1.5 end, function() return Move.side * 5 + Vector3.new(0, 1, 0) end } }
+
+for w in string.gmatch("break destroy shatter smash hit strike attack quebre quebrem quebrar destrua destruam destruir bata batam bater ataque ataquem atacar acerte acertem acertar", "%S+") do Shell.VERBS[w] = true end
 
 -- "CRISTAL", "Soul Crystals": 1; "Hit the hand!", "BoneHand_L": 2; "Crystalized Blood" e frases longas: nada.
 function Shell.kind(text)
@@ -5512,6 +5519,21 @@ end
 function Shell.isHand(name)
     local low = string.lower(name)
     return string.find(low, "hand", 1, true) ~= nil and not string.find(low, "handle", 1, true) or Shell.kind(name) == 2
+end
+-- O que um texto pede: 1 cristal, 2 mao. Com verbo vale o que vem depois dele ("The hands are up! Break the crystals"). loose: aviso da tela, que pode vir sem
+-- verbo ("Crystals 1/4"); a placa "CRISTAL" em cima do cristal esta sempre la e nao e pedido.
+function Shell.ask(text, loose)
+    if #text > 140 then return nil end
+    local verb, first, after, n = false, nil, nil, 0
+    for w in string.gmatch(Logic.key(text), "%S+") do
+        local rank = Shell.WORDS[w]
+        n, first, after, verb = n + 1, first or rank, after or verb and rank or nil, verb or Shell.VERBS[w] == true
+    end
+    if after and n <= 16 then return after end
+    if not loose or not first or n > (first == 2 and 8 or 12) then return nil end
+    local low = Logic.fold(text)
+    if first == 1 and not (string.find(low, "crystals", 1, true) or string.find(low, "cristais", 1, true) or string.find(low, "%d%s*/%s*%d")) then return nil end
+    return first
 end
 -- Onde o alvo esta: a peca, ou o Bone/Attachment que a placa ou o esqueleto apontam.
 function Shell.pos(c)
@@ -5554,7 +5576,7 @@ function Shell.alive(c)
 end
 
 -- Tudo o que se destroi perto do boss. wide: procura tambem objetos com vida que nao dizem o que sao.
-function Shell.find(target, wide)
+function Shell.find(target, wide, sheet)
     local now, at, body, out, used, shared = os.clock(), target.root.Position, target.model, {}, {}, {}
     local function add(part, rank, name, gui, spot)
         local key = spot or part
@@ -5584,11 +5606,13 @@ function Shell.find(target, wide)
                 if not i or now > i.till then
                     i = { till = now + 4 + math.random() * 2 }
                     for _, l in ipairs(gui:GetDescendants()) do
-                        if l:IsA("TextLabel") and not i.rank and #l.Text < 60 then i.rank, i.text = Shell.kind(l.Text), l.Text end
+                        if l:IsA("TextLabel") and not i.rank and #l.Text < 60 then i.rank, i.text, i.ask = Shell.kind(l.Text), l.Text, Shell.ask(l.Text) end
                     end
-                    if i.rank and string.find(gui:GetFullName(), "BossIndicators", 1, true) then i.rank = nil end -- os drops do painel
+                    if i.rank and string.find(gui:GetFullName(), "BossIndicators", 1, true) then i.rank, i.ask = nil, nil end -- os drops do painel
+                    if i.ask == 1 and on:IsDescendantOf(body) then i.rank = nil end -- pedido escrito em cima do boss: ele nao e o cristal
                     Shell.info[gui] = i
                 end
+                if i.ask and gui.Enabled and ((World.partPos(on) or at) - at).Magnitude < Shell.RANGE then Shell.hear(sheet, i.ask, i.text, gui:GetFullName()) end
                 if i.rank and gui.Enabled then add(on:IsA("Model") and World.rootOf(on) or on, i.rank, i.text, gui, spot) end
             end
         end
@@ -5652,36 +5676,100 @@ function Shell.lying(target, sheet)
     return now - math.max(sheet.lieAt, sheet.fellAt or -99) < 10
 end
 
--- Aviso na tela que fala em mao: guarda o texto para o relatorio.
-function Shell.listen(sheet)
-    if os.clock() - Shell.sayAt < 1 then return end
-    Shell.sayAt = os.clock()
+-- Um pedido visto agora. at: quando apareceu; till: ate quando vale depois de sumir da tela.
+function Shell.hear(sheet, rank, text, where)
+    local now, key = os.clock(), string.gsub(text, "%d+", "N")
+    local a = sheet.asks[key]
+    if not a or now - a.seen > 2 then
+        a = { rank = rank, text = text, at = now }
+        sheet.asks[key], sheet.shy = a, true
+        Shell.note("aviso " .. key, ("aviso na tela: '%s' em %s (%s)"):format(text, where, rank == 1 and "cristal" or "mao"))
+    end
+    a.seen, a.till = now, now + Shell.HOLD
+end
+-- O pedido que vale: o que apareceu por ultimo. Depois de sair da tela ele vale por HOLD segundos, ou ate o boss perder vida.
+function Shell.wanted(sheet)
+    local now, best = os.clock(), nil
+    for _, a in pairs(sheet.asks) do
+        if (now - a.seen < 1.5 or now < a.till and (sheet.fellAt or -99) < a.seen + 1) and (not best or a.at > best.at) then best = a end
+    end
+    return best
+end
+function Shell.clean(raw)
+    local text = Logic.trim((string.gsub(string.gsub(raw, "<[^<>]*>", ""), "%s+", " ")))
+    return text, (string.gsub(text, "%d[%d%.,:]*", "N"))
+end
+-- O que a tela costuma mostrar longe desses bosses: nao e novidade na luta.
+function Shell.rest()
+    if os.clock() - Shell.calmAt < 60 then return end
+    Shell.calmAt = os.clock()
     for _, t in ipairs(Screen.scan().texts) do
-        if #t.Text < 80 and Shell.kind(t.Text) == 2 and Screen.onScreen(t) then
-            sheet.shy = true
-            if #Shell.said < 5 and not table.find(Shell.said, t.Text) then
-                table.insert(Shell.said, t.Text)
-                Shell.note(t.Text, ("aviso na tela: '%s' em %s"):format(t.Text, Screen.path(t)))
+        local _, key = Shell.clean(t.Text)
+        Shell.calm[key] = true
+    end
+end
+-- Le os textos da tela: os pedidos e, num boss desses, o que apareceu durante a luta, para o relatorio dizer as palavras certas.
+function Shell.listen(target, sheet)
+    if os.clock() - Shell.sayAt < (sheet.shy and 0.5 or 1) then return end
+    Shell.sayAt = os.clock()
+    local first = sheet.base == nil and next(Shell.calm) == nil
+    sheet.base = sheet.base or {}
+    for _, t in ipairs(Screen.scan().texts) do
+        local raw, i = t.Text, sheet.labels[t]
+        if (not i or i.raw ~= raw or i.rank) and Screen.onScreen(t) then
+            local text, key = Shell.clean(raw)
+            local flat = t:FindFirstAncestorOfClass("BillboardGui") == nil
+            i = { raw = raw, rank = Shell.ask(text, flat), line = i and i.line }
+            sheet.labels[t] = i
+            if i.rank then Shell.hear(sheet, i.rank, text, Screen.path(t)) end
+            if first then sheet.base[key] = true
+            elseif sheet.shy and flat and #text <= 140 and not sheet.base[key] and not Shell.calm[key] and string.find(key, "%a%a%a") then
+                sheet.base[key] = true
+                if i.line and string.sub(text, 1, #i.line.text) == i.line.text then i.line.text = text -- escrito letra por letra
+                elseif not Shell.texts[key] then
+                    i.line = { text = text, path = string.sub(Screen.path(t), -45), at = os.clock() - sheet.at, key = key }
+                    Shell.texts[key] = true
+                    table.insert(Shell.texts, i.line)
+                    if #Shell.texts > 24 then Shell.texts[table.remove(Shell.texts, 1).key] = nil end
+                end
             end
         end
     end
 end
 
--- No que bater agora em vez do corpo; nil se o boss esta perdendo vida ou deitado, ou se e hora de experimentar o corpo. Uma volta: cada mao que esta embaixo (a
--- que tem aviso primeiro), depois o corpo por uns segundos.
+-- No que bater agora em vez do corpo; nil se o boss esta perdendo vida ou deitado, ou se e hora de experimentar o corpo. Pedido de cristal na tela: cada cristal, e
+-- depois o corpo. Senao uma volta: cada mao que esta embaixo (a que tem aviso primeiro), depois o corpo por uns segundos.
 function Shell.due(target, sheet)
     local now = os.clock()
     local quiet = now - (sheet.fellAt or sheet.at)
-    if sheet.fellAt and quiet < 3 or not sheet.fellAt and not sheet.shy and quiet < 4 then return nil end
-    Shell.listen(sheet)
-    if Shell.lying(target, sheet) or now - sheet.probeAt < Shell.PROBE then return nil end
+    local open = sheet.fellAt and quiet < 3 or not sheet.fellAt and not sheet.shy and quiet < 4
+    if sheet.shy or not open then Shell.listen(target, sheet) end
+    local want = Shell.wanted(sheet)
+    local gems = want ~= nil and want.rank == 1
+    if open and not gems or Shell.lying(target, sheet) and not (gems and want.at > sheet.lieAt) then return nil end
+    local probing = now - sheet.probeAt < Shell.PROBE and not (want and want.rank == 2 and now - want.at < 2)
+    if probing and not gems then return nil end
     if now - Shell.at > 0.5 or Shell.owner ~= target.model then
         local many = #Shell.list > 0 and Shell.owner == target.model
-        Shell.at, Shell.owner, Shell.list = now, target.model, Shell.find(target, quiet > (many and Shell.LATE or 12))
-        if #Shell.list == 0 and quiet > 12 and not sheet.told then sheet.told = true; Shell.survey(target) end
+        Shell.at, Shell.owner, Shell.list = now, target.model, Shell.find(target, quiet > (many and Shell.LATE or 12) or gems and sheet.bare, sheet)
+        if #Shell.list == 0 and (quiet > 12 or gems) and not sheet.told then sheet.told = true; Shell.survey(target) end
     end
     local _, _, root = World.character()
     local low, hands, best, bestD = math.huge, 0, nil, nil
+    if gems then
+        local any = false
+        for _, c in ipairs(root and Shell.list or {}) do
+            if (c.rank == 1 or c.rank == 3 and sheet.bare) and Shell.alive(c) then
+                local d = (Shell.pos(c) - root.Position).Magnitude
+                any = true
+                if (Shell.bad[c.key] or 0) <= now and (not best or d < bestD) then best, bestD = c, d end
+            end
+        end
+        sheet.bare = not any and not want.broke -- pediu e nenhum tem placa: na proxima leitura vale qualquer objeto com vida
+        if best then want.over = nil; return best end
+        if want.broke and not want.over then want.over, sheet.probeAt = true, now + 2; return nil end -- quebrou todos: o corpo primeiro
+        if open or probing then return nil end
+    end
     for _, c in ipairs(root and Shell.list or {}) do
         if c.rank == 2 and Shell.alive(c) then low, hands = math.min(low, Shell.pos(c).Y), hands + 1 end
     end
@@ -5731,6 +5819,7 @@ function Shell.survey(target)
 end
 
 -- Voa ate o alvo e bate nele. Mao: por HAND segundos (mais, se ela tem aviso), ate ela subir, sumir, ou o boss deitar ou perder vida. O resto: ate quebrar.
+-- Um pedido novo na tela por outro alvo larga este na hora.
 -- Devolve true se mudou alguma coisa.
 function Shell.smash(on, c, target, sheet)
     local status, boss, hand = State.status, target.model.Name, c.rank == 2
@@ -5741,8 +5830,12 @@ function Shell.smash(on, c, target, sheet)
     local where, wait, moved = Shell.describe(c.spot or c.model or c.part), hand and 2.5 or (first or bar0) and 3 or 6, false
     local proxy = c.spot and Shell.proxy()
     local part = proxy or c.part
+    local asked, turned = Shell.wanted(sheet), false
     Broom.dismount()
     while on() do
+        Shell.listen(target, sheet)
+        local want = Shell.wanted(sheet)
+        if want and want.at > began and (want.rank == 2) ~= hand then why, turned = "o jogo pediu " .. (hand and "os cristais" or "a mao"), true; break end
         if not Shell.alive(c) then why = hand and "sumiu" or "quebrou"; break end
         local char, _, root = World.character()
         if not char or Act.busy then break end
@@ -5781,14 +5874,17 @@ function Shell.smash(on, c, target, sheet)
         end
     end
     local here = on() and World.character() ~= nil
-    local good = here and (why ~= nil and why ~= "a mao subiu" or moved)
-    if why == "quebrou" and here then Shell.broken += 1 elseif here and not hand then Shell.bad[c.key] = os.clock() + 30 end
-    if hand then
+    local good = here and (why ~= nil and why ~= "a mao subiu" and not turned or moved)
+    if why == "quebrou" and here then
+        Shell.broken += 1
+        if asked and asked.rank == 1 then asked.broke, asked.till = true, os.clock() + Shell.HOLD end
+    elseif here and not hand and not turned then Shell.bad[c.key] = os.clock() + 30 end
+    if hand and not turned then
         sheet.slapped[c.key] = true
         if good then Shell.known[boss] = true end
     end
-    Shell.note(c.name .. (why or ""), ("%s: '%s' %s em %.0f s, %d golpes, posicao %d | vida %s para %s, barra %s para %s | altura %.0f, boss %.0f | %s"):format(boss, c.name, why or "nada mudou", os.clock() - began, swings, spot,
-        tostring(first), tostring(hp), tostring(bar0), tostring(bar), startY or -1, sheet.body.Position.Y, where))
+    Shell.note(c.name .. (why or ""), ("%s: '%s' %s em %.0f s, %d golpes, posicao %d | vida %s para %s, barra %s para %s | altura %.0f, boss %.0f | pedido: %s | %s"):format(boss, c.name, why or "nada mudou", os.clock() - began, swings, spot,
+        tostring(first), tostring(hp), tostring(bar0), tostring(bar), startY or -1, sheet.body.Position.Y, asked and (asked.rank == 1 and "cristal" or "mao") or "nenhum", where))
     if proxy then proxy:Destroy() end
     Shell.at, State.status, Move.combat = -99, status, false
     Move.stop()
@@ -5839,7 +5935,7 @@ end
 function Combat.newSheet(target)
     local ok, size = pcall(function() return target.model:GetExtentsSize() end)
     return { hp = target.hum.Health, first = target.hum.Health, max = target.hum.MaxHealth, lost = 0, falls = 0, near = 0, far = 0, close = math.huge, readAt = -99, attrs = {}, turns = {},
-        around = {}, crowd = 0, ids = {}, at = os.clock(), body = target.root, partAt = -99, probeAt = -99, slapped = {}, smashed = 0, lies = 0, shy = Shell.known[target.model.Name] or Logic.hasWords(target.model.Name, "demon bone"), hits = Combat.hits, swings = Combat.clicks, size = ok and typeof(size) == "Vector3" and size or nil }
+        around = {}, crowd = 0, ids = {}, at = os.clock(), body = target.root, partAt = -99, probeAt = -99, slapped = {}, asks = {}, labels = {}, smashed = 0, lies = 0, shy = Shell.known[target.model.Name] or Logic.hasWords(target.model.Name, "demon bone"), hits = Combat.hits, swings = Combat.clicks, size = ok and typeof(size) == "Vector3" and size or nil }
 end
 function Combat.sheetText(f)
     local turns, ids, around = {}, {}, {}
@@ -5863,6 +5959,7 @@ function Combat.fight(target, maxTime, alive, probe)
     local sheet = boss and Combat.newSheet(target) or nil
     Combat.mastery = nil
     State.hint = nil
+    if not (sheet and sheet.shy) then Shell.rest() end
     while alive() do
         local char, hum, root = World.character()
         if not char then result = "morto"; break end
@@ -10848,6 +10945,11 @@ function Farm.report()
     Hunt.read()
     add("World boss: %s | %s | mortos: %s", CONFIG.Farm.Mode == "World" and "ligado" or "desligado", Hunt.line(), next(Hunt.kills) and Logic.dump(Hunt.kills, 2, 200) or "nenhum")
     for _, l in ipairs(Shell.log) do add("  protecao: %s%s", l.n > 1 and l.n .. "x, a ultima: " or "", l.line) end
+    if #Shell.texts > 0 then
+        local out = {}
+        for _, l in ipairs(Shell.texts) do table.insert(out, ("%d s '%s' em %s"):format(l.at, l.text, l.path)) end
+        add("  textos novos na tela nessas lutas: %s", table.concat(out, " ; "))
+    end
     for _, l in ipairs(Hunt.long) do add("  luta: %s", l.text) end
     for _, line in ipairs(Hunt.log) do add("  luta: %s", line) end
     for _, r in ipairs(Hunt.list) do
