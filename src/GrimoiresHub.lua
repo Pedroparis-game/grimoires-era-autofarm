@@ -187,9 +187,11 @@
       95.5k/95.5k e os cristais com a placa "CRISTAL"; a v48 ja reconhece esse texto. No mesmo print o hub dizia "indo até Demon Bone Boss" com o personagem ja
       encostado nele: a luta, e a leitura do aviso, so comecavam a 12 studs do centro do corpo. Agora comecam quando ele encosta no corpo de um boss grande, e a volta
       ate o corpo no meio da luta para se o jogo pedir outra coisa. A conversa dos jogadores nao conta como aviso. NAO medido: o aviso da mao e o texto em ingles.
+    v50: pedido do Pedro em 26/12/2026: tela preta, menos FPS e graficos leves para farmar AFK, cada um com o seu botao na aba Inicio. A tela preta mostra o status e o
+      botao de voltar. NAO medido: se o Roblox dele aceita desligar o 3D, quanto o PC alivia e se o executor tem setfpscap; a linha "Economia:" do relatorio diz isso.
 ]]
 
-local VERSION = 49
+local VERSION = 50
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -282,6 +284,7 @@ local DEFAULT_CONFIG = {
     Safety = { RestBelow = 0, ResumeAt = 80, MaxDeaths = 0, -- RestBelow e MaxDeaths 0 = nunca
         StopAfterMin = 0, AntiAfk = true },
     Esp = { Targets = false, Bosses = false, Givers = false, Distance = 600 },
+    Eco = { Black = false, Fps = 0, Light = false }, -- tela preta; limite de FPS (0 = nao mexe); graficos leves
     UI = { Scale = 1, StatusBar = true, Minimized = false },
     Codes = { Tried = {}, Auto = true },
     Prize = { Auto = true }, -- pega sozinho as recompensas gratis (passe, conquistas, missoes diarias)
@@ -10352,6 +10355,120 @@ function Prize.dungeons()
     return out
 end
 
+------------------------------------------------------------------------------------------------
+-- Economia para o farm AFK: tela preta, limite de FPS e graficos leves. Nao abre nem muda o menu de configuracoes do jogo, e ao desligar tudo volta ao que era.
+-- LIDO em 26/12/2026 (devforum.roblox.com/t/4559340 e /t/1175600): RunService:Set3dRenderingEnabled so aceita permissao alta, e um teste diz que hoje ela nao faz
+-- nada. Por isso o hub confere as chamadas de desenho (Stats.SceneDrawcallCount) e, se elas nao cairem, fecha o angulo da camera para 1 grau: quase nada fica no
+-- quadro. setfpscap e getfpscap vem do executor. Na simulacao, a 20 FPS o farm erra o anel e a 15 cai no vazio ao parar na dungeon; por isso o menor limite e 30.
+------------------------------------------------------------------------------------------------
+local Eco = { cap = 0, frames = 0, fpsAt = os.clock(), was = setmetatable({}, { __mode = "k" }), dimmed = 0, links = {}, job = 0, black = false, lit = false,
+    KINDS = { ParticleEmitter = true, Trail = true, Fire = true, Smoke = true, Sparkles = true, BloomEffect = true, BlurEffect = true, SunRaysEffect = true, DepthOfFieldEffect = true } }
+
+function Eco.scene()
+    local ok, n = pcall(function() return game:GetService("Stats").SceneDrawcallCount end)
+    return ok and tonumber(n) or nil
+end
+
+-- fps 0: devolve o limite que havia antes.
+function Eco.limit(fps)
+    if fps == Eco.cap or type(setfpscap) ~= "function" then return end
+    if Eco.cap == 0 then
+        local ok, n = pcall(function() return getfpscap() end)
+        if ok and type(n) == "number" and n ~= fps then Eco.free = n
+        else -- o executor nao diz: o limite comum logo acima do que estava rodando
+            Eco.free = 60
+            for _, v in ipairs({ 240, 165, 144, 120, 60 }) do if (Eco.fps or 60) <= v + 5 then Eco.free = v end end
+        end
+    end
+    local ok, err = pcall(setfpscap, fps > 0 and fps or Eco.free)
+    Eco.cap, Eco.capErr = fps, not ok and tostring(err) or nil
+end
+
+function Eco.dim(d)
+    if Eco.KINDS[d.ClassName] and Eco.was[d] == nil and d.Enabled then
+        Eco.was[d], d.Enabled, Eco.dimmed = true, false, Eco.dimmed + 1
+    end
+end
+function Eco.light(on)
+    if on == Eco.lit then return end
+    Eco.lit, Eco.job = on, Eco.job + 1
+    local job, lighting = Eco.job, game:GetService("Lighting")
+    local ok, err = pcall(function() -- so o motor nesta sessao; so existe para executor
+        local r = settings().Rendering
+        if on then Eco.level = r.QualityLevel; r.QualityLevel = Enum.QualityLevel.Level01
+        elseif Eco.level then r.QualityLevel, Eco.level = Eco.level, nil end
+    end)
+    Eco.levelNote = ok and "aceitou" or tostring(err)
+    if on then
+        Eco.shadows, lighting.GlobalShadows = lighting.GlobalShadows, false
+        for _, holder in ipairs({ workspace, lighting }) do table.insert(Eco.links, holder.DescendantAdded:Connect(Eco.dim)) end
+        task.spawn(function()
+            for _, holder in ipairs({ workspace, lighting }) do
+                for i, d in ipairs(holder:GetDescendants()) do
+                    if Eco.job ~= job then return end
+                    Eco.dim(d)
+                    if i % 4000 == 0 then task.wait() end
+                end
+            end
+        end)
+    else
+        for _, l in ipairs(Eco.links) do l:Disconnect() end
+        lighting.GlobalShadows, Eco.links = Eco.shadows, {}
+        for d in pairs(Eco.was) do if d.Parent then d.Enabled = true end end
+        table.clear(Eco.was)
+    end
+end
+
+-- Com o angulo fechado nada preso ao mundo aparece na tela, nem o aviso do E de um bau ou NPC. So na viagem de vassoura e na luta o hub nao precisa disso.
+function Eco.calm()
+    if not State.farming then return true end
+    return (Move.combat or Broom.flying) and not Act.busy and not State.dungeon and CONFIG.Farm.FreeMouse
+end
+function Eco.widen()
+    local cam = workspace.CurrentCamera
+    if cam and Eco.fov then cam.FieldOfView, Eco.fov = Eco.fov, nil end
+end
+function Eco.frame()
+    local cam = workspace.CurrentCamera
+    if not (cam and Eco.narrow and Eco.calm()) then Eco.widen(); return end
+    if cam.FieldOfView > 1.5 then Eco.fov = cam.FieldOfView end -- o jogo tambem muda o angulo: vale o ultimo dele
+    cam.FieldOfView = 1
+end
+function Eco.dark(on)
+    if on == Eco.black then return end
+    Eco.black, Eco.darkAt, Eco.narrow, Eco.after, Eco.last = on, os.clock(), false, nil, nil
+    if on then Eco.before = Eco.scene() end
+    local ok, err = pcall(function() RunService:Set3dRenderingEnabled(not on) end)
+    Eco.engine = ok and "aceitou" or tostring(err)
+    if on then RunService:BindToRenderStep("GrimoiresHubEco", Enum.RenderPriority.Last.Value + 1, Eco.frame)
+    else RunService:UnbindFromRenderStep("GrimoiresHubEco"); Eco.widen() end
+end
+
+connect(RunService.Heartbeat, function() Eco.frames += 1 end)
+function Eco.tick()
+    local now, e = os.clock(), CONFIG.Eco
+    if now - Eco.fpsAt >= 1 then Eco.fps, Eco.frames, Eco.fpsAt = Eco.frames / (now - Eco.fpsAt), 0, now end
+    Eco.limit(e.Fps > 0 and (Act.busy and math.max(e.Fps, 60) or e.Fps) or 0) -- minijogo depende do tempo: roda solto enquanto ele durar
+    Eco.light(e.Light)
+    Eco.dark(e.Black)
+    if Eco.black and not Eco.after and now - Eco.darkAt > 2 then
+        Eco.after = Eco.scene() or -1
+        Eco.narrow = not Eco.before or Eco.before == 0 or Eco.after < 0 or Eco.after > Eco.before * 0.3
+    elseif Eco.fov and not Eco.last and now - Eco.darkAt > 5 then Eco.last = Eco.scene() end
+end
+function Eco.off()
+    Eco.limit(0)
+    Eco.light(false)
+    Eco.dark(false)
+end
+function Eco.text()
+    local e = CONFIG.Eco
+    return ("tela preta %s | limite %s | graficos leves %s | FPS agora %s | desligar o 3D: %s, desenhos por quadro %s para %s, com a camera fechada %s | setfpscap %s%s | qualidade: %s, %d efeitos desligados"):format(
+        e.Black and "ligada" or "desligada", e.Fps > 0 and e.Fps or "nenhum", e.Light and "ligados" or "desligados", Eco.fps and math.floor(Eco.fps + 0.5) or "?",
+        Eco.engine or "nao usado", tostring(Eco.before), tostring(Eco.after), Eco.narrow and tostring(Eco.last or "?") or "nao precisou",
+        type(setfpscap) == "function" and "existe" or "NAO existe", Eco.capErr and " (" .. Eco.capErr .. ")" or "", Eco.levelNote or "nao usada", Eco.dimmed)
+end
+
 local Esp = { marks = {} }
 
 function Esp.mark(model, root, label, color)
@@ -10932,6 +11049,7 @@ function Farm.report()
     add("Grimoires Hub v%d | GameId %s | PlaceId %s | PlaceVersion %s", VERSION, tostring(game.GameId), tostring(game.PlaceId), tostring(game.PlaceVersion))
     add("Nivel: %s (%s) | modo %s | voo %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
+    add("Economia: %s", Eco.text())
     if CONFIG.Farm.Mode == "Mine" then Mine.report(add) end -- a copia corta o fim: no modo Minerar, ele vem antes dos itens
     table.insert(out, "Seus itens:")
     local ok, bag = pcall(Farm.bag)
@@ -11339,7 +11457,20 @@ function UI.build()
     round(bar, 15)
     outline(bar, C.stroke)
     local barText = label(bar, "", 12, C.text, MEDIUM, { Size = UDim2.new(1, -28, 1, 0), Position = UDim2.fromOffset(14, 0), TextXAlignment = Enum.TextXAlignment.Center })
-    State.hubFrames = { window, bubble, bar }
+
+    ---------------- tela preta ----------------
+    local dark = frame(gui, { Name = "Dark", Size = UDim2.fromScale(1.2, 1.2), Position = UDim2.fromScale(-0.1, -0.1), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = -10, Visible = false })
+    local night = frame(gui, { Name = "Night", Size = UDim2.fromOffset(460, 230), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, ZIndex = -9, Visible = false })
+    local function line(y, h, size, color, font)
+        return label(night, "", size, color, font, { Size = UDim2.new(1, 0, 0, h), Position = UDim2.fromOffset(0, y), TextXAlignment = Enum.TextXAlignment.Center })
+    end
+    line(0, 16, 12, C.dim, MEDIUM).Text = "Tela preta ligada. O farm continua."
+    local nightStatus, nightMission, nightHint, nightStats = line(26, 28, 20, C.text, BOLD), line(60, 18, 13, C.dim, MEDIUM), line(82, 18, 12, C.gold, REGULAR), line(110, 18, 13, C.text, MEDIUM)
+    local wake = textButton(night, "VOLTAR A VER O JOGO  (F7)", 14, { Name = "Wake", Size = UDim2.fromOffset(260, 42), Position = UDim2.new(0.5, -130, 0, 148), BackgroundColor3 = C.accent, Visible = false })
+    round(wake, 11)
+    connect(wake.MouseButton1Click, function() CONFIG.Eco.Black = false; markDirty() end)
+    UI.controls.Wake = wake
+    State.hubFrames = { window, bubble, bar, wake }
 
     local function fit()
         local vp = workspace.CurrentCamera.ViewportSize
@@ -11592,6 +11723,15 @@ function UI.build()
     end, C.gold)
     toggle(away, "Mouse livre", "O hub não move nem clica com o seu mouse", CONFIG.Farm, "FreeMouse")
     toggle(away, "Mouse só quando você sair", "Só em minijogo de clique, 90 s depois de você parar", CONFIG.Farm, "MouseWhenAway")
+
+    local eco = card(home, "Economia para farmar AFK")
+    toggle(eco, "Tela preta", "Esconde o jogo e mostra só o status. F7 liga e desliga", CONFIG.Eco, "Black")
+    toggle(eco, "Gráficos leves", "Sem sombras, partículas e efeitos. Ao desligar, volta", CONFIG.Eco, "Light")
+    choice(eco, "FPS", { { 0, "FPS livre" }, { 60, "60" }, { 45, "45" }, { 30, "30" } }, CONFIG.Eco, "Fps")
+    note(eco, function()
+        if type(setfpscap) ~= "function" then return "Seu executor não tem a função que limita o FPS." end
+        return ("FPS agora: %s. Nos minijogos o limite sobe para 60 sozinho."):format(Eco.fps and math.floor(Eco.fps + 0.5) or "?")
+    end)
 
     ---------------- Missoes ----------------
     local missions = tab("Missões")
@@ -11912,7 +12052,7 @@ function UI.build()
     local look = card(settings, "Janela")
     slider(look, "Tamanho", CONFIG.UI, "Scale", 0.7, 1.3, 0.05, "x", fit)
     toggle(look, "Barra de status", "Aparece no topo com o hub minimizado", CONFIG.UI, "StatusBar")
-    note(look, function() return "F6 liga e desliga o farm. Ctrl direito minimiza. End encerra." end)
+    note(look, function() return "F6 liga e desliga o farm. F7 liga e desliga a tela preta. Ctrl direito minimiza. End encerra." end)
     local lim = card(settings, "Limites")
     slider(lim, "Parar o farm após", CONFIG.Safety, "StopAfterMin", 0, 480, 15, " min")
     note(lim, function() return CONFIG.Safety.StopAfterMin == 0 and "0 = sem limite de tempo." or nil end)
@@ -11960,12 +12100,21 @@ function UI.build()
         local rel = q.max and math.clamp(q.cur / q.max, 0, 1) or 0
         return q.mob .. (q.entry and "  ·  " .. q.entry.giver or ""), ("%d/%s"):format(q.cur, tostring(q.max or "?")), rel
     end
+    local reopen = false
+    watch(function() return CONFIG.Eco.Black == true end, function(on)
+        dark.Visible, night.Visible, wake.Visible = on, on, on
+        if on then reopen = not CONFIG.UI.Minimized; UI.setMinimized(true) elseif reopen then reopen = false; UI.setMinimized(false) end
+    end)
     table.insert(UI.updaters, function()
         local name, count, rel = missionLine()
         missionText.Text, missionCount.Text = name, count
         progress.Size = UDim2.fromScale(rel, 1)
         bubbleCount.Text = count
-        bar.Visible = CONFIG.UI.Minimized and CONFIG.UI.StatusBar
+        bar.Visible = CONFIG.UI.Minimized and CONFIG.UI.StatusBar and not dark.Visible
+        if dark.Visible then
+            nightStatus.Text, nightMission.Text, nightHint.Text = State.status, count ~= "" and name .. "  ·  " .. count or name, State.filling or State.hint or ""
+            nightStats.Text = ("Nível %s  ·  %d abates  ·  %d missões  ·  %s  ·  %s FPS"):format(tostring(Quest.level() or "?"), State.kills, State.missions, Logic.formatTime(Farm.elapsed()), Eco.fps and math.floor(Eco.fps + 0.5) or "?")
+        end
         barText.Text = count ~= "" and ("%s   |   %s"):format(State.status, count) or State.status
     end)
 
@@ -11986,6 +12135,7 @@ function State.unload()
     State.closing = true
     Farm.set(false)
     Move.stop()
+    Eco.off()
     if State.gui then State.gui.Enabled = false end
     Move.settle()
     Store.dirty = true
@@ -12034,6 +12184,7 @@ every(1, "minerio", function() if CONFIG.Farm.Mode == "Mine" or os.clock() - Min
 every(0.5, "vida", Combat.watch)
 every(0.15, "revide", Foe.poll)
 every(0.5, "esp", Esp.tick)
+every(0.25, "economia", Eco.tick)
 every(5, "config", Store.save)
 every(5, "camara AFK", Afk.tick)
 every(5, "recompensas", Prize.tick)
@@ -12069,6 +12220,7 @@ connect(LocalPlayer.CharacterAdded, watchDeath)
 connect(UserInputService.InputBegan, function(i, processed)
     if processed then return end
     if i.KeyCode == Enum.KeyCode.F6 then Farm.set(not State.farming)
+    elseif i.KeyCode == Enum.KeyCode.F7 then CONFIG.Eco.Black = not CONFIG.Eco.Black; markDirty()
     elseif i.KeyCode == Enum.KeyCode.RightControl then UI.setMinimized(not CONFIG.UI.Minimized)
     elseif i.KeyCode == Enum.KeyCode.End then State.unload() end
 end)
@@ -12077,7 +12229,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, Mine = Mine, Shell = Shell, ROUTE = ROUTE },
+    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, Mine = Mine, Shell = Shell, Eco = Eco, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end

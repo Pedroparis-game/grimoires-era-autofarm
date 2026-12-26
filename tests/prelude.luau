@@ -168,7 +168,7 @@ local DEFAULTS = { Visible = true, Enabled = true, Health = 100, MaxHealth = 100
 local TEXT = { "TextLabel", "TextButton", "TextBox" }
 local OWN = {
     Visible = { "GuiObject" }, Text = TEXT, TextTransparency = TEXT, TextColor3 = TEXT, PlaceholderText = { "TextBox" },
-    Enabled = { "LayerCollector", "ProximityPrompt", "UIStroke", "UIGradient", "Highlight", "BaseScript" },
+    Enabled = { "LayerCollector", "ProximityPrompt", "UIStroke", "UIGradient", "Highlight", "BaseScript", "ParticleEmitter", "Trail", "BlurEffect" },
     Rotation = { "GuiObject" }, BackgroundColor3 = { "GuiObject" }, BackgroundTransparency = { "GuiObject" }, Active = { "GuiObject" },
     AbsolutePosition = { "GuiBase2d" }, AbsoluteSize = { "GuiBase2d" }, GroupTransparency = { "CanvasGroup" },
     Image = { "ImageLabel", "ImageButton" }, ImageColor3 = { "ImageLabel", "ImageButton" }, ImageTransparency = { "ImageLabel", "ImageButton" },
@@ -178,7 +178,7 @@ local OWN = {
     MaxActivationDistance = { "ProximityPrompt", "ClickDetector" }, HoldDuration = { "ProximityPrompt" }, ActionText = { "ProximityPrompt" },
     ObjectText = { "ProximityPrompt" }, KeyboardKeyCode = { "ProximityPrompt" }, Triggered = { "ProximityPrompt" },
     PrimaryPart = { "Model" }, Character = { "Player" }, Value = { "ValueBase" }, WorldPosition = { "Attachment" },
-    CameraType = { "Camera" }, CameraSubject = { "Camera" }, ViewportSize = { "Camera" },
+    CameraType = { "Camera" }, CameraSubject = { "Camera" }, ViewportSize = { "Camera" }, FieldOfView = { "Camera" },
 }
 
 local Instance = {}
