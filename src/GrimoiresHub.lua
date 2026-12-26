@@ -197,9 +197,11 @@
       Escolhe pelo que da para alcancar fechado, espera embaixo do que ainda esta caindo e, sem nenhum que compense, anda com o treno.
     v53: pedidos do Pedro em 26/12/2026: nunca mais seguir o treno (na v52 ele ia atras do Papai Noel com varios presentes no chao); o dourado sempre primeiro; e de alguns presentes saem uns "Papai Noel do mal" que atacam e
       dao doce. O hub mata todos antes do proximo presente e pega o que cair. O nome deles nao foi medido: ver Gift.evil.
+    v54: o Pedro disse em 26/12/2026 que no Demon Bone Boss o hub ainda ia nas maos em vez dos cristais. Agora cristal de pe vem primeiro, com ou sem aviso na tela, e
+      depois o corpo. Se o cristal nao perder a barra, vai nas maos e tenta de novo mais tarde.
 ]]
 
-local VERSION = 53
+local VERSION = 54
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -5528,7 +5530,8 @@ end
 -- e ai da para bater nele; os cristais em volta nao precisam ser destruidos. MEDIDO no print dele ("Câmara dos Ossos"): o boss dentro de uma bolha roxa com a vida
 -- parada, uma mao no chao fora dela e quatro cristais com a placa "CRISTAL" e barra propria. NAO medido: o nome e a classe das maos, o texto do aviso, quanto uma
 -- mao aguenta e como o jogo marca que ele deitou. Em 26/12/2026 ele corrigiu: as vezes o jogo pede na tela para quebrar os cristais. O aviso mais novo escolhe o
--- alvo na hora; sem aviso, as maos vem primeiro, e os cristais e outros objetos com vida so entram se elas nao adiantarem por um minuto.
+-- alvo na hora. Depois de jogar a v53 ele disse que o hub ainda ia na mao em vez do cristal: agora, com cristal de pe, o cristal vem primeiro mesmo sem aviso, e a
+-- mao so passa na frente enquanto a tela estiver pedindo ela, ou se o cristal nao perder a barra.
 ------------------------------------------------------------------------------------------------
 local Shell = { RANGE = 300, HAND = 8, PROBE = 2.8, LATE = 60, HOLD = 25, bad = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), list = {}, log = {}, texts = {}, calm = {}, calmAt = -99, known = {}, broken = 0,
     at = -99, sayAt = -99, guis = {}, guiAt = -99, wide = {}, wideAt = -99, WORDS = { crystal = 1, cristal = 1, cristai = 1, hand = 2, mao = 2 }, VERBS = {},
@@ -5705,12 +5708,13 @@ function Shell.lying(target, sheet)
 end
 
 -- Um pedido visto agora. at: quando apareceu; till: ate quando vale depois de sumir da tela.
-function Shell.hear(sheet, rank, text, where)
+function Shell.hear(sheet, rank, text, where, flat)
     local now, key = os.clock(), string.gsub(text, "%d+", "N")
     local a = sheet.asks[key]
     if not a or now - a.seen > 2 then
-        a = { rank = rank, text = text, at = now }
+        a = { rank = rank, text = text, at = now, flat = flat }
         sheet.asks[key], sheet.shy = a, true
+        if rank == 1 then sheet.gemsOff = nil; table.clear(Shell.bad) end -- o que nao quebrava antes do pedido pode quebrar agora
         Shell.note("aviso " .. key, ("aviso na tela: '%s' em %s (%s)"):format(text, where, rank == 1 and "cristal" or "mao"))
     end
     a.seen, a.till = now, now + Shell.HOLD
@@ -5749,7 +5753,7 @@ function Shell.listen(target, sheet)
             local flat, chat = t:FindFirstAncestorOfClass("BillboardGui") == nil, t:FindFirstAncestorOfClass("ScrollingFrame") ~= nil -- conversa dos jogadores
             i = { raw = raw, rank = not chat and Shell.ask(text, flat) or nil, line = i and i.line }
             sheet.labels[t] = i
-            if i.rank then Shell.hear(sheet, i.rank, text, Screen.path(t)) end
+            if i.rank then Shell.hear(sheet, i.rank, text, Screen.path(t), flat) end
             if first then sheet.base[key] = true
             elseif sheet.shy and flat and not chat and #text <= 140 and not sheet.base[key] and not Shell.calm[key] and string.find(key, "%a%a%a") then
                 sheet.base[key] = true
@@ -5765,8 +5769,24 @@ function Shell.listen(target, sheet)
     end
 end
 
--- No que bater agora em vez do corpo; nil se o boss esta perdendo vida ou deitado, ou se e hora de experimentar o corpo. Pedido de cristal na tela: cada cristal, e
--- depois o corpo. Senao uma volta: cada mao que esta embaixo (a que tem aviso primeiro), depois o corpo por uns segundos.
+-- A tela (e nao a placa em cima da mao) esta pedindo a mao agora.
+function Shell.slap(want) return want ~= nil and want.rank == 2 and want.flat and os.clock() - want.seen < 1.5 end
+-- O cristal de pe mais perto, e se ha algum. Nao vale por um tempo depois de um que nao perdeu a barra.
+function Shell.standing(sheet, from)
+    local now, best, bestD, any = os.clock(), nil, nil, false
+    if not sheet.shy or now < (sheet.gemsOff or -99) then return nil, false end
+    for _, c in ipairs(Shell.list) do
+        if c.rank == 1 and Shell.alive(c) then
+            local d = (Shell.pos(c) - from).Magnitude
+            any = true
+            if (Shell.bad[c.key] or 0) <= now and (not best or d < bestD) then best, bestD = c, d end
+        end
+    end
+    return best, any
+end
+
+-- No que bater agora em vez do corpo; nil se o boss esta perdendo vida ou deitado, ou se e hora de experimentar o corpo. Cristal de pe ou pedido na tela: cada
+-- cristal, e depois o corpo. Senao uma volta: cada mao que esta embaixo (a que tem aviso primeiro), depois o corpo por uns segundos.
 function Shell.due(target, sheet)
     local now = os.clock()
     local quiet = now - (sheet.fellAt or sheet.at)
@@ -5798,6 +5818,10 @@ function Shell.due(target, sheet)
         if best then want.over = nil; return best end
         if want.had and not any and not want.over then want.over, sheet.probeAt = true, now + 2; return nil end -- acabaram: o corpo primeiro
         if open or probing then return nil end
+    elseif root and not Shell.slap(want) then
+        local c, any = Shell.standing(sheet, root.Position)
+        if c then sheet.gemming = true; return c end
+        if sheet.gemming and not any then sheet.gemming, sheet.probeAt = nil, now + 2; return nil end -- quebrou todos: agora o corpo
     end
     for _, c in ipairs(root and Shell.list or {}) do
         if c.rank == 2 and Shell.alive(c) then low, hands = math.min(low, Shell.pos(c).Y), hands + 1 end
@@ -5859,15 +5883,19 @@ function Shell.smash(on, c, target, sheet)
     local where, wait, moved = Shell.describe(c.spot or c.model or c.part), hand and 2.5 or (first or bar0) and 3 or 6, false
     local proxy = c.spot and Shell.proxy()
     local part = proxy or c.part
-    local asked, turned = Shell.wanted(sheet), false
+    local asked, turned, lookAt = Shell.wanted(sheet), false, os.clock() + 1
     Broom.dismount()
     while on() do
         Shell.listen(target, sheet)
         local want = Shell.wanted(sheet)
-        if want and want.at > began and (want.rank == 2) ~= hand then why, turned = "o jogo pediu " .. (hand and "os cristais" or "a mao"), true; break end
+        if want and want.at > began and (want.rank == 2) ~= hand and (want.rank == 1 or want.flat) then why, turned = "o jogo pediu " .. (hand and "os cristais" or "a mao"), true; break end
         if not Shell.alive(c) then why = hand and "sumiu" or "quebrou"; break end
         local char, _, root = World.character()
         if not char or Act.busy then break end
+        if hand and os.clock() >= lookAt and not Shell.slap(want) then
+            lookAt, Shell.list = os.clock() + 1, Shell.find(target, false, sheet)
+            if Shell.standing(sheet, root.Position) then why, turned = "tem cristal de pe", true; break end
+        end
         Combat.draw(char)
         local pos = Shell.pos(c)
         if proxy then proxy.CFrame = CFrame.new(pos) end
@@ -5907,7 +5935,13 @@ function Shell.smash(on, c, target, sheet)
     if why == "quebrou" and here then
         Shell.broken += 1
         if asked and asked.rank == 1 then asked.till = os.clock() + Shell.HOLD end
-    elseif here and not hand and not turned then Shell.bad[c.key] = os.clock() + 30 end
+    elseif here and not hand and not turned then
+        Shell.bad[c.key] = os.clock() + 30
+        if c.rank == 1 and not moved and not (asked and asked.rank == 1) then -- este nao quebra agora: vai nas maos, e tenta de novo mais tarde
+            sheet.gemTries = (sheet.gemTries or 0) + 1
+            sheet.gemsOff, sheet.gemming = os.clock() + 25 * sheet.gemTries, nil
+        end
+    end
     if hand and not turned then
         sheet.slapped[c.key] = true
         if good then Shell.known[boss] = true end
