@@ -192,9 +192,12 @@
     v51: pedido do Pedro em 26/12/2026: pegar sozinho os presentes de Natal. Quando um aparece, em qualquer modo, o hub voa ate ele, aperta E e volta ao que estava
       fazendo; no meio de uma luta com boss e dentro da dungeon, nao. As fontes e o que falta medir estao acima de Gift.judge.
       A tela preta passa a cobrir a janela inteira em qualquer escala do hub, na frente de todas as telas, e nao some quando o hub clica num botao.
+    v52: relatorio da v51 durante o evento, e pedido do Pedro em 26/12/2026: "foque em presente, depois em boss ou em qualquer outra coisa". A v51 terminava a luta com
+      o boss antes e voltava para ele entre um presente e outro, e perdeu os 4 que tentou. Agora larga tudo assim que um presente aparece e so volta quando acabam.
+      Escolhe pelo que da para alcancar fechado, espera embaixo do que ainda esta caindo e, sem nenhum que compense, anda com o treno.
 ]]
 
-local VERSION = 51
+local VERSION = 52
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -205,7 +208,8 @@ local NAMES = { Mobs = "Npcs", Givers = "QuestGivers", GiverSuffix = " Quest Giv
     Aim = { { "Rep_Core", "Remotes", "MousePosition" }, { "Rep_Core", "Remotes", "Magic", "MousePosition" } },
     Guide = "QuestGuide", -- "Mob:Water Wizard", "Tags:ESC_C1_Wagon"
     Panels = "BossIndicators", Active = "ActiveQuests", -- JSON: [{"Step":"Light the holy braziers 0/3","Id":"STORY_5_1","Guide":"Tags:SO_C5_Beacons",...}]
-    QuestPos = "QuestAlvo", QuestText = "QuestAlvoNome", Escort = "EscortReady", InCombat = "InCombat" }
+    QuestPos = "QuestAlvo", QuestText = "QuestAlvoNome", Escort = "EscortReady", InCombat = "InCombat",
+    Gifts = "ChristmasGifts", Sleigh = "SantaSleigh" } -- em Workspace (PlaceVersion 2769)
 
 ------------------------------------------------------------------------------------------------
 -- Rota de missoes, medida nas placas dos NPCs (PlaceVersion 2762). World.readRoute le as placas de novo ao abrir, entao
@@ -268,7 +272,7 @@ local DEFAULT_CONFIG = {
         BossHunt = false,   -- modos "Auto" e "Current": entre um abate e outro, mata tambem os bosses do nivel do jogador que estiverem vivos
         BossEvery = 10,     -- minutos ate cacar o mesmo boss de novo
         ScrollFirst = true, -- na Mana Dungeon, procura o pergaminho em tudo antes de lutar
-        Gifts = true,       -- evento de Natal: pega cada presente que aparecer
+        Gifts = true,       -- evento de Natal: presente vem antes de tudo, menos da dungeon
         Dungeon = true,     -- dentro da Mana Dungeon: mata os NPCs e pega o pergaminho de espirito
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true, -- Level 0 = ler do jogo
@@ -965,7 +969,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Mundo: personagem, mobs e NPCs achados pelo nome
 ------------------------------------------------------------------------------------------------
-local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, boards = {}, ores = {}, gems = {}, homes = {}, festive = {}, born = {}, names = {} }
+local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, boards = {}, ores = {}, gems = {}, homes = {}, born = {}, names = {} }
 
 -- Modo Minerar; as funcoes ficam na parte do ciclo do farm. KINDS: nome do jogo e nome na tela, na ordem da lista. RARE: os que o Pedro pediu, mais o de mana
 -- (Mythic em grimoires-era.wiki/materials, lido em 24/12/2026). PLAIN: os comuns. Os outros seguem a raridade que o jogo da ao item (Mine.rare).
@@ -1008,7 +1012,6 @@ function World.track(inst)
     elseif inst:IsA("Model") or inst:IsA("BasePart") then
         local low = string.lower(inst.Name)
         if string.find(low, "chest", 1, true) then World.chests[inst] = true end
-        for _, w in ipairs({ "present", "gift", "xmas", "christmas", "santa", "noel", "candy" }) do if string.find(low, w, 1, true) then World.festive[inst] = true end end
         for _, w in ipairs({ "ruby", "diamond", "emerald", "esmerald" }) do if string.find(low, w, 1, true) then World.gems[inst] = true end end
         -- "Iron Deposit" e o nome na wiki; o do objeto nao foi medido. "Ore" com maiuscula e no fim da palavra: "Core" e "Forest" ficam de fora
         if string.find(inst.Name, "Deposit", 1, true) or string.find(inst.Name, "Ore%f[%L]") then World.ores[inst] = true end
@@ -1021,7 +1024,7 @@ connect(workspace.DescendantAdded, function(inst)
 end)
 connect(workspace.DescendantRemoving, function(inst)
     World.humanoids[inst], World.prompts[inst], World.clicks[inst], World.chests[inst], World.boards[inst], World.ores[inst] = nil, nil, nil, nil, nil, nil
-    World.gems[inst], World.homes[inst], World.festive[inst] = nil, nil, nil
+    World.gems[inst], World.homes[inst] = nil, nil
     World.born[inst], World.names[inst], State.skipMob[inst] = nil, nil, nil
 end)
 
@@ -2209,7 +2212,7 @@ function Broom.travel(goal, alive)
     local push, still, level, lookAt, fast = nil, 0, 0, now, 0
     Broom.wall, Broom.flat, Broom.high = nil, false, false
     local cave = State.dungeon ~= nil -- la dentro vai em linha reta pelas paredes: subir sairia da dungeon
-    Broom.goal, Broom.cruise = goal, cave and goal.Y + 4 or math.max(root.Position.Y, goal.Y) + CONFIG.Move.FlyAltitude
+    Broom.goal, Broom.cruise = goal, cave and goal.Y + 4 or math.max(Broom.low and math.min(root.Position.Y, goal.Y + 60) or root.Position.Y, goal.Y) + CONFIG.Move.FlyAltitude
     repeat
         _, _, root = World.character()
         now = os.clock()
@@ -2773,7 +2776,8 @@ function Move.fly(goal, within, alive, toGround)
 end
 
 -- Presentes do evento de Natal; as funcoes ficam antes do ciclo do farm.
-local Gift = { skip = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), normal = {}, odd = {}, log = {}, seen = {}, seenN = 0, santa = {}, readAt = os.clock(), calmFor = 0, taken = 0, lost = 0, failed = 0,
+local Gift = { skip = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), first = setmetatable({}, { __mode = "k" }), fails = setmetatable({}, { __mode = "k" }), ended = setmetatable({}, { __mode = "k" }),
+    mine = setmetatable({}, { __mode = "k" }), births = {}, lives = {}, notes = {}, drops = {}, raw = {}, sightAt = -999, taken = 0, lost = 0, failed = 0,
     WORDS = { present = true, presente = true, gift = true, candy = true, doce = true }, EVENT = { christma = true, xma = true, natal = true, holiday = true }, -- sem o "s" do fim: Logic.key tira o plural
     GET = { open = true, collect = true, claim = true, grab = true, take = true, pick = true, loot = true, abrir = true, pegar = true, coletar = true, coleta = true, recolher = true },
     NO = { shop = true, store = true, loja = true, talk = true, speak = true, falar = true, conversar = true, buy = true, comprar = true, trade = true, trocar = true, exchange = true, portal = true, enter = true, entrar = true, purchase = true, robux = true, send = true, enviar = true, chest = true, bau = true } }
@@ -2783,26 +2787,16 @@ function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
     if flatDist(root.Position, goal) > 150 then Move.preload(goal) end
-    local cut = false
-    local function go() -- apanhou, ou apareceu um presente, no caminho: para, resolve e segue viagem
-        cut = cut or Gift.due() ~= nil
-        return not cut and alive() and Foe.due() == nil
-    end
+    local function go() return alive() and Foe.due() == nil end -- apanhou no caminho: para, revida e segue viagem
     while true do
         if Broom.wants(root.Position, goal) then
             Broom.travel(goal, go)
             if not alive() then return false end
         end
-        local result = Foe.due() == nil and not cut and Move.fly(goal, within, go, toGround)
+        local result = Foe.due() == nil and Move.fly(goal, within, go, toGround)
         if result == true then return true end
         if alive() and Foe.due() then
             Foe.fight(alive)
-            _, _, root = World.character()
-            if not root then return false end
-        elseif alive() and cut then
-            cut = false
-            local gift = Gift.due()
-            if gift then Gift.take(gift, alive) end
             _, _, root = World.character()
             if not root then return false end
         elseif result ~= "vassoura" then
@@ -3297,7 +3291,7 @@ function Quest.goMarked(m)
     for _, id in ipairs(Boss.activeIds()) do before[id] = true end
     local function alive()
         local now = Quest.readMark()
-        return State.running and State.farming and State.mode() == "Current" and now ~= nil and now.key == m.key
+        return State.running and State.farming and not Gift.cut() and State.mode() == "Current" and now ~= nil and now.key == m.key
     end
     local function new()
         for _, a in ipairs(Quest.active() or {}) do if type(a) == "table" and type(a.Id) == "string" and not before[a.Id] then return a end end
@@ -3336,7 +3330,7 @@ function Quest.goMarked(m)
         task.wait(0.4)
         World.readRoute()
         State.status = "Falando com " .. prompt.ObjectText
-        talk = Quest.dialog(prompt, function() return State.running and State.farming and State.mode() == "Current" end, function() return new() ~= nil or not alive() end)
+        talk = Quest.dialog(prompt, function() return State.running and State.farming and not Gift.cut() and State.mode() == "Current" end, function() return new() ~= nil or not alive() end)
         if not new() then task.wait(1) end
         why = "conversei, e a missão não entrou"
     end
@@ -3351,7 +3345,7 @@ function Quest.goMarked(m)
         Quest.nextNote = ("O jogo marcou %s e o hub pegou %s"):format(name, a.Id)
         Quest.followMain() -- ja troca a missao em andamento, antes da proxima volta do farm
         notify("Próxima missão: " .. a.Id .. ".")
-    elseif State.farming and now and now.key == m.key then
+    elseif State.farming and not Gift.cut() and now and now.key == m.key then
         local soft = State.died ~= died and "dead" or talk == "menu" and "menu" or nil
         local rest = Quest.again(m.key, soft, 600)
         Quest.markBad[m.key], Quest.menuBad = os.clock() + rest, soft == "menu" and m.key or nil
@@ -3370,7 +3364,7 @@ function Quest.retake()
     task.wait(3)
     local s, q = Quest.sub, State.quest
     if not s or Store.place().swap or q and not q.done or Quest.inActive(s.mob, s.npc) then return end
-    Quest.accept({ model = s.npc, giver = s.npc, mobs = { s.mob }, id = s.mob }, function() return State.running and State.farming and State.mode() == "Current" end)
+    Quest.accept({ model = s.npc, giver = s.npc, mobs = { s.mob }, id = s.mob }, function() return State.running and State.farming and not Gift.cut() and State.mode() == "Current" end)
 end
 
 -- A missao nova que o hub pegou vale mesmo sem ser a rastreada (MEDIDO na v29: pegar uma nao muda a rastreada). Le o andamento em ActiveQuests.
@@ -3403,7 +3397,7 @@ end
 function Quest.goNext(e)
     local from, p = Quest.sub.mob, Store.place()
     State.hint = ("Nível %d: a de %s já passou. Vou pegar a de %s (nível %d)."):format(Quest.level() or 0, from, e.id, e.level)
-    local ok, err, soft = Quest.accept(e, function() return State.running and State.farming and State.mode() == "Current" end)
+    local ok, err, soft = Quest.accept(e, function() return State.running and State.farming and not Gift.cut() and State.mode() == "Current" end)
     if not ok then task.wait(1) end
     if ok or Quest.inActive(e.id, e.model) then
         p.main, p.swap = { id = e.id, npc = e.model, track = LocalPlayer:GetAttribute("CurrentQuest") }, nil
@@ -3413,7 +3407,7 @@ function Quest.goNext(e)
         notify("Próxima missão: " .. e.id .. ".")
         return
     end
-    if State.farming then
+    if State.farming and not Gift.cut() then
         local rest = Quest.again(e.id, soft, 600)
         State.blocked[e.id] = os.clock() + rest
         State.hint = (err or "Não consegui pegar a de " .. e.id) .. (rest < 600 and ". Já vou tentar de novo." or ". Tento de novo em 10 minutos.")
@@ -6047,9 +6041,7 @@ function Combat.fight(target, maxTime, alive, probe)
             Combat.skills(dist, target)
             if os.clock() - farSince > 5 then -- parede ou desnivel no caminho
                 Move.stop()
-                Gift.hold = sheet ~= nil -- nao larga um boss no meio da luta
                 local there = Move.to(target.root.Position, CONFIG.Combat.Range * 0.7, function() return alive() and not (sheet and Shell.due(target, sheet)) end)
-                Gift.hold = false
                 if not there and not sheet then result = "tempo"; break end -- boss que corre: vai atras de novo
                 farSince = os.clock()
             end
@@ -6097,7 +6089,7 @@ local Farm = {}
 local Afk = { EVERY = 45, at = -99, signs = 0, seen = {}, path = Store.dir .. "/afk.json",
     queue = queue_on_teleport or queueonteleport or syn and syn.queue_on_teleport or fluxus and fluxus.queue_on_teleport }
 
-function Farm.alive() return State.running and State.farming end
+function Farm.alive() return State.running and State.farming and not Gift.cut() end
 
 function Farm.wait(seconds)
     local t = os.clock() + seconds
@@ -8260,7 +8252,10 @@ function Farm.huntBoss(b)
     local function alive() return Farm.alive() and CONFIG.Farm.BossHunt and State.mode() == mode end
     State.status, State.hint = "Caçando " .. b.name .. " no caminho", nil
     Boss.rest[b.key] = os.clock() + CONFIG.Farm.BossEvery * 60
-    if b.dist > 25 and not Move.to(b.root.Position, 12, alive) then return end
+    if b.dist > 25 and not Move.to(b.root.Position, 12, alive) then
+        if not Farm.alive() then Boss.rest[b.key] = nil end -- largou por causa de um presente: volta nele depois
+        return
+    end
     Park.fight = { name = b.model.Name, at = os.clock() }
     local result = Combat.fight(b, 120, alive, true)
     Park.fight.at = os.clock()
@@ -8268,7 +8263,7 @@ function Farm.huntBoss(b)
     if result == "abate" then
         State.kills += 1
         Boss.kills[b.key] = (Boss.kills[b.key] or 0) + 1
-    elseif result == "morto" then -- morreu para ele: volta ja, e na segunda morte Park.died deixa esse boss de lado
+    elseif result == "morto" or not Farm.alive() then -- largou por causa de um presente, ou morreu para ele: volta ja, e na segunda morte Park.died deixa esse boss de lado
         Boss.rest[b.key] = nil
     end
 end
@@ -8539,7 +8534,7 @@ end
 -- O mesmo, so quando da para largar o que esta fazendo. rival: so player.
 function Foe.due(rival)
     if next(Foe.list) == nil or Foe.busy or not State.farming or not CONFIG.Combat.HitBack or Act.busy or Quest.talking or Quest.inScene()
-        or coroutine.running() ~= Foe.thread or State.dungeon and (State.dungeon.sweep or State.dungeon.scroll) then return nil end -- na dungeon, o pergaminho vem antes
+        or Gift.busy or coroutine.running() ~= Foe.thread or Gift.focus() or State.dungeon and (State.dungeon.sweep or State.dungeon.scroll) then return nil end -- na dungeon, o pergaminho vem antes
     local _, hum = World.character()
     return hum and not Combat.lowHealth(hum) and Foe.next(rival) or nil
 end
@@ -9996,11 +9991,29 @@ function Mine.report(add, short)
 end
 
 ------------------------------------------------------------------------------------------------
--- Evento de Natal. DITO pelo Pedro (26/12/2026): acontece a cada 3 horas de servidor, o presente se pega com E e caem varios. MEDIDO no print dele: o texto "Evento de
--- Natal termina em:" e o chat "Um presente de Natal dourado apareceu!". LIDO em grimoireseras.wiki/guides/christmas-event: dura uns 30 minutos, o Papai Noel voa
--- soltando presentes e elfos guardam alguns. NAO medido: o nome do objeto e do prompt. Vale o prompt que fala em presente, gift ou candy; e, com 10 minutos de hub
--- fora do evento para saber o que e normal, o prompt de pegar que so existe durante ele e aparece em 3 lugares ou mais.
+-- Presentes do evento de Natal. MEDIDO no relatorio da v51 (PlaceVersion 2769): cada presente e um Model de Workspace.ChristmasGifts, com o prompt em
+-- Hit.ChristmasGift ('Christmas Gift' ou 'Golden Christmas Gift', 'Open', segurar 0.6 s, alcance 10) e os atributos From, Ground, SpawnAt, LandAt, Kind,
+-- Guarded e, depois de aberto, Opened=true. Aparecem para o cliente de qualquer distancia. O treno e Workspace.SantaSleigh.
+-- ASSUMIDO: LandAt no relogio do servidor (InCombatUntil, que esta no mesmo relatorio, usa ele) e Ground como o lugar da queda.
+-- NAO MEDIDO: quanto um presente dura ate outro jogador abrir, a velocidade do treno e se o prompt fica desligado com o guarda vivo. O relatorio grava os tres.
+-- DITO pelo Pedro: presente primeiro, boss e o resto depois. Enquanto ha presente, ou o treno passa, Farm.alive() responde false para todo o resto do farm.
 ------------------------------------------------------------------------------------------------
+function Gift.on() return State.running and State.farming and CONFIG.Farm.Gifts end
+function Gift.focus()
+    if not Gift.on() or State.dungeon or Act.busy then return false end
+    local now = os.clock()
+    if Gift.pending then return true end
+    if Gift.textAt and now - Gift.textAt > 6 then return now - Gift.sightAt < 5 end -- o jogo ja tirou o aviso do evento
+    return now - Gift.sightAt < (Gift.sleigh() and 120 or 45)
+end
+-- Hora de largar o que o farm esta fazendo. A conversa com um NPC e o bau do boss que acabou de morrer terminam antes: sao poucos segundos.
+function Gift.cut()
+    if Gift.busy or coroutine.running() ~= Foe.thread or Quest.talking then return false end
+    local k = State.bossKill
+    return not (k and os.clock() - k.at < 20) and Gift.focus()
+end
+
+-- Prompt de presente fora da pasta medida (doce caido no chao, por exemplo).
 function Gift.judge(inst)
     local i = Gift.info[inst]
     if i and i.a == inst.ActionText and i.o == inst.ObjectText then return i end
@@ -10013,18 +10026,15 @@ function Gift.judge(inst)
         if up:IsA("Model") and up:FindFirstChildOfClass("Humanoid") then i.no = true end -- NPC, loja ou jogador
         up = up.Parent
     end
-    local event = false
+    local event, get = false, false
     for w in string.gmatch(Logic.key(name), "%S+") do
         i.no, i.yes, event = i.no or Gift.NO[w], i.yes or Gift.WORDS[w], event or Gift.EVENT[w]
         i.gold = i.gold or w == "gold" or w == "golden" or w == "dourado"
     end
-    for w in string.gmatch(Logic.key(i.a .. " " .. i.o), "%S+") do i.get = i.get or Gift.GET[w] end
-    i.yes = i.yes or event and i.get -- "Christmas Box" + "Open"
-    i.sig = Logic.key(i.o .. " " .. i.a .. " " .. (inst.Parent and inst.Parent.Name or ""))
+    for w in string.gmatch(Logic.key(i.a .. " " .. i.o), "%S+") do get = get or Gift.GET[w] end
+    i.yes = i.yes or event and get -- "Christmas Box" + "Open"
     return i
 end
-
--- O texto do evento esta na tela?
 function Gift.window()
     for _, t in ipairs(Screen.scan().texts) do
         if #t.Text < 80 and not t:FindFirstAncestorOfClass("ScrollingFrame") then
@@ -10036,170 +10046,258 @@ function Gift.window()
     return nil
 end
 
--- Moedas do evento, em atributo do jogador ou no contador da tela; o nome nao foi medido.
-function Gift.purse()
-    local sum = 0
-    for k, v in pairs(LocalPlayer:GetAttributes()) do if type(v) == "number" and string.find(string.lower(k), "cand", 1, true) then sum += v end end
-    for _, t in ipairs(Screen.scan(true).texts) do
-        local n = tonumber((string.gsub(t.Text, "[%s,%.]", "")))
-        if n and string.find(string.lower(Screen.path(t)), "cand", 1, true) then sum += n end
-    end
-    return sum
+function Gift.clock()
+    local ok, now = pcall(function() return workspace:GetServerTimeNow() end)
+    return ok and tonumber(now) or nil
 end
-
-function Gift.note(line)
-    if Gift.seen[line] or Gift.seenN >= 14 then return end
-    Gift.seen[line], Gift.seenN = true, Gift.seenN + 1
+-- Segundos desde que caiu; negativo: ainda esta caindo. Sem relogio que sirva, conta de quando o hub viu.
+function Gift.age(g)
+    local at, now = g.model and tonumber(g.model:GetAttribute("LandAt")), Gift.clock()
+    if at and now and math.abs(now - at) < 3600 then return now - at end
+    return os.clock() - (Gift.first[g.key] or os.clock())
+end
+function Gift.live(g)
+    if not g.key.Parent or not g.key:IsDescendantOf(workspace) then return false end
+    if g.model then return g.model:GetAttribute("Opened") ~= true end
+    return g.prompt.Enabled
+end
+function Gift.pos(g)
+    local ground = g.model and toVector(g.model:GetAttribute("Ground"))
+    if ground and Gift.age(g) < 0 then return ground end
+    return g.prompt and World.promptPos(g.prompt) or g.model and World.partPos(g.model) or ground
+end
+-- Quanto vale ir nele: a chance de ainda estar fechado quando eu chegar, por segundo gasto. O que ja resistiu fechado por mais tempo tende a durar mais.
+function Gift.rate(g, from)
+    local pos = Gift.pos(g)
+    if not pos then return 0 end
+    local eta, age = Move.eta((pos - from).Magnitude), Gift.age(g)
+    local late, stood = math.max(eta + math.min(age, 0), 0), math.max(age, 0) + 5
+    return stood / (stood + late) * (g.gold and 2 or 1) * (g.guarded and 0.6 or 1) * (g.prompt and age > 1 and not g.prompt.Enabled and 0.3 or 1) / (math.max(eta, -age) + 2)
+end
+-- De quanto em quanto tempo cai um novo.
+function Gift.every()
+    local b = Gift.births
+    return #b >= 3 and math.clamp((b[#b] - b[1]) / (#b - 1), 3, 60) or 10
+end
+function Gift.sleigh()
+    local s = Gift.sled
+    return s and os.clock() - s.movedAt < 5 and s or nil
 end
 
 function Gift.read()
     local now = os.clock()
-    local step = math.min(now - Gift.readAt, 5)
-    Gift.readAt = now
     if now - (Gift.lookAt or -99) > 2 then
         Gift.lookAt = now
         local text = Gift.window()
-        if text and not Gift.active then Gift.activeAt, Gift.followed = now, 0 end
-        if text then Gift.activeText = text end
+        if text then Gift.activeText, Gift.textAt = text, now end
         Gift.active = text ~= nil
-        for inst in pairs(World.festive) do
-            if inst.Parent and Gift.seenN < 14 then Gift.note((string.gsub(Shell.describe(inst), "%d%d+", "N"))) end
-            local low = string.lower(inst.Name)
-            if inst:IsA("Model") and (string.find(low, "santa", 1, true) or string.find(low, "noel", 1, true)) then
-                local pos, s = World.partPos(inst), Gift.santa[inst] or {}
-                if pos and s.pos and (pos - s.pos).Magnitude > 10 then s.movedAt = now end
-                s.pos = pos
-                Gift.santa[inst] = s
+    end
+    local model = workspace:FindFirstChild(NAMES.Sleigh)
+    local at, s = model and World.partPos(model), Gift.sled
+    if not at then Gift.sled = nil
+    elseif not s then Gift.sled = { pos = at, at = now, vel = Vector3.zero, movedAt = -99 }
+    elseif now - s.at >= 0.4 then
+        local step = at - s.pos
+        s.vel, s.pos, s.at = step / (now - s.at), at, now
+        if step.Magnitude > 2 then s.movedAt, s.top = now, math.max(s.top or 0, s.vel.Magnitude) end
+    end
+    local _, _, root = World.character()
+    local best, count, waiting, open = nil, 0, 0, 0
+    local function add(g)
+        if not Gift.live(g) then return end
+        if not Gift.first[g.key] then
+            Gift.first[g.key] = now
+            if g.model and Gift.scanned then
+                table.insert(Gift.births, now)
+                if #Gift.births > 10 then table.remove(Gift.births, 1) end
             end
         end
-        for inst in pairs(Gift.santa) do if not World.festive[inst] then Gift.santa[inst] = nil end end
+        count += 1
+        if (Gift.fails[g.key] or 0) < 4 then waiting += 1 end
+        if root and (Gift.skip[g.key] or 0) <= now then
+            g.rate = Gift.rate(g, root.Position)
+            if g.rate > 0 and (not best or g.rate > best.rate) then best = g end
+        end
     end
-    if not Gift.active then Gift.calmFor += step end
-    local _, _, root = World.character()
-    local best, score, count, odd = nil, nil, 0, {}
+    local folder = workspace:FindFirstChild(NAMES.Gifts)
+    for _, m in ipairs(folder and folder:GetChildren() or {}) do
+        if m:IsA("Model") then
+            local kind, prompt = m:GetAttribute("Kind"), m:FindFirstChildWhichIsA("ProximityPrompt", true)
+            local g = { key = m, model = m, prompt = prompt, guarded = m:GetAttribute("Guarded") == true,
+                gold = type(kind) == "string" and kind ~= "Common" or prompt ~= nil and Gift.judge(prompt).gold == true }
+            if m:GetAttribute("Opened") == true then
+                open += 1
+                if Gift.first[m] and not Gift.ended[m] then -- quanto ele durou no chao
+                    table.insert(Gift.lives, ("%.0f%s"):format(Gift.age(g), Gift.mine[m] and " (eu)" or g.guarded and " (com guarda)" or ""))
+                    if #Gift.lives > 12 then table.remove(Gift.lives, 1) end
+                end
+                Gift.ended[m] = true
+            end
+            local sample = (g.gold and "dourado" or "comum") .. (g.guarded and " com guarda" or "")
+            if not Gift.raw[sample] and prompt and root then
+                local attrs, hit = {}, World.promptPos(prompt)
+                local function show(v) return typeof(v) == "Vector3" and ("(%d, %d, %d)"):format(v.X, v.Y, v.Z) or string.sub(tostring(v), 1, 60) end
+                for k, v in pairs(m:GetAttributes()) do table.insert(attrs, k .. "=" .. show(v)) end
+                table.sort(attrs)
+                Gift.raw[sample] = ("%s | %s | prompt em %s, ligado %s | relogio do servidor %s"):format(m.Name, table.concat(attrs, " "), show(hit), tostring(prompt.Enabled), tostring(Gift.clock()))
+            end
+            add(g)
+        end
+    end
     for inst in pairs(World.prompts) do
         local i = Gift.judge(inst)
-        if not i.no and inst.Enabled then
-            local ok = i.yes
-            if not ok and i.get then
-                if not Gift.active then Gift.normal[i.sig] = true
-                elseif not Gift.normal[i.sig] and Gift.calmFor > 600 and (World.born[inst] or -99) >= Gift.activeAt - 10 then
-                    odd[i.sig] = (odd[i.sig] or 0) + 1
-                    if odd[i.sig] >= 3 then Gift.odd[i.sig] = true end
-                    ok = Gift.odd[i.sig]
-                end
-            end
-            local pos = ok and World.promptPos(inst)
-            if pos then
-                count += 1
-                Gift.note(("prompt '%s' '%s' em %s"):format(i.o, i.a, (string.gsub(inst:GetFullName(), "%d%d+", "N"))))
-                local d = root and (pos - root.Position).Magnitude - (i.gold and 1000 or 0)
-                if d and (Gift.skip[inst] or 0) <= now and (not best or d < score) then best, score = inst, d end
-            end
-        end
+        if i.yes and not i.no and inst.Enabled and not (folder and inst:IsDescendantOf(folder)) then add({ key = inst, prompt = inst, gold = i.gold == true }) end
     end
-    Gift.next, Gift.count = best, count
+    Gift.scanned, Gift.best, Gift.count, Gift.opened, Gift.pending = true, best, count, open, waiting > 0
+    if waiting > 0 then Gift.sightAt = now end
 end
 
-function Gift.due()
-    if not CONFIG.Farm.Gifts or Gift.busy or Gift.hold or not State.farming or State.dungeon or Act.busy then return nil end
-    local inst = Gift.next
-    if inst and inst.Parent and inst.Enabled and inst:IsDescendantOf(workspace) and (Gift.skip[inst] or 0) <= os.clock() then return inst end
-    return nil
+function Gift.log(g, what, began, tries, how)
+    table.insert(Gift.notes, ("%s%s%s: %s em %d s | %d tentativa(s)%s | caiu ha %d s | prompt %s | doces %s"):format(g.key.Name, g.gold and " dourado" or "", g.guarded and " com guarda" or "", what, os.clock() - began, tries,
+        how and ", " .. how or "", Gift.age(g), g.prompt and (g.prompt.Parent and (g.prompt.Enabled and "ligado" or "desligado") or "apagado") or "nenhum", Gift.purse()))
+    if #Gift.notes > 10 then table.remove(Gift.notes, 1) end
+end
+function Gift.purse()
+    local out = {}
+    for k, v in pairs(LocalPlayer:GetAttributes()) do
+        local low = string.lower(k)
+        if (string.find(low, "cand", 1, true) or string.find(low, "christmas", 1, true)) and type(v) ~= "boolean" then table.insert(out, k .. "=" .. string.sub(tostring(v), 1, 20)) end
+    end
+    table.sort(out)
+    return #out > 0 and table.concat(out, " ") or "nao achei"
 end
 
-function Gift.take(inst, alive)
-    Gift.busy = true -- a ida ate ele usa o mesmo Move.to
-    local status, hint = State.status, State.hint
-    local ok, err = pcall(Gift.grab, inst, alive)
-    Gift.busy, State.status, State.hint = false, status, hint
-    Move.stop()
-    if not ok then
-        Gift.skip[inst] = os.clock() + 60
-        State.fault("presente", err)
-    end
-end
-function Gift.grab(inst, alive)
-    local i, began, how, why = Gift.judge(inst), os.clock(), nil, nil
-    local function on() return alive() and CONFIG.Farm.Gifts and inst.Parent ~= nil and inst:IsDescendantOf(workspace) and inst.Enabled end
-    local reach = math.clamp(inst.MaxActivationDistance * 0.6, 3, 5)
-    local function come() -- pode estar caindo: confere de novo onde ele esta
-        for _ = 1, 4 do
-            local pos, _, _, root = World.promptPos(inst), World.character()
-            if not (pos and root and on()) then return false end
-            if (pos - root.Position).Magnitude <= reach + 2 then Move.stay(); return true end
-            State.status, State.hint = i.gold and "Indo até o presente dourado" or "Indo até o presente de Natal", nil
-            if not Move.to(pos, reach, on) then return false end
+-- Fica nele ate abrir, alguem abrir antes ou nao dar. So troca no caminho por outro que valha mais que o dobro.
+function Gift.grab(g)
+    local began, tries, how, pressed, cut, lookAt, stuck, bare = os.clock(), 0, nil, -99, false, 0, 0, nil
+    local label = g.gold and "o presente dourado" or "o presente de Natal"
+    local function live() return Gift.on() and Gift.live(g) end
+    local function go()
+        if os.clock() >= lookAt then
+            lookAt = os.clock() + 0.5
+            local other, _, _, root = Gift.best, World.character()
+            cut = root ~= nil and other ~= nil and other.key ~= g.key and Gift.live(other) and other.rate > 2 * Gift.rate(g, root.Position)
         end
-        return true
+        return not cut and live()
     end
-    local purse, got = Gift.purse(), false
-    if come() then
-        for n = 1, 6 do
-            State.status = "Pegando o presente de Natal"
-            how = Input.start(inst, n)
-            local limit = os.clock() + 1.2
-            repeat task.wait(0.1) until not on() or os.clock() > limit
-            if not alive() then break end
-            if not on() or Gift.purse() > purse then got = true; break end
-            local guards = n % 2 == 1 and World.hostiles(World.promptPos(inst) or Vector3.zero, 40) or {}
-            for k = 1, math.min(#guards, 4) do -- da wiki: elfos guardam alguns presentes
-                if not on() then break end
+    State.hint = nil
+    while live() and os.clock() - began < 150 do
+        g.prompt = g.prompt and g.prompt.Parent and g.prompt or g.model and g.model:FindFirstChildWhichIsA("ProximityPrompt", true) or nil
+        local pos, _, _, root = Gift.pos(g), World.character()
+        if not root then return end
+        if not pos then break end
+        local reach, left = math.clamp((g.prompt and g.prompt.MaxActivationDistance or 10) * 0.6, 3, 5), -Gift.age(g)
+        if (pos - root.Position).Magnitude > reach + 2 then
+            State.status = "Indo até " .. label
+            if not Move.to(pos, reach, go) then
+                if cut then return end
+                stuck += 1
+                if stuck >= 3 and live() then break end
+            end
+        elseif left > 0 or not g.prompt then
+            State.status = "Esperando o presente cair"
+            Move.stay()
+            bare = left <= 0 and (bare or os.clock()) or nil
+            if bare and os.clock() - bare > 6 then break end
+            task.wait(0.05)
+        else
+            Move.stay()
+            State.status = "Abrindo " .. label
+            tries += 1
+            pressed, Gift.mine[g.key] = os.clock(), true
+            how = Input.start(g.prompt, tries)
+            local limit = os.clock() + 1
+            repeat task.wait(0.05) until not live() or os.clock() > limit
+            pressed = os.clock()
+            local guards = live() and World.hostiles(pos, 60) or {}
+            for k = 1, math.min(#guards, 6) do -- da wiki: elfos guardam alguns
+                if not live() then break end
                 State.status = "Matando quem guarda o presente"
-                Combat.fight(guards[k], 40, on)
+                Combat.fight(guards[k], 40, live)
             end
-            if not come() then break end
+            if tries >= 9 then break end
         end
     end
-    if not alive() then return end
-    if got then
-        Gift.taken, Gift.way, Gift.lastAt, Gift.skip[inst] = Gift.taken + 1, how, os.clock(), os.clock() + 600
-        why = "pegou com " .. how
-    elseif not on() then
-        Gift.lost += 1
-        why = "sumiu antes de eu pegar"
+    if not Gift.on() then return end
+    if not Gift.live(g) and os.clock() - pressed < 1 then
+        Gift.taken, Gift.way = Gift.taken + 1, how
+        Gift.log(g, "peguei", began, tries, how)
+    elseif not Gift.live(g) then
+        Gift.mine[g.key], Gift.lost = nil, Gift.lost + 1
+        Gift.log(g, g.model and g.model:GetAttribute("Opened") == true and "outro abriu antes" or "saiu do mapa", began, tries, how)
     else
-        Gift.failed += 1
-        Gift.skip[inst], why = os.clock() + 60 * Gift.failed, how and "apertei e nada mudou" or "nao cheguei nele"
+        local n = (Gift.fails[g.key] or 0) + 1
+        Gift.fails[g.key], Gift.mine[g.key], Gift.failed = n, nil, Gift.failed + 1
+        Gift.skip[g.key] = os.clock() + (n < 4 and 5 * n or 600)
+        Gift.log(g, tries > 0 and "apertei e nao abriu" or "nao cheguei nele", began, tries, how)
     end
-    table.insert(Gift.log, ("'%s' '%s': %s em %d s | segurar %s s, alcance %s | %s"):format(i.o, i.a, why, os.clock() - began, tostring(inst.HoldDuration), tostring(inst.MaxActivationDistance), inst.Parent and inst:GetFullName() or "ja saiu do mapa"))
-    if #Gift.log > 8 then table.remove(Gift.log, 1) end
 end
 
--- Uma volta: pega o que esta a vista; sem nenhum, segue o Papai Noel enquanto isso render presente.
+-- O presente a buscar agora, ou nil quando compensa mais ficar com o treno.
+function Gift.choose(from)
+    local g, s = Gift.best, Gift.sleigh()
+    if not g or not Gift.live(g) then return nil end
+    return (not s or Gift.rate(g, from) >= 0.6 / (Move.eta(flatDist(s.pos, from)) + Gift.every())) and g or nil
+end
+-- Anda com o treno, na altura em que os presentes caem, para estar embaixo quando sair o proximo.
+function Gift.follow(root)
+    local s = Gift.sleigh()
+    local dist = flatDist(s.pos, root.Position)
+    State.status, State.hint = "Seguindo o trenó do Papai Noel", (Gift.count or 0) > 0 and "Os presentes que sobraram estão longe: fico onde caem os próximos." or nil
+    local ahead = s.pos + s.vel * math.min(Move.eta(dist), 4)
+    local floor = groundAt(ahead.X, ahead.Z, math.min(root.Position.Y, s.pos.Y)) or root.Position.Y - 10
+    local goal = Vector3.new(ahead.X, floor + 10, ahead.Z)
+    if flatDist(goal, root.Position) < 30 then Move.stay(); task.wait(0.1); return end
+    Move.to(goal, 20, function()
+        local _, _, me = World.character()
+        local now = Gift.sleigh()
+        return me ~= nil and now ~= nil and Gift.on() and Gift.choose(me.Position) == nil and flatDist(now.pos, goal) < math.max(120, flatDist(me.Position, goal) * 0.4)
+    end)
+end
+
 function Gift.step(root)
-    Gift.hold = false
-    local inst = Gift.due()
-    if inst then Gift.take(inst, Farm.alive); return true end
-    if not (CONFIG.Farm.Gifts and Gift.active) or Gift.followed > 180 then return false end
-    local best, bestD
-    for _, s in pairs(Gift.santa) do
-        local d = s.pos and s.movedAt and os.clock() - s.movedAt < 10 and flatDist(s.pos, root.Position)
-        if d and (not best or d < bestD) then best, bestD = s, d end
+    if not Gift.focus() then
+        if Gift.since then
+            Gift.spent, Gift.since = (Gift.spent or 0) + os.clock() - Gift.since, nil
+            Move.stop()
+        end
+        return false
     end
-    if not best then return false end
-    local began = os.clock()
-    State.status, State.hint = "Seguindo o Papai Noel", nil
-    if bestD > 80 then
-        Move.to(Vector3.new(best.pos.X, root.Position.Y, best.pos.Z), 40, function() return Farm.alive() and CONFIG.Farm.Gifts and os.clock() - began < 20 end)
-    else
-        Move.stay()
-        Farm.wait(0.5)
+    if not Gift.since then
+        Gift.since = os.clock()
+        table.insert(Gift.drops, State.status)
+        if #Gift.drops > 4 then table.remove(Gift.drops, 1) end
     end
-    Gift.followed = os.clock() - (Gift.lastAt or -999) < 180 and 0 or Gift.followed + os.clock() - began
+    Gift.busy, Broom.low = true, true -- atras de presente troca de destino no ar toda hora: sem o limite, cada troca subiria mais
+    local ok, err = pcall(function()
+        Gift.read()
+        local g = Gift.choose(root.Position)
+        if g then Gift.grab(g)
+        elseif Gift.sleigh() then Gift.follow(root)
+        else
+            State.status, State.hint = "Esperando o próximo presente", nil
+            Move.stay()
+            task.wait(0.2)
+        end
+    end)
+    Gift.busy, Broom.low = false, false
+    if not ok then error(err, 0) end
     return true
 end
 
 function Gift.line()
     local tally = Gift.taken > 0 and ("  ·  %d pego(s)"):format(Gift.taken) or ""
-    if (Gift.count or 0) > 0 then return ("%d presente(s) à vista"):format(Gift.count) .. tally end
-    return (Gift.active and "Evento ativo, nenhum presente à vista" or "Esperando o próximo evento") .. tally
+    if (Gift.count or 0) > 0 then return ("%d presente(s) no mapa"):format(Gift.count) .. tally end
+    return (Gift.active and "Evento ativo, nenhum presente agora" or "Esperando o próximo evento") .. tally
 end
 function Gift.report(add)
-    add("Presentes de Natal: %s | evento %s%s | a vista %d, pegos %d, sumiram %d, falharam %d | jeito: %s | fora do evento por %d min", CONFIG.Farm.Gifts and "ligado" or "desligado", Gift.active and "ativo" or "parado",
-        Gift.activeText and " ('" .. Gift.activeText .. "')" or "", Gift.count or 0, Gift.taken, Gift.lost, Gift.failed, Gift.way or "nenhum ainda", Gift.calmFor / 60)
-    for _, l in ipairs(Gift.log) do add("  presente: %s", l) end
-    for l in pairs(Gift.seen) do add("  visto: %s", string.sub(l, 1, 200)) end
+    local s = Gift.sled
+    add("Presentes de Natal: %s | evento %s%s | fechados %d, abertos %d | peguei %d, outro pegou %d, falharam %d | jeito: %s | um novo a cada %.0f s | so presentes por %d s, larguei: %s", CONFIG.Farm.Gifts and "ligado" or "desligado",
+        Gift.active and "ativo" or "parado", Gift.activeText and " ('" .. Gift.activeText .. "')" or "", Gift.count or 0, Gift.opened or 0, Gift.taken, Gift.lost, Gift.failed, Gift.way or "nenhum ainda", Gift.every(),
+        (Gift.spent or 0) + (Gift.since and os.clock() - Gift.since or 0), #Gift.drops > 0 and table.concat(Gift.drops, " ; ") or "nada")
+    for _, l in ipairs(Gift.notes) do add("  presente: %s", l) end
+    add("  segundos fechado depois de cair: %s | treno: %s | doces: %s", #Gift.lives > 0 and table.concat(Gift.lives, ", ") or "nenhum medido", s and ("em %d, %d, %d, ate %d studs por segundo"):format(s.pos.X, s.pos.Y, s.pos.Z, s.top or 0) or "fora do mapa", Gift.purse())
+    for k, l in pairs(Gift.raw) do add("  %s: %s", k, string.sub(l, 1, 420)) end
 end
 
 function Farm.step()
@@ -11962,7 +12060,7 @@ function UI.build()
     toggle(away, "Mouse só quando você sair", "Só em minijogo de clique, 90 s depois de você parar", CONFIG.Farm, "MouseWhenAway")
 
     local xmas = card(home, "Evento de Natal")
-    toggle(xmas, "Pegar presentes de Natal", "Quando aparecer um, vai nele, aperta E e volta", CONFIG.Farm, "Gifts")
+    toggle(xmas, "Pegar presentes de Natal", "Larga tudo, até boss, e pega todos antes de voltar", CONFIG.Farm, "Gifts")
     note(xmas, function() return CONFIG.Farm.Gifts and Gift.line() or nil end)
     local eco = card(home, "Economia para farmar AFK")
     toggle(eco, "Tela preta", "Esconde o jogo e mostra só o status. F7 liga e desliga", CONFIG.Eco, "Black")
