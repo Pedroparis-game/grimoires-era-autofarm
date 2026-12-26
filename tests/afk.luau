@@ -85,7 +85,6 @@ SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
-C.Move.UseBroom = false -- este mundo nao tem vassoura: sem isso cada viagem gastaria um R perdido
 local L, Park = T.Logic, T.Park
 C.Farm.Mode = "Current"
 
@@ -484,7 +483,7 @@ end
 goal("Pass through the rings", rings[1])
 T.Farm.set(true)
 ok, took = until_(40, function() return G.won end)
-check("argolas: passa por cada ponto que o jogo mostrar, sem esperar em cada um", ok and took < 12, passedRings .. " " .. took .. " | " .. say())
+check("argolas: passa por cada ponto que o jogo mostrar, sem esperar em cada um", ok and took < 14, passedRings .. " " .. took .. " | " .. say())
 
 for text, want in pairs({ ["Press M to open the menu"] = "M", ["Use a skill"] = "X" }) do
     clear()

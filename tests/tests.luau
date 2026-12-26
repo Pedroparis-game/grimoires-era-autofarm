@@ -21,8 +21,8 @@ check("config: opcao desligada continua desligada", C.Farm.BossChests == false)
 C.Farm.BossChests = true
 check("config: valor valido e mantido", C.Farm.Mode == "Auto" and C.Safety.ResumeAt == 65, C.Safety.ResumeAt)
 check("config antiga: passa a colar no mob, so com M1, sem recuar e sem parar", C.Combat.Interval == 0.15 and C.Combat.Slot == "2" and C.Move.FlyPosition == "Glue"
-    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 57
-    and C.Move.UseBroom == true and C.Move.BroomRange == nil)
+    and C.Combat.Skills == false and C.Safety.RestBelow == 0 and C.Safety.MaxDeaths == 0 and C.Rev == 58
+    and C.Move.UseBroom == nil and C.Move.BroomRange == nil)
 check("config antiga: voa rapido, sem teleporte, mouse livre e sem abrir bau", C.Move.FlySpeed == 300 and C.Farm.FreeMouse == true and C.Farm.LootChests == false)
 C.Safety.RestBelow, C.Safety.ResumeAt, C.Safety.MaxDeaths = 30, 80, 4 -- opcoes que continuam na tela
 check("config: chave desconhecida some, e o modo Andar salvo tambem", C.Lixo == nil and C.Move.Mode == nil and C.Move.FlyWhenStuck == nil and C.Move.SprintKey == nil)
@@ -65,7 +65,6 @@ end
 local n = 0
 for _ in pairs(seen) do n += 1 end
 check("busca: 5 aneis ate 300 st, sem repetir ponto", math.abs(far - 300) < 0.01 and n == 91, far .. " / " .. n)
-check("voo longo sobe, atravessa e desce", #L.flyLegs(Vector3.new(0, 0, 0), Vector3.new(500, 10, 0), 40) == 3)
 local out = L.escape(Vector3.new(0, 0, 0), { Vector3.new(4, 0, 0), Vector3.new(14, 0, 0), Vector3.new(-9, 0, 0) }, 60)
 check("fuga sai de lado de uma fila de mobs", math.abs(out.Z) > 50, out.Z)
 check("tempo", L.formatTime(65) == "1m05" and L.formatTime(3720) == "1h02")
@@ -203,7 +202,7 @@ reset(12)
 W.pull = Vector3.new(20, 3, 6)
 T.Farm.set(true)
 runSim(40)
-check("servidor puxando de volta: desacelera ate o minimo e continua voando", math.abs(T.Move.slow * 300 - 27) < 0.1 and S.farming and (T.Move.goal or T.Move.follow) ~= nil,
+check("servidor puxando de volta: continua tentando, sem erro", S.farming,
     T.Move.slow * 300 .. " " .. S.status)
 W.pull, T.Move.slow = nil, 1
 

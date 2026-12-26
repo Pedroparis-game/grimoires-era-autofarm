@@ -265,7 +265,7 @@ line.Text = "Talk to the Village Elder"
 LocalPlayer:SetAttribute("QuestAlvoNome", line.Text)
 LocalPlayer:SetAttribute("QuestAlvo", Vector3.new(2000, 3, 0))
 G.spot = Vector3.new(2000, 3, 0)
-C.Move.FlySpeed = 40
+C.Move.FlySpeed, W.broomSpeed = 40, 30
 T.Farm.set(true)
 runSim(1)
 root().CFrame = CFrame.new(braziers[1].pos)
@@ -309,13 +309,13 @@ T.Farm.set(false)
 -- objeto que nao abre de jeito nenhum: desiste, avisa e tenta de novo, sem travar
 setup({ accept = "nunca" })
 T.Farm.set(true)
-runSim(40)
+runSim(70)
 check("objeto surdo: tenta de tres jeitos e avisa", G.fires >= 2 and (keys.n.E or 0) >= 2 and S.hint ~= nil and string.find(table.concat(T.Track.starts, " "), "nada aconteceu", 1, true) ~= nil,
     G.fires .. " " .. tostring(keys.n.E) .. " " .. tostring(S.hint))
 G.o.accept = nil
 do
     local t = SIM.time
-    while not G.done and SIM.time - t < 80 do runSim(0.25) end
+    while not G.done and SIM.time - t < 120 do runSim(0.25) end
     check("objeto surdo que volta a funcionar: termina", G.done == true, G.lit .. " " .. S.status .. " " .. tostring(S.hint))
 end
 T.Farm.set(false)

@@ -29,7 +29,6 @@ SCRIPT()
 runSim(1.5)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
-C.Move.UseBroom = false -- este mundo nao tem vassoura: sem isso cada viagem gastaria um R perdido
 local U, Eco = T.UI, T.Eco
 local function press(b) b.MouseButton1Click:Fire(); runSim(0.5) end
 local function until_(limit, fn)
@@ -58,10 +57,15 @@ check("nenhuma marca do hub por cima", #S.espFolder:GetChildren() == 0, #S.espFo
 local kills = S.kills
 runSim(15)
 check("o farm continua", S.kills > kills, S.kills - kills)
-local texts = {}
-for _, d in ipairs(night:GetDescendants()) do if d:IsA("TextLabel") then table.insert(texts, d.Text) end end
-local all = table.concat(texts, " / ")
-check("mostra o status, os abates e o tempo", string.find(all, S.status, 1, true) ~= nil and string.find(all, S.kills .. " abates", 1, true) ~= nil, all)
+-- a tela se atualiza de tempos em tempos, e entre dois mobs o status troca antes dela: basta estar certa em algum momento
+local all
+local right = until_(5, function()
+    local texts = {}
+    for _, d in ipairs(night:GetDescendants()) do if d:IsA("TextLabel") then table.insert(texts, d.Text) end end
+    all = table.concat(texts, " / ")
+    return string.find(all, S.status, 1, true) ~= nil and string.find(all, S.kills .. " abates", 1, true) ~= nil
+end)
+check("mostra o status, os abates e o tempo", right, all)
 check("o 3D nao desligou: fecha a camera", R.draw3d == false and Eco.narrow and until_(10, function() return cam.FieldOfView == 1 end), cam.FieldOfView)
 T.Act.busy = true
 runSim(0.2)

@@ -108,6 +108,7 @@ INST[workspace].extra.Raycast = function(self, origin, ray, params)
     return y and { Position = Vector3.new(origin.X, y, origin.Z), Normal = Vector3.new(0, 1, 0), Instance = W.ground } or nil
 end
 local function mounted() return LocalPlayer.Character ~= nil and LocalPlayer.Character:GetAttribute("Broom") == "Fly" end
+W.ownBroom = true -- a vassoura deste arquivo e outra
 W.onKey = function(name)
     if name ~= "R" then return false end
     if D and not D.over then
@@ -342,11 +343,14 @@ ok = until_(200, function() return #D.taken > 0 end)
 check("nasceu no meio da luta: larga os NPCs e pega", ok and D.cleared == 2 and string.find(S.dungeon.first or "", "ja lutando", 1, true) ~= nil, tostring(S.dungeon.first) .. " " .. log())
 workspace.StreamingEnabled = nil
 
--- 2) a vassoura nao monta la dentro: o voo do script faz o caminho todo; e o pergaminho nasce depois, numa sala que ele ja limpou
+-- 2) a vassoura nao monta la dentro: a pe ele nao atravessa o vazio entre as salas, mas tambem nao cai. Depois ela volta, e ele termina
 start({ noBroom = true, scroll = { room = 1, name = "Undine Scroll", at = 5, deaf = true } })
 T.Farm.set(true)
+runSim(90)
+check("sem vassoura: fica no piso, nao voa e nao cai no vazio", D.voids == 0 and D.rides == 0 and D.low > -5 and floorUnder(root().Position, 5) ~= nil, ("menor altura %.0f | "):format(D.low) .. log())
+D.o.noBroom = nil
 ok, took = until_(600, function() return #D.taken > 0 end)
-check("sem vassoura tambem vai, volta e pega o que nasceu depois", ok and D.taken[1] == "Undine Scroll" and D.rides == 0 and D.voids == 0, ("%.0f s | "):format(took) .. log())
+check("ela voltou: vai, volta e pega o que nasceu depois", ok and D.taken[1] == "Undine Scroll" and D.rides > 0 and D.voids == 0, ("%.0f s | "):format(took) .. log())
 
 -- 3) fica mais de 3 minutos la dentro sem o painel na tela: continua valendo
 start({ scroll = { room = 6, name = "Sylph Scroll", at = 99 } })
@@ -408,14 +412,14 @@ local function safe()
     local took = SIM.time - t
     local at = root() and root().Position
     runSim(5)
-    local y = at and floorUnder(at, 4)
-    return ok and D.voids == 0 and y ~= nil and math.abs(at.Y - y - 3) <= 1.01 and root().CanCollide and (root().Position - at).Magnitude < 1.5 and not mounted(),
+    local y = at and floorUnder(root().Position, 4)
+    return ok and D.voids == 0 and y ~= nil and at.Y - y - 3 <= 2 and math.abs(root().Position.Y - y - 3) < 0.1 and root().CanCollide and (root().Position - at).Magnitude < 2 and not mounted(),
         ("%.0f s ate soltar em %s, andar %s, menor altura %.0f | "):format(took, at and ("%.0f %.0f %.0f"):format(at.X - AT.X, at.Y, at.Z - AT.Z) or "nada", tostring(y), D.low) .. log()
 end
-for _, by in ipairs({ "voo do script", "vassoura" }) do
-    start({ noBroom = by == "voo do script" })
+for _, by in ipairs({ "vassoura" }) do
+    start({})
     T.Farm.set(true)
-    ok = until_(120, function() return gap() and (by ~= "vassoura" or mounted() and SIM.keysDown.W) end)
+    ok = until_(120, function() return gap() and mounted() and SIM.keysDown.W end)
     T.Farm.set(false)
     local well, d = safe()
     check("desligou no vazio entre duas salas, de " .. by .. ": para em pe num piso", ok and well, d)
@@ -470,7 +474,7 @@ ok = ok and until_(300, function() return D.exits > 0 end)
 check("fim: pega o pergaminho e so depois do tesouro usa a saida", ok and SIM.time - doneAt > 120 and SIM.time - doneAt < 200 and #D.taken == 1, tostring(SIM.time - doneAt) .. " " .. log())
 
 -- 10) fechar o hub no vazio: tambem leva ate um piso antes
-start({ noBroom = true })
+start({})
 T.Farm.set(true)
 ok = until_(120, gap)
 task.spawn(S.unload)

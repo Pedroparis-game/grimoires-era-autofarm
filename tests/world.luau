@@ -56,6 +56,8 @@ function W.spawnPlayer(pos)
     owners[m] = LocalPlayer
     LocalPlayer.Character = m
     W.slot, W.moveTarget = nil, nil
+    m.PrimaryPart.AssemblyLinearVelocity = Vector3.zero
+    if W.seated then W.seated, W.hover = false, nil end
     h.MoveTo = function(_, p) W.moveTarget = p end
     h.Died:Connect(function()
         W.deaths += 1
@@ -307,6 +309,25 @@ local function step(dt)
         local d = Vector3.new(W.moveTarget.X - me.Position.X, 0, W.moveTarget.Z - me.Position.Z)
         local new = d.Magnitude <= 16 * dt and me.Position + d or me.Position + d.Unit * 16 * dt
         if d.Magnitude > 0.01 then me.CFrame = CFrame.lookAt(new, new + d) end
+        if d.Magnitude <= 1 or W.hover then W.moveTarget = nil end -- MoveTo acaba quando chega
+    end
+    if not W.ownBroom then -- a vassoura: R monta, W e Q andam para onde a camera olha (MEDIDO), sem embalo; a demora para montar e inventada
+        local r = SIM.keysDown.R == true
+        if r and not W.rDown then
+            local char = LocalPlayer.Character
+            task.delay(0.3, function()
+                if LocalPlayer.Character ~= char or W.noBroom then return end
+                W.seated = not W.seated
+                char:SetAttribute("Broom", W.seated and "Fly" or nil)
+                W.hover = W.seated
+            end)
+        end
+        W.rDown = r
+        if W.seated and SIM.keysDown.W and SIM.keysDown.Q then
+            local new = me.Position + workspace.CurrentCamera.CFrame.LookVector * (W.broomSpeed or 110) * dt
+            new = Vector3.new(new.X, math.max(new.Y, 3), new.Z)
+            me.CFrame = CFrame.lookAt(new, new + me.CFrame.LookVector)
+        end
     end
     if me.Position.Y > 3 and not W.hover then -- gravidade
         local fall = (me.AssemblyLinearVelocity and me.AssemblyLinearVelocity.Y or 0) - 196 * dt -- o voo zera isso a cada quadro

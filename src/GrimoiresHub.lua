@@ -210,9 +210,14 @@
       anda para onde a camera olha, com W e Q, entao colado no mob e nos trechos curtos quem poe o personagem no lugar continua sendo o hub, com ele montado. So desce para o que
       usa a mao: prompt, clique, tecla de etapa e picareta, e no ponto de missao que nao contar com ele montado. NAO medido: se o jogo aceita golpe montado. O hub mede: sem acerto em 2,5 s ele desce; se a pe acertar da
       mesma posicao, luta a pe ate o fim da sessao e avisa. A linha "Luta na vassoura" do relatorio diz o resultado.
+    v58: pedido do Pedro em 26/12/2026: tirar o voo do script do codigo. MEDIDO no video e no relatorio da v55 do amigo dele: fora da vassoura, o hub levava o personagem de mob em
+      mob pelo ar; 2 de 4 viagens chegaram, a 107 studs por segundo. Agora, fora da vassoura, o hub so anda a pe (Humanoid:MoveTo), nunca escreve a posicao; a unica excecao e subir
+      ate a superficie se ele cair da vassoura dentro do chao. Mais de 40 studs e sempre W e Q. Sairam a opcao de viajar sem ela, a subida e a travessia de parede pelo script. O que
+      ficou, SO montado: encostar no destino (o fim da viagem) e acompanhar o mob na luta, porque W e Q nao param num ponto. Se ela trava, solta, sobe e tenta de novo.
+      NAO medido no jogo: nada da v56 a v58.
 ]]
 
-local VERSION = 57
+local VERSION = 58
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -294,8 +299,7 @@ local DEFAULT_CONFIG = {
         BossFill = true, -- missao de boss com ele morto: faz a ultima missao comum ate ele nascer
         NextUp = true }, -- modo "Current": terminou a missao e o nivel ja serve para uma maior que o hub conhece: vai para ela
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, -- "Glue" | "Above" | "Side" | "Under"
-        UseBroom = true,    -- vassoura para viagem (W+Q + camera); CFrame so como fallback
-        BroomFight = true }, -- fica montado tambem nos trechos curtos e na luta
+    }, -- FlySpeed: so para encostar no destino e no mob, montado
     Combat = {
         Range = 7, Interval = 0.15,
         HitBack = true,     -- revida em quem bater no personagem, player ou NPC
@@ -757,14 +761,6 @@ function Logic.escape(from, mobs, dist)
     return best
 end
 
--- Trechos de voo: perto vai direto; longe sobe, atravessa e desce.
-function Logic.flyLegs(from, goal, altitude)
-    local flat = Vector3.new(goal.X - from.X, 0, goal.Z - from.Z).Magnitude
-    if flat <= 80 then return { goal } end
-    local y = math.max(from.Y, goal.Y) + altitude
-    return { Vector3.new(from.X, y, from.Z), Vector3.new(goal.X, y, goal.Z), goal }
-end
-
 -- Distancia de um ponto ao trecho entre outros dois.
 function Logic.legDist(p, a, b)
     local ab, ap = b - a, p - a
@@ -932,7 +928,6 @@ function Store.load()
     end
     if c.Rev < 14 then c.Safety.AntiAfk = true end -- pedido do Pedro: nunca mais parar na camara AFK
     if c.Rev < 17 then c.Move.BroomRange = nil end -- BroomRange removido: vassoura para tudo
-    if c.Rev < 56 then c.Move.UseBroom = true end -- pedido do Pedro: viajar de vassoura, e nao pelo script
     c.Rev = VERSION
     return c
 end
@@ -2101,17 +2096,16 @@ local Move = { goal = nil, follow = nil, offset = Vector3.new(0, 5, 0), side = V
 local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnitude end
 
 ------------------------------------------------------------------------------------------------
--- Vassoura do jogo: faz a viagem longa, com W e Q apertados e a camera virada para o destino. Perto dele o hub desmonta e o voo do
--- script termina o caminho. MEDIDO pelo Pedro: R monta e desmonta, e ela so anda com W e Q juntos. MEDIDO nos relatorios da v17 a
+-- Vassoura do jogo: faz toda viagem, com W e Q apertados e a camera virada para o destino; o hub so ajusta a posicao no fim, montado. MEDIDO pelo Pedro: R monta e desmonta, e ela so anda com W e Q juntos. MEDIDO nos relatorios da v17 a
 -- v20: montado, o personagem tem o atributo Broom = "Fly", mesmo com o grimorio na mao.
 -- DA WIKI grimoireseras.wiki/guides/broom-flight, lida em 23/12/2026 e NAO conferida no jogo: acelerar gasta mana.
 -- MEDIDO no relatorio da v25 (nivel 2006, 3 viagens): segue a camera (5 graus de diferenca), 134 studs por segundo no plano e 97 descendo com a
 -- camera para baixo, mana igual do comeco ao fim e 0 puxoes. Com o noclip ligado parou duas vezes no caminho, e o Pedro viu que era em parede.
 -- NAO MEDIDO: se sobe com a camera para cima (a v25 so olhava depois de 1,5 s, com a subida ja feita) e o que segura na parede: colisao que o jogo
--- religa ou checagem da propria vassoura. Broom.push anota as duas coisas e o relatorio mostra.
+-- religa ou checagem da propria vassoura. Broom.snag anota as duas coisas e o relatorio mostra.
 ------------------------------------------------------------------------------------------------
--- MIN: distancia a partir da qual compensa montar; NEAR: a que distancia desmonta; mine: foi o hub que montou
-local Broom = { MIN = 80, NEAR = 25, REACH = 55, held = false, flying = false, mine = false, fails = 0, nextAt = -99, offAt = -99, flownAt = -99, fleeAt = -99, trips = 0, arrived = 0, log = {}, hits = 0, misses = 0, benched = false, noFight = false,
+-- MIN: acima desta distancia so W e Q levam; NEAR e REACH: a que distancia solta as teclas; mine: foi o hub que montou
+local Broom = { MIN = 40, NEAR = 10, REACH = 35, held = false, flying = false, mine = false, fails = 0, nextAt = -99, offAt = -99, flownAt = -99, leaving = -99, trips = 0, arrived = 0, log = {}, hits = 0, misses = 0, benched = false, noFight = false,
     turn = { n = 0, sum = 0 }, bumps = 0, climb = -99 }
 
 function Broom.state()
@@ -2166,26 +2160,47 @@ function Broom.mount(alive)
     return Broom.mine
 end
 
+-- Altura do piso logo embaixo, ou nil se nao houver onde pisar.
+function Broom.floor(at, reach)
+    local params = RaycastParams.new()
+    params.RespectCanCollide, params.FilterDescendantsInstances = true, { LocalPlayer.Character }
+    local hit = workspace:Raycast(at + Vector3.new(0, 1, 0), Vector3.new(0, -reach, 0), params)
+    return hit and hit.Position.Y
+end
+
 -- Sai da vassoura antes de o script mexer no personagem. Se o R nao tirar, segue assim mesmo e so tenta de novo em 10 s.
 function Broom.dismount()
     Broom.hands(false)
     Broom.flying = false
     if Broom.state() ~= true then Broom.mine = false; return end
-    if not (Broom.mine or CONFIG.Move.UseBroom) or os.clock() < Broom.offAt or UserInputService:GetFocusedTextBox() then return end
+    if os.clock() < Broom.offAt or UserInputService:GetFocusedTextBox() then return end
+    local _, _, root = World.character()
+    local floor = root and Broom.floor(root.Position, State.farming and 25 or 1000)
+    if root and not floor then return end -- no alto ou no vazio: descer seria cair
+    Broom.leaving = os.clock() + 2 -- a colisao volta antes de descer, para ele nao passar pelo piso
+    if not Move.sunk then
+        local up = floor and floor + 3 - root.Position.Y or 0
+        if up > 0 then -- os pes estao enterrados no piso: sobe antes, senao ele cai por dentro
+            root.CFrame = CFrame.lookAt(root.Position + Vector3.new(0, up, 0), root.Position + Vector3.new(0, up, 0) + Move.side * -1)
+            if Move.goal and Move.goal.Y < floor + 3 then Move.goal = Vector3.new(Move.goal.X, floor + 3, Move.goal.Z) end
+        end
+        Move.solid()
+    end
     for _ = 1, 2 do
         Input.key("R")
         local limit = os.clock() + 0.8
         repeat task.wait(0.03) until Broom.state() ~= true or os.clock() > limit
-        if Broom.state() ~= true then Broom.mine = false; return end
+        if Broom.state() ~= true then Broom.mine = false; break end
     end
-    Broom.offAt = os.clock() + 10
+    Broom.leaving = -99
+    if Broom.state() == true then Broom.offAt = os.clock() + 10 end
 end
 
 Input.free = Broom.dismount
 
--- Fica montado para tudo? Nao, se a opcao estiver desligada ou se os golpes montado nao contarem (Broom.landed).
+-- Fica montado para tudo? Nao, se os golpes montado nao contarem (Broom.landed).
 function Broom.rides()
-    return CONFIG.Move.UseBroom and CONFIG.Move.BroomFight and State.farming and Broom.ok ~= false and not Broom.noFight and not Broom.benched
+    return State.farming and not Broom.noFight and not Broom.benched
 end
 
 -- Solta W e Q e segue montado, ou desce se nao for para ficar.
@@ -2197,7 +2212,7 @@ end
 
 -- Monta para um trecho curto ou para a luta. Devolve true se tentou.
 function Broom.saddle(alive)
-    if not Broom.rides() or Broom.state() == true or os.clock() < Broom.nextAt or os.clock() - Broom.fleeAt < 0.3 or Move.sunk or Broom.blocked() then return false end
+    if not Broom.rides() or Broom.state() == true or os.clock() < Broom.nextAt or Move.sunk or Broom.blocked() then return false end
     if Broom.mount(alive) then Broom.fails = 0
     elseif alive() and not Broom.blocked() then Broom.fail(false, "o R não montou") end
     return true
@@ -2216,44 +2231,33 @@ function Broom.landed(mounted, bench, id)
     end
 end
 
--- Nao deu. moved: chegou a andar bastante. Se so nao montou ou caiu, e ela ja funcionou nesta sessao, vale esperar parado (Broom.waits) e montar de
--- novo; a partir da terceira falha seguida, ou se ela travou no caminho, o voo do script leva um trecho enquanto ela descansa cada vez mais.
+-- Nao deu. moved: chegou a andar bastante. Broom.waits: vale esperar e tentar de novo; false so quando o R falhou tres vezes seguidas, e ai o hub vai
+-- andando enquanto ela descansa.
 function Broom.fail(moved, why)
     Broom.fails = moved and 0 or Broom.fails + 1
-    local seat = why == "o R não montou" or why == "caiu da vassoura"
-    Broom.waits = seat and Broom.ok == true and Broom.fails < 3
-    local rest
-    if Broom.waits then rest = moved and 0.5 or 1
-    elseif moved then rest = 3
-    elseif why == "foi para o lado errado" or not Broom.ok then rest = math.min(15 * 2 ^ (Broom.fails - 1), 300)
-    else rest = math.min(4 * 2 ^ (Broom.fails - (seat and 3 or 1)), 60) end
-    Broom.nextAt = os.clock() + rest
-    if Broom.ok == nil and Broom.fails >= 5 then
-        Broom.ok = false
-        notify("Não consegui montar na vassoura. O hub voa pelo script e tenta de novo de tempos em tempos.")
-    end
+    local seat = why == "o R não montou"
+    Broom.waits = not seat or Broom.fails < 3
+    Broom.nextAt = os.clock() + (moved and 0.5 or not seat and 1 or Broom.waits and 1 or math.min(4 * 2 ^ (Broom.fails - 3), 30))
+    if seat and Broom.fails == 5 then notify("Não consegui montar na vassoura. Vou andando e tento de novo de tempos em tempos.") end
 end
 
-function Broom.far(from, goal)
-    if os.clock() - Broom.fleeAt < 0.3 then return false end -- fugindo com pouca vida: parar para montar mata
-    return CONFIG.Move.UseBroom and flatDist(from, goal) > (State.dungeon and 120 or Broom.rides() and Broom.state() == true and 60 or Broom.MIN)
-end
+function Broom.far(from, goal) return flatDist(from, goal) > Broom.MIN end
 
 function Broom.wants(from, goal)
     return Broom.far(from, goal) and os.clock() >= Broom.nextAt and not Broom.blocked()
 end
 
--- Longe, com a vassoura so descansando ou com chat, cena ou minijogo na tela: segura o personagem onde esta em vez de viajar pelo script. O limite
--- so conta fora de minijogo, para uma cena que nunca acaba nao parar o farm.
+-- Longe, com a vassoura so descansando ou com chat, cena ou minijogo na tela: espera onde esta. O limite so conta fora de minijogo, para uma cena que nunca
+-- acaba nao parar o farm.
 function Broom.wait(goal, alive)
     local _, _, root = World.character()
-    if not root or Broom.ok == false or not Broom.far(root.Position, goal) or flatDist(root.Position, goal) <= 150 then return end -- trecho curto: esperar custa mais
+    if not root or not Broom.far(root.Position, goal) then return end
     local function resting() return Broom.waits and os.clock() < Broom.nextAt end
-    local limit = os.clock() + 40
     if not (resting() or Broom.blocked()) then return end
+    local limit = os.clock() + 40
     Move.rise()
     if not Move.paused then Move.goal, Move.follow = root.Position, nil end
-    while alive() and root.Parent and CONFIG.Move.UseBroom and (resting() or Broom.blocked()) and os.clock() < limit do
+    while alive() and root.Parent and (resting() or Broom.blocked()) and os.clock() < limit do
         if Move.paused then limit += Move.idle(alive) else task.wait(0.05) end
     end
 end
@@ -2285,42 +2289,37 @@ function Broom.scan(pos, goal)
     end
 end
 
--- Bateu e parou mesmo com o noclip (visto no relatorio da v25): o voo do script passa para o outro lado, ainda montado, e a vassoura segue dali.
--- Anota em que bateu e se alguma parte do personagem estava com colisao, para saber quem segura.
-function Broom.push(root, goal, trip)
-    Broom.hands(false)
-    local now, flat = os.clock(), Vector3.new(goal.X - root.Position.X, 0, goal.Z - root.Position.Z)
-    trip.len = math.min(trip.pushAt and now - trip.pushAt < 4 and trip.len * 2 or 30, 160, flat.Magnitude) -- parede grossa: cada vez mais longe
-    trip.pushes = (trip.pushes or 0) + 1
-    local solid = {}
+-- Bateu e parou mesmo com o noclip (visto no relatorio da v25): desvia do que tiver colisao por 10 s e passa por cima. Anota em que bateu e se alguma parte do
+-- personagem estava com colisao, para saber quem segura.
+function Broom.snag(root, goal)
+    local flat, solid = Vector3.new(goal.X - root.Position.X, 0, goal.Z - root.Position.Z), {}
     for p in pairs(Move.noclipParts) do if p.CanCollide and #solid < 4 then table.insert(solid, p.Name) end end
     Broom.bumps += 1
-    Broom.climb = now + 10
+    Broom.climb = os.clock() + 10
+    if not State.dungeon then Broom.cruise = math.max(Broom.cruise, root.Position.Y + 80) end
     local params = RaycastParams.new()
     params.FilterDescendantsInstances = { LocalPlayer.Character }
     local hit = workspace:Raycast(root.Position, flat.Unit * 30, params)
     if hit or not Broom.bump then Broom.bump = ("%s | %s"):format(hit and ("%s (%s) a %d studs"):format(hit.Instance:GetFullName(), hit.Instance.ClassName, (hit.Position - root.Position).Magnitude) or "nada visto na frente",
         #solid > 0 and "colisao ligada em " .. table.concat(solid, ", ") or "noclip ativo em todas as partes") end
-    Move.goal, Move.last = root.Position + (flat.Unit + Vector3.new(0, State.dungeon and 0 or 0.5, 0)).Unit * trip.len, nil
-    return { goal = Move.goal, till = now + trip.len / (CONFIG.Move.FlySpeed * Move.slow) * 1.5 + 2 }
 end
 
--- Vai de vassoura ate perto do destino. Devolve false se nao chegou; nesse caso o voo do script continua dali.
+-- Vai de vassoura ate perto do destino. Devolve true, ou false e o motivo.
 function Broom.travel(goal, alive)
     Move.rise()
     local _, _, root = World.character()
     if Move.goal or Move.follow then Move.goal, Move.follow = root.Position, nil end -- estava no ar: fica parado enquanto monta
     if not Broom.mount(alive) then
-        if not alive() or Broom.blocked() then return false end -- interrompido: nao e falha dela
+        if not alive() or Broom.blocked() then return false, "largou" end -- interrompido: nao e falha dela
         Broom.note({ from = flatDist(root.Position, goal), at = os.clock(), top = 0 }, "o R não montou")
         Broom.fail(false, "o R não montou")
-        return false
+        return false, "o R não montou"
     end
-    Move.goal, Move.follow, Move.last = nil, nil, nil -- um voo do script esquecido prenderia a vassoura no lugar
+    Move.goal, Move.follow, Move.last = nil, nil, nil -- um destino esquecido prenderia a vassoura no lugar
     local now = os.clock()
     local trip = { from = flatDist(root.Position, goal), at = now, top = 0, mana = LocalPlayer:GetAttribute("CurrentMana") }
     local best, bestAt, againAt, mark, markAt, speed, why = trip.from, now, now, nil, now, 0, nil
-    local push, still, level, lookAt, fast = nil, 0, 0, now, 0
+    local still, level, lookAt, fast = 0, 0, now, 0
     Broom.wall, Broom.flat, Broom.high = nil, false, false
     local cave = State.dungeon ~= nil -- la dentro vai em linha reta pelas paredes: subir sairia da dungeon
     Broom.goal, Broom.cruise = goal, cave and goal.Y + 4 or math.max(Broom.low and math.min(root.Position.Y, goal.Y + 60) or root.Position.Y, goal.Y) + CONFIG.Move.FlyAltitude
@@ -2332,47 +2331,37 @@ function Broom.travel(goal, alive)
             why = "morreu"
         elseif not alive() then
             why = "largou"
-        elseif not CONFIG.Move.UseBroom then
-            why = "desligada"
         elseif dist <= math.min(Broom.NEAR + speed * 0.2, Broom.REACH) then
             why = "chegou"
         elseif Broom.blocked() then
             Broom.hands(false)
-            if push then Move.goal, push = nil, nil end
             Broom.flying, bestAt, mark = false, now, nil
         elseif Broom.state() ~= true then
             why = "caiu da vassoura"
         else
             Broom.flying, Broom.flownAt = true, now
-            if push then
-                if (root.Position - push.goal).Magnitude < 3 or now > push.till then
-                    Move.goal, Move.last, push = nil, nil, nil
-                    mark, still, trip.pushAt = nil, 0, now
-                end
-            else
-                Broom.hands(true)
-                if not mark then mark, markAt = root.Position, now end
-                if now - markAt >= 0.5 then
-                    local up
-                    speed, up = Broom.measure(root.Position - mark, now - markAt, now - trip.at)
-                    fast = (root.Position - mark).Magnitude / (now - markAt) -- subindo rente a uma parede ela anda, so que para cima
-                    trip.top, mark, markAt = math.max(trip.top, fast), root.Position, now
-                    still = fast < 12 and still + 1 or 0
-                    level = up and up < 3 and speed > 40 and level + 1 or 0
-                    if level >= 3 then Broom.flat = true end -- a camera aponta para cima e ela nao sobe: segue reto, que e mais rapido
-                end
-                if now >= lookAt and not cave then
-                    lookAt = now + 0.2
-                    Broom.scan(root.Position, goal)
-                end
-                if still >= 2 and (trip.top > 30 or cave or Broom.wall and Broom.wall.dist < 20) then push = Broom.push(root, goal, trip) end
+            Broom.hands(true)
+            if not mark then mark, markAt = root.Position, now end
+            if now - markAt >= 0.5 then
+                local up
+                speed, up = Broom.measure(root.Position - mark, now - markAt, now - trip.at)
+                fast = (root.Position - mark).Magnitude / (now - markAt) -- subindo rente a uma parede ela anda, so que para cima
+                trip.top, mark, markAt = math.max(trip.top, fast), root.Position, now
+                still = fast < 6 and still + 1 or 0
+                level = up and up < 3 and speed > 40 and level + 1 or 0
+                if level >= 3 then Broom.flat = true end -- a camera aponta para cima e ela nao sobe: segue reto, que e mais rapido
             end
+            if now >= lookAt and not cave then
+                lookAt = now + 0.2
+                Broom.scan(root.Position, goal)
+            end
+            if still >= 2 and (trip.top > 30 or cave or Broom.wall and Broom.wall.dist < 20) then Broom.snag(root, goal); still = 0 end
             if dist < best - 5 then best, bestAt = dist, now end
             if dist > best + 100 then
                 why = "foi para o lado errado"
             elseif now - bestAt > 6 then
                 why = "não avançou"
-            elseif not push and now - againAt > 4 and (now - bestAt > 2.5 or fast < trip.top * 0.5) then
+            elseif now - againAt > 4 and (now - bestAt > 2.5 or fast < trip.top * 0.5) then
                 -- parou ou perdeu o embalo (a tecla se perdeu, ou a mana do Q acabou e voltou): solta e aperta de novo
                 againAt = now
                 Broom.hands(false)
@@ -2380,7 +2369,6 @@ function Broom.travel(goal, alive)
         end
         if not why then task.wait(0.05) end
     until why
-    if push then Move.goal = nil end
     Broom.hands(false)
     Broom.flying = false
     trip.left = root and flatDist(root.Position, goal) or best
@@ -2388,15 +2376,15 @@ function Broom.travel(goal, alive)
     if why == "chegou" then
         Broom.fails = 0
         Broom.arrived += 1
-        Broom.pace = (trip.from - trip.left) / math.max(os.clock() - trip.at, 1)
-    elseif why ~= "largou" and why ~= "desligada" and why ~= "morreu" then
+        if trip.from > 150 then Broom.pace = (trip.from - trip.left) / math.max(os.clock() - trip.at, 1) end -- a curta e quase so arrancada
+    elseif why ~= "largou" and why ~= "morreu" then
         Broom.fail(trip.from - best > 100, why)
     end
     if cave and root and not Move.goal then Move.goal = root.Position end -- desmontar leva um instante, e embaixo pode nao ter nada
     if why ~= "largou" or not State.farming then Broom.leave() end -- so trocou de destino: a proxima viagem pode comecar agora
     Move.stop()
-    if root then Move.giveWay(root.Position, "vassoura") end -- o embalo dela acaba antes de o voo do script comecar
-    return why == "chegou"
+    if root then Move.giveWay(root.Position, "vassoura") end -- o embalo dela acaba antes de o hub encostar no destino
+    return why == "chegou", why
 end
 
 -- Velocidade no chao e, com a camera apontando para cima, a de subida. Para o relatorio, se a vassoura vai para onde a camera olha.
@@ -2418,8 +2406,7 @@ end
 function Broom.note(trip, why)
     Broom.trips, Broom.why = Broom.trips + 1, why
     local mana = tonumber(trip.mana) and (", mana %d para %d"):format(trip.mana, tonumber(LocalPlayer:GetAttribute("CurrentMana")) or 0) or ""
-    table.insert(Broom.log, ("%s: %d studs, faltaram %d, %d s, até %d studs por segundo%s%s"):format(why, trip.from, trip.left or trip.from, os.clock() - trip.at, trip.top, mana,
-        trip.pushes and (", atravessou %d vez(es) pelo script"):format(trip.pushes) or ""))
+    table.insert(Broom.log, ("%s: %d studs, faltaram %d, %d s, até %d studs por segundo%s"):format(why, trip.from, trip.left or trip.from, os.clock() - trip.at, trip.top, mana))
     if #Broom.log > 8 then table.remove(Broom.log, 1) end
 end
 
@@ -2443,7 +2430,7 @@ end
 RunService:BindToRenderStep("GrimoiresHubBroom", Enum.RenderPriority.Last.Value, Broom.steer)
 
 ------------------------------------------------------------------------------------------------
--- Voo do script
+-- Movimento montado (encostar e acompanhar) e a pe
 ------------------------------------------------------------------------------------------------
 -- Fecha as paredes que Move.clear abriu: todas, ou so as que ja ficaram para tras.
 function Move.shut(all)
@@ -2485,6 +2472,39 @@ function Move.clear(root)
     end
 end
 
+function Move.solid()
+    for part, was in pairs(Move.collide) do if part.Parent then part.CanCollide = was end end
+    table.clear(Move.collide)
+    Move.shut(true)
+end
+
+-- Fora da vassoura o hub so anda, como o jogador andaria. O chao, as paredes e a gravidade valem.
+function Move.walk(root, goal, look)
+    local _, hum = World.character()
+    local pos, now = root.Position, os.clock()
+    local w = Move.walking
+    if not w or w.root ~= root then w = { root = root, at = -99, pos = pos, since = now }; Move.walking = w end
+    local far = flatDist(pos, goal)
+    local step = far > 1.5 and Vector3.new(goal.X - pos.X, 0, goal.Z - pos.Z).Unit * 5
+    if step and State.dungeon and Broom.floor(pos, 25) and not Broom.floor(pos + step, 25) then -- beirada da dungeon: dali para baixo e so ceu
+        if now - w.at > 0.2 then w.at = now; hum:MoveTo(pos) end
+        w.pos, w.since = pos, now
+    elseif step then
+        if now - w.at > 0.2 then w.at = now; hum:MoveTo(goal) end
+        if flatDist(pos, w.pos) > 2 then w.pos, w.since = pos, now
+        elseif now - w.since > 1 then w.since, hum.Jump = now, true end -- degrau ou pedra no caminho
+    else
+        w.pos, w.since = pos, now
+    end
+    if look and far < 4 and flatDist(look, pos) > 0.5 then root.CFrame = CFrame.lookAt(pos, Vector3.new(look.X, pos.Y, look.Z)) end -- so vira para o mob
+end
+function Move.halt()
+    local w = Move.walking
+    Move.walking = nil
+    local _, hum, root = World.character()
+    if w and root and w.root == root then hum:MoveTo(root.Position) end
+end
+
 -- Solta o personagem para o jogo: em pe e com colisao.
 function Move.release()
     Move.last = nil
@@ -2493,9 +2513,7 @@ function Move.release()
         local _, _, root = World.character()
         if root then root.CFrame = CFrame.lookAt(root.Position, root.Position + Move.side * -1) end
     end
-    for part, was in pairs(Move.collide) do if part.Parent then part.CanCollide = was end end
-    table.clear(Move.collide)
-    Move.shut(true)
+    Move.solid()
 end
 
 -- Piso firme embaixo de `from`, contando os lados: a beirada de uma parede nao serve. Devolve onde ficar em pe nele.
@@ -2555,9 +2573,14 @@ function Move.drop(root)
 end
 
 -- Um quadro da descida. Devolve true se soltou.
-function Move.land(root)
+function Move.land(root, riding)
     local l, now = Move.landing, os.clock()
     if not l then return false end
+    if not riding and not Move.sunk then -- a pe nao ha o que levar: so solta
+        Move.landing, Move.goal = nil, nil
+        Move.release()
+        return true
+    end
     if Move.goal ~= l.pos or Move.follow or root ~= l.root then -- outro voo assumiu, ou morreu
         if Move.goal == l.pos then Move.goal = nil end
         Move.landing = nil
@@ -2626,14 +2649,14 @@ function Move.idle(alive)
     return os.clock() - from
 end
 
--- Segundos para andar essa distancia: de vassoura, pela media da ultima viagem que chegou; sem isso, pelo voo do script.
+-- Segundos para andar essa distancia de vassoura, pela media da ultima viagem que chegou. MEDIDO: ate 107 e 134 studs por segundo.
 function Move.eta(dist)
     local fly = math.max(CONFIG.Move.FlySpeed * Move.slow, 1)
-    if dist <= Broom.MIN or not CONFIG.Move.UseBroom or not Broom.pace or os.clock() < Broom.nextAt then return dist / fly end
-    return 1 + (dist - Broom.NEAR) / math.max(Broom.pace, 1) + Broom.NEAR / fly
+    if dist <= Broom.MIN then return dist / fly end
+    return 1 + (dist - Broom.NEAR) / math.max(Broom.pace or 100, 1) + Broom.NEAR / fly
 end
 
--- Fica parado onde esta (voando) enquanto segura ou espera alguma coisa.
+-- Fica parado onde esta enquanto segura ou espera alguma coisa.
 function Move.stay()
     Broom.leave()
     local _, _, root = World.character()
@@ -2645,7 +2668,9 @@ do
     local noclipChar, added, clearAt = nil, nil, -99
     connect(RunService.Stepped, function()
         if next(Move.open) then Move.shut(false) end
-        if not Move.sunk and (Move.paused or not (Move.goal or Move.follow or Broom.flying)) then return end
+        local riding = Move.sunk or Broom.state() == true and os.clock() > Broom.leaving
+        if not riding and next(Move.collide) then Move.solid() end -- a pe ele precisa do chao
+        if not riding or not Move.sunk and (Move.paused or not (Move.goal or Move.follow or Broom.flying)) then return end
         local char, _, root = World.character()
         if not char then return end
         if root and os.clock() - clearAt > 0.08 and not Move.clearErr then
@@ -2778,7 +2803,7 @@ connect(RunService.Heartbeat, function(dt)
     local _, _, root = World.character()
     if root then Move.mark(root.Position) end
     if Move.paused and not Move.sunk then return end
-    local goal, look = Move.goal, nil
+    local goal, look, riding = Move.goal, nil, Broom.state() == true
     if Move.follow then
         if not Move.follow.Parent then
             Move.follow, Move.last = nil, nil
@@ -2789,7 +2814,11 @@ connect(RunService.Heartbeat, function(dt)
         goal = look + Move.offset
         if Move.upright then look = nil end
     end
-    if Move.follow and root and Move.offset.Y < 0 then
+    if Move.follow and not riding then -- a pe: do lado do mob, no chao
+        goal, look = Move.follow.Position + Move.side * 3, Move.follow.Position
+        if Move.sunk and root then goal = Vector3.new(root.Position.X, Move.sunk.y, root.Position.Z) end
+    end
+    if Move.follow and root and riding and Move.offset.Y < 0 then
         Move.sunk = { y = Move.follow.Position.Y + 1, low = goal.Y - 3, root = root } -- o mob esta de pe na superficie
     elseif Move.sunk and (Move.sunk.root ~= root or root.Position.Y >= Move.sunk.y - 0.5) then -- renasceu, ou ja saiu do chao
         Move.sunk = nil
@@ -2798,7 +2827,13 @@ connect(RunService.Heartbeat, function(dt)
         goal = Move.here(root)
     end
     if not root then Move.last, Move.yield = nil, nil; return end
-    if Move.land(root) then return end
+    if Move.land(root, riding) then return end
+    if not riding and not Move.sunk then
+        Move.last, Move.yield = nil, nil
+        if goal then Move.walk(root, goal, look) elseif Move.walking then Move.halt() end
+        return
+    end
+    if Move.walking then Move.halt() end
     if goal and os.clock() - Move.groundAt > 1 and not Move.sunk and not Move.landing then
         Move.groundAt = os.clock()
         Move.ground = Move.firm(root.Position, 60) or Move.ground
@@ -2812,7 +2847,7 @@ connect(RunService.Heartbeat, function(dt)
             Move.yield, y = nil, nil
         end
     end
-    if not goal then Move.last = nil; return end -- o que andar fora do voo do script nao e puxao
+    if not goal then Move.last = nil; return end -- o que ele andar sem o hub segurar nao e puxao
     if y and not (Move.sunk and pos.Y < Move.sunk.low) then -- dentro do chao nao ha onde parar de cair
         local v = root.AssemblyLinearVelocity
         if v.Y < 0 then root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z) end -- so nao deixa cair: as partes estao sem colisao
@@ -2858,8 +2893,8 @@ function Move.preload(pos)
     task.spawn(function() pcall(LocalPlayer.RequestStreamAroundAsync, LocalPlayer, pos, 3) end)
 end
 
--- Voo do script. Devolve true, false ou "vassoura" se no meio do caminho ela voltou a valer a pena.
-function Move.fly(goal, within, alive, toGround)
+-- Termina o caminho: montado, encosta no destino; sem conseguir montar, vai andando. Devolve true, false ou "vassoura" se for hora de W e Q.
+function Move.near(goal, within, alive, toGround)
     Move.rise()
     local _, _, root = World.character()
     if not root then return false end
@@ -2868,23 +2903,27 @@ function Move.fly(goal, within, alive, toGround)
         if not root then return false end
     end
     Broom.leave()
-    local legs = State.dungeon and { goal } or Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude) -- dentro da dungeon nao ha por onde subir
-    for i, leg in ipairs(legs) do
-        if toGround and i == #legs and i > 1 then
-            leg = Vector3.new(goal.X, (groundAt(goal.X, goal.Z, root.Position.Y) or goal.Y) + 3, goal.Z)
+    local at = goal
+    if toGround and not State.dungeon then at = Vector3.new(goal.X, (groundAt(goal.X, goal.Z, root.Position.Y) or goal.Y) + 3, goal.Z) end
+    local dist = (at - root.Position).Magnitude
+    local limit = os.clock() + (Broom.state() == true and dist / (CONFIG.Move.FlySpeed * Move.slow) * 2 or dist / 10) + 6
+    Move.goal, Move.follow = at, nil
+    local function there()
+        if Broom.state() == true then return (root.Position - at).Magnitude <= within end
+        return flatDist(root.Position, at) <= math.max(within, 2) and math.abs(root.Position.Y - at.Y) <= math.max(within, 4) -- a pe nao da para escolher a altura
+    end
+    while Move.paused or not there() do
+        if Move.paused then limit += Move.idle(alive) end
+        if not alive() or not root.Parent or os.clock() > limit then
+            Move.stop()
+            return false
         end
-        local reach = i == #legs and within or 3
-        local limit = os.clock() + (leg - root.Position).Magnitude / (CONFIG.Move.FlySpeed * Move.slow) * 2 + 6
-        Move.goal, Move.follow = leg, nil
-        while Move.paused or (root.Position - leg).Magnitude > reach do
-            if Move.paused then limit += Move.idle(alive) end
-            if not alive() or not root.Parent or os.clock() > limit then
-                Move.stop()
-                return false
-            end
-            if Broom.wants(root.Position, goal) then return "vassoura" end
-            task.wait(0.05)
+        if flatDist(root.Position, at) <= 4 and at.Y - root.Position.Y > 4 then Broom.saddle(alive) end -- esta no alto: so montado
+        if Broom.far(root.Position, goal) and (Broom.state() == true or Broom.wants(root.Position, goal)) then
+            Move.goal = Move.here(root)
+            return "vassoura"
         end
+        task.wait(0.05)
     end
     Move.stop()
     return true
@@ -2898,28 +2937,44 @@ local Gift = { skip = setmetatable({}, { __mode = "k" }), info = setmetatable({}
     GET = { open = true, collect = true, claim = true, grab = true, take = true, pick = true, loot = true, abrir = true, pegar = true, coletar = true, coleta = true, recolher = true },
     NO = { shop = true, store = true, loja = true, talk = true, speak = true, falar = true, conversar = true, buy = true, comprar = true, trade = true, trocar = true, exchange = true, portal = true, enter = true, entrar = true, purchase = true, robux = true, send = true, enviar = true, chest = true, bau = true } }
 
--- Vai ate `within` studs do destino: longe, de vassoura; perto ou sem ela, pelo voo do script.
-function Move.to(goal, within, alive, toGround)
+-- Vai ate `within` studs do destino: W e Q ate perto, e Move.near no fim. calm: nao para para revidar.
+function Move.to(goal, within, alive, toGround, calm)
     local _, _, root = World.character()
     if not root then return false end
     if flatDist(root.Position, goal) > 150 then Move.preload(goal) end
-    local function go() return alive() and Foe.due() == nil end -- apanhou no caminho: para, revida e segue viagem
+    local function due() return not calm and Foe.due() ~= nil end
+    local function go() return alive() and not due() end -- apanhou no caminho: para, revida e segue viagem
+    local stalls, idle, fights = 0, 0, 0
     while true do
-        Broom.wait(goal, go)
-        if Broom.wants(root.Position, goal) then
-            Broom.travel(goal, go)
-            if not alive() then return false end
-            Broom.wait(goal, go)
-        end
-        local result = Foe.due() == nil and Move.fly(goal, within, go, toGround)
-        if result == true then return true end
-        if alive() and Foe.due() then
+        _, _, root = World.character()
+        if not root or not alive() then Move.stop(); return false end
+        if due() then
             Foe.fight(alive)
-            _, _, root = World.character()
-            if not root then return false end
-        elseif result ~= "vassoura" then
-            return result
+            fights += 1
+            calm = fights >= 3 -- mob atras de mob batendo: segue viagem, senao nunca chega na missao
+            continue
         end
+        if Broom.far(root.Position, goal) then
+            Broom.wait(goal, go)
+            if go() and Broom.wants(root.Position, goal) then
+                local ok, why = Broom.travel(goal, go)
+                idle = 0
+                if why == "não avançou" or why == "foi para o lado errado" then
+                    stalls += 1
+                    if stalls >= 4 then Move.stop(); return false end
+                end
+                if not ok and Broom.waits then continue end
+            elseif go() and (Broom.state() == true or Broom.waits) then -- cena que nao acaba
+                idle += 1
+                if idle >= 2 then Move.stop(); return false end
+                continue
+            end
+            if not go() then continue end
+        end
+        local result = Move.near(goal, within, go, toGround)
+        if result == true then return true end
+        if result == false and alive() and not due() then return false end
+        if result == "vassoura" then task.wait() end
     end
 end
 
@@ -6287,9 +6342,7 @@ function Farm.rest(hum, root)
         if #near > 0 or hurt then
             if #near == 0 then near[1] = root.Position + root.CFrame.LookVector end -- golpe de longe: sai dali
             local started, hp = os.clock(), health
-            Broom.fleeAt = started
             Move.to(Logic.escape(root.Position, near, 130), 8, function()
-                Broom.fleeAt = os.clock()
                 local now = World.health(hum)
                 if os.clock() - started < 1 then hp = now end
                 return Farm.alive() and hum.Health > 0 and now > hp - 0.05 -- apanhou na fuga: escolhe outro lado
@@ -9148,12 +9201,7 @@ function Dungeon.take(d, s)
     State.status, State.hint, d.scrollAt = "Mana Dungeon: " .. (s.chest and "abrindo o baú" or "pegando " .. s.name), nil, -99
     local function alive() return Dungeon.on(d) and inst.Parent ~= nil and not (s.chest and Dungeon.scroll(d)) end -- o pergaminho vem antes do bau
     local reach = s.click and 5 or math.clamp(inst.MaxActivationDistance * 0.6, 3, 5)
-    local _, _, root = World.character()
-    local got
-    repeat -- "vassoura": ela voltou a valer a pena no meio do voo do script
-        if root and Broom.wants(root.Position, s.pos) then Broom.travel(s.pos, alive) end
-        got = Move.fly(s.pos, reach, alive)
-    until got ~= "vassoura"
+    local got = Move.to(s.pos, reach, alive, false, true)
     if not got then
         d.skip[inst], d.chestAt = os.clock() + 5, -99
         return
@@ -10406,6 +10454,7 @@ function Gift.grab(g)
             end
         elseif left > 0 or not g.prompt then
             State.status = "Esperando o presente cair"
+            if left < 2 then Broom.dismount() end -- ja com a mao livre quando ele chegar
             Move.stay()
             bare = left <= 0 and (bare or os.clock()) or nil
             if bare and os.clock() - bare > 6 then break end
@@ -11584,8 +11633,8 @@ function Farm.report()
     table.insert(out, "Seus itens:")
     local ok, bag = pcall(Farm.bag)
     for _, line in ipairs(ok and bag or { "  erro ao ler: " .. tostring(bag) }) do table.insert(out, line) end
-    add("Voo: vassoura %s | ja montou %s | montada agora %s | velocidade script %d | puxoes %d (%d em luta) | saltos de skill %d",
-        CONFIG.Move.UseBroom and "ligada" or "desligada", Broom.ok == true and "sim" or Broom.ok == false and "nao" or "?",
+    add("Voo: so vassoura | ja montou %s | montada agora %s | velocidade para encostar %d | puxoes %d (%d em luta) | saltos de skill %d",
+        Broom.ok == true and "sim" or Broom.ok == false and "nao" or "?",
         Broom.state() == true and "sim" or "nao", CONFIG.Move.FlySpeed * Move.slow, Move.pullCount, Move.pullFight, Move.dashes)
     local function key(k) return k .. (UserInputService:IsKeyDown(Enum.KeyCode[k]) and " apertado" or " solto") end
     add("Vassoura: %d viagens, %d chegaram | %s, %s%s | %s | %s, %s%s", Broom.trips, Broom.arrived, key("W"), key("Q"),
@@ -11593,7 +11642,7 @@ function Farm.report()
         Broom.rise and ("sobe ate %d studs por segundo com a camera para cima"):format(Broom.rise) or "subida ainda nao medida",
         Broom.sink and ("desce ate %d"):format(-Broom.sink) or "descida ainda nao medida", Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
     for i = math.max(1, #Broom.log - 3), #Broom.log do add("  %s", Broom.log[i]) end
-    add("Luta na vassoura: %s | %d acertos montado", not CONFIG.Move.BroomFight and "desligada" or Broom.noFight and "os golpes montado nao contaram, luta a pe"
+    add("Luta na vassoura: %s | %d acertos montado", Broom.noFight and "os golpes montado nao contaram, luta a pe"
         or Broom.hits > 0 and "funciona" or "ainda nao medida", Broom.hits)
     local sc = Combat.id and Combat.score[Combat.id]
     local how, marks = {}, {}
@@ -12487,23 +12536,17 @@ function UI.build()
     slider(sk, "Pausa mínima entre usos da skill", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
-    toggle(fly, "Vassoura para viagem", "Longe, vai na vassoura do jogo.", CONFIG.Move, "UseBroom")
-    toggle(fly, "Vassoura para tudo", "Fica montado nos trechos curtos e na luta. Se os golpes não contarem, luta a pé.", CONFIG.Move, "BroomFight", function() Broom.noFight, Broom.misses = false, 0 end)
     note(fly, function()
-        if not CONFIG.Move.UseBroom then return "Voo do script para tudo." end
         if Broom.flying then return "Na vassoura. A câmera acompanha o destino até chegar." end
-        if Broom.waits and Broom.nextAt > os.clock() then return "Vou montar de novo na vassoura." end
-        if Broom.nextAt > os.clock() then return ("A vassoura não levou (%s). Voando pelo script; tento de novo em %d s."):format(Broom.why or "?", Broom.nextAt - os.clock()) end
-        return "Monta sozinha quando o destino está longe."
+        if Broom.nextAt > os.clock() and not Broom.waits then return ("A vassoura não montou. Indo a pé; tento de novo em %d s."):format(Broom.nextAt - os.clock()) end
+        if Broom.noFight then return "Os golpes não contam em cima da vassoura: viajo nela e luto a pé." end
+        return "Vassoura para tudo. Fora dela o hub só anda a pé."
     end)
+    action(fly, "Testar de novo a luta na vassoura", function() Broom.noFight, Broom.hits, Broom.misses = false, 0, 0 end)
     choice(fly, "Posição no combate", { { "Glue", "Colado" }, { "Above", "Em cima" }, { "Side", "Do lado" }, { "Under", "Por baixo" } }, CONFIG.Move, "FlyPosition", Combat.recalibrate)
-    slider(fly, "Velocidade do voo do script", CONFIG.Move, "FlySpeed", 20, 600, 10, " st/s", function() Move.slow = 1 end)
+    slider(fly, "Velocidade para encostar no mob", CONFIG.Move, "FlySpeed", 20, 600, 10, " st/s", function() Move.slow = 1 end)
     note(fly, function()
-        if CONFIG.Move.FlySpeed < 60 then
-            return ("Lento: 1000 studs levam %d s. Vale só para o trecho sem vassoura e para colar no mob."):format(1000 / (CONFIG.Move.FlySpeed * Move.slow))
-        end
-        return Move.slow < 1 and ("O jogo está puxando o personagem de volta, então reduzi para %d studs por segundo."):format(CONFIG.Move.FlySpeed * Move.slow)
-            or nil
+        return Move.slow < 1 and ("O jogo está puxando o personagem de volta, então reduzi para %d studs por segundo."):format(CONFIG.Move.FlySpeed * Move.slow) or nil
     end)
     slider(fly, "Altura em cima do mob", CONFIG.Move, "FlyHeight", 3, 12, 1, " st")
     local safe = card(combat, "Segurança")

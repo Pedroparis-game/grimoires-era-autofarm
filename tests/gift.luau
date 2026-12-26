@@ -326,6 +326,7 @@ check("e a missao continua depois, sem castigo", ok and next(S.blocked) == nil a
 C.Farm.Mode, C.Farm.Mobs = "Mobs", { Bandit = true }
 local cam, speed = workspace.CurrentCamera, 0
 local function mounted() return LocalPlayer.Character:GetAttribute("Broom") == "Fly" end
+W.ownBroom = true -- a vassoura deste arquivo e outra
 W.onKey = function(name)
     if name == "R" then
         task.delay(0.3, function()

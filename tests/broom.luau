@@ -28,6 +28,7 @@ local function seat(on)
         model:Destroy()
     end
 end
+W.ownBroom = true -- a vassoura deste arquivo e outra
 W.onKey = function(name)
     if SIM.typing then B.typed ..= name; return true end
     if name == "R" then
@@ -54,6 +55,7 @@ service("RunService").Stepped:Connect(function(_, dt)
         if B.spent then top = 12 end
     end
     B.v = go and (B.v > top and top or math.min(top, B.v + 120 * dt)) or math.max(0, B.v - 300 * dt)
+    if B.v == 0 then return end -- parada ela nao mexe no personagem
     local dir = B.mode == "camera" and cam.CFrame.LookVector or B.mode == "reto" and Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z).Unit or Vector3.new(-1, 0, 0)
     local new = me.Position + dir * B.v * dt
     new = Vector3.new(new.X, math.max(new.Y, 3), new.Z)
@@ -94,6 +96,17 @@ local function wall(x, top, o)
     return o
 end
 
+-- A pe quem anda e o jogo. foot: o maior passo e a maior altura vistos fora da vassoura
+local foot = { step = 0, high = 0 }
+service("RunService").Stepped:Connect(function()
+    local me = root()
+    if not me or mounted() or not foot.on then foot.last = nil; return end
+    if foot.last then foot.step, foot.high = math.max(foot.step, (me.Position - foot.last).Magnitude), math.max(foot.high, me.Position.Y) end
+    foot.last = me.Position
+end)
+local function walked() return foot.step < 1.5 and foot.high <= 3.5 end
+local function onFoot() foot.on, foot.last, foot.step, foot.high = true, nil, 0, 0 end
+
 SCRIPT()
 runSim(0.5)
 local H = genv.__GrimoiresHub
@@ -101,7 +114,6 @@ local T, C, S = H._test, H.Config, H.State
 local Broom, Move, L = T.Broom, T.Move, T.Logic
 C.Safety.AntiAfk, C.Prize.Auto, C.Codes.Auto = false, false, false
 C.Move.FlySpeed = 20 -- a velocidade salva no hub do Pedro
-C.Move.BroomFight = false -- a parte de cima mede so a viagem; montado para tudo tem a sua, mais embaixo
 local realStep = T.Farm.step
 T.Farm.step = function() end
 S.farming = true
@@ -145,11 +157,11 @@ runSim(3)
 check("viagem: montada, com W e Q apertados", mounted() and down("W") and down("Q"))
 check("viagem: a camera olha para o destino e o tipo dela nao muda", cam.CFrame.LookVector.X > 0.9 and cam.CameraType == kind, cam.CFrame.LookVector.X)
 check("viagem: a camera fica atras do personagem, sem colar nem fugir", (cam.CFrame.Position - root().Position).Magnitude > 8 and (cam.CFrame.Position - root().Position).Magnitude < 35)
-check("viagem: o voo do script fica fora", Move.goal == nil and Move.follow == nil)
-check("chega em 7000 studs mesmo com o voo do script em 20", finish(t, 90) and t.ok and (goal - root().Position).Magnitude <= 7, tostring(t.took) .. " " .. (goal - root().Position).Magnitude)
-check("no tempo da vassoura, e nao no do script", t.took and t.took < 65, t.took)
-check("chegou desmontado, com W e Q soltos", not mounted() and not hands() and not Broom.flying)
-check("apertou R so para montar e para descer", B.presses == 2, B.presses)
+check("viagem: so as teclas levam, nenhum destino do hub no caminho", Move.goal == nil and Move.follow == nil)
+check("chega em 7000 studs mesmo com a velocidade de encostar em 20", finish(t, 90) and t.ok and (goal - root().Position).Magnitude <= 7, tostring(t.took) .. " " .. (goal - root().Position).Magnitude)
+check("no tempo da vassoura", t.took and t.took < 65, t.took)
+check("chegou montado, com W e Q soltos", mounted() and not hands() and not Broom.flying)
+check("apertou R uma vez so", B.presses == 1, B.presses)
 check("a viagem nao conta como puxao", Move.pullCount == 0, Move.pullCount)
 local before = cam.CFrame
 runSim(1)
@@ -159,14 +171,16 @@ check("depois da viagem a camera e do jogador", cam.CFrame == before)
 reset(Vector3.new(0, 3, 0))
 Move.stay()
 t = trip(Vector3.new(3000, 3, 0), 7)
-check("um voo do script esquecido nao prende a vassoura", finish(t, 45) and t.ok, root().Position.X)
+check("um destino esquecido nao prende a vassoura", finish(t, 45) and t.ok, root().Position.X)
 
 -- parede no caminho
 reset(Vector3.new(0, 3, 0))
 B.w = wall(900, 5000)
 t = trip(Vector3.new(2500, 3, 0), 7)
-check("parede sem fim que o noclip resolve: atravessa montado, sem parar", finish(t, 60) and t.ok and B.presses == 2 and B.w.hits == 0, root().Position.X)
-check("e devolve a colisao no fim", root().CanCollide == true)
+check("parede sem fim que o noclip resolve: atravessa montado, sem parar", finish(t, 60) and t.ok and B.presses == 1 and B.w.hits == 0, root().Position.X)
+task.spawn(T.Input.free)
+runSim(1)
+check("e devolve a colisao quando desce", not mounted() and root().CanCollide == true)
 
 -- parede que segura mesmo com o personagem sem colisao: o hub abre a parede, passa reto e fecha
 reset(Vector3.new(0, 3, 0))
@@ -176,7 +190,7 @@ wall(1520, 5000, { solid = true })
 t = trip(Vector3.new(3000, 3, 0), 7)
 local highest = 0
 while not t.done and SIM.time - t.at < 60 do runSim(0.1); highest = math.max(highest, root().Position.Y) end
-check("parede: atravessa reto, sem encostar nem subir por cima", t.ok and B.w.hits + B.walls[2].hits + B.walls[3].hits == 0 and B.presses == 2 and highest < 60, highest .. " " .. B.w.hits)
+check("parede: atravessa reto, sem encostar nem subir por cima", t.ok and B.w.hits + B.walls[2].hits + B.walls[3].hits == 0 and B.presses == 1 and highest < 60, highest .. " " .. B.w.hits)
 check("e fecha todas depois que passa", B.w.part.CanCollide and B.w.part.CanQuery and B.walls[2].part.CanCollide and B.walls[3].part.CanQuery and next(Move.open) == nil)
 check("relatorio: quantas abriu", string.find(H.Report(), "Noclip: 4 paredes abertas no caminho, 0 abertas agora\n", 1, true) ~= nil, string.match(H.Report(), "Noclip:[^\n]+"))
 reset(Vector3.new(0, 3, 0))
@@ -186,14 +200,14 @@ while root().Position.X < 870 and SIM.time - t.at < 30 do runSim(0.05) end
 check("na frente dela, a parede esta aberta", not B.w.part.CanCollide and not B.w.part.CanQuery)
 S.farming = false
 runSim(1)
-check("parou no meio: fecha na hora", B.w.part.CanCollide and B.w.part.CanQuery and root().CanCollide)
+check("parou no meio: fecha na hora", B.w.part.CanCollide and B.w.part.CanQuery)
 
--- voo do script
+-- os ultimos 40 studs, montado
 reset(Vector3.new(0, 3, 0))
 B.w = wall(40, 5000, { solid = true })
 t = trip(Vector3.new(75, 3, 0), 7)
 while root().Position.X < 37 and SIM.time - t.at < 20 do runSim(0.05) end
-check("voo do script: tambem abre a parede", not B.w.part.CanCollide and not B.w.part.CanQuery, root().Position.X)
+check("encostando montado: tambem abre a parede", not B.w.part.CanCollide and not B.w.part.CanQuery, root().Position.X)
 check("e chega do outro lado com ela fechada", finish(t, 20) and t.ok and B.w.part.CanCollide, root().Position.X)
 
 -- o chao e o que esta solto ficam como estao
@@ -221,7 +235,7 @@ reset(Vector3.new(0, 3, 0))
 B.w = wall(900, 160, { terrain = true })
 wall(1800, 300, { terrain = true })
 t = trip(Vector3.new(3000, 3, 0), 7)
-check("morro de Terrain: passa por cima sem encostar", finish(t, 60) and t.ok and B.w.hits == 0 and B.walls[2].hits == 0 and B.presses == 2, B.w.hits .. " " .. B.walls[2].hits .. " " .. tostring(t.took))
+check("morro de Terrain: passa por cima sem encostar", finish(t, 60) and t.ok and B.w.hits == 0 and B.walls[2].hits == 0 and B.presses == 1, B.w.hits .. " " .. B.walls[2].hits .. " " .. tostring(t.took))
 -- saindo do alto, com o morro na linha da descida
 reset(Vector3.new(0, 600, 0))
 B.w = wall(1500, 420, { terrain = true, wide = 200 })
@@ -232,21 +246,31 @@ B.mode = "reto"
 B.w = wall(900, 160, { stubborn = true })
 wall(1800, 160, { stubborn = true, wide = 90 })
 t = trip(Vector3.new(3000, 3, 0), 7)
-check("segurou mesmo aberta, e ela nao sobe: o script atravessa montado e ela segue", finish(t, 90) and t.ok and B.w.hits > 0 and B.presses == 2, B.presses .. " " .. tostring(t.took) .. " " .. root().Position.X)
-check("e percebe que ela nao sobe com a camera", Broom.flat == true)
+check("segurou mesmo aberta, e ela nao sobe: tenta quatro vezes e desiste, sem o hub empurrar", finish(t, 120) and t.ok == false and B.w.hits > 0 and root().Position.X < 900 and not hands(), B.presses .. " " .. tostring(t.took) .. " " .. root().Position.X)
 check("relatorio: diz que ainda segurou", string.find(H.Report(), "Noclip: %d+ paredes abertas no caminho, 0 abertas agora | ainda assim parou %d+ vez%(es%), a ultima em: ") ~= nil, string.match(H.Report(), "Noclip:[^\n]+"))
-check("a travessia nao conta como puxao", Move.pullCount == 0, Move.pullCount)
+check("nada disso conta como puxao", Move.pullCount == 0, Move.pullCount)
 check("mira: parede perto faz subir mais em pe", L.broomAim(Vector3.new(0, 0, 0), Vector3.new(5000, 0, 0), 200, 100).Y > 0.9 and L.broomAim(Vector3.new(0, 0, 0), Vector3.new(5000, 0, 0), 200, 100).X > 0.2)
 
--- perto nao monta
+-- a que sobe com a camera passa por cima
+reset(Vector3.new(0, 3, 0))
+B.w = wall(900, 160, { stubborn = true })
+t = trip(Vector3.new(3000, 3, 0), 7)
+check("segurou mesmo aberta, e ela sobe: passa por cima e chega", finish(t, 90) and t.ok and B.w.hits > 0, B.presses .. " " .. tostring(t.took) .. " " .. root().Position.X)
+
+-- perto e muito perto
 reset(Vector3.new(0, 3, 0))
 t = trip(Vector3.new(75, 3, 0), 7)
-check("perto vai pelo script, sem apertar R", finish(t, 20) and t.ok and B.presses == 0, B.presses)
+check("75 studs: monta tambem", finish(t, 20) and t.ok and B.presses == 1 and mounted(), B.presses)
+reset(Vector3.new(0, 3, 0))
+onFoot()
+t = trip(Vector3.new(20, 3, 0), 7)
+check("20 studs, a pe: anda ate la sem montar nem voar", finish(t, 20) and t.ok and B.presses == 0 and walked(), B.presses .. " " .. foot.step)
+foot.on = false
 
--- v56: trecho medio, que ate a v55 era todo do voo do script
+-- trecho medio
 reset(Vector3.new(0, 3, 0))
 t = trip(Vector3.new(120, 3, 0), 7)
-check("120 studs: vai de vassoura", finish(t, 20) and t.ok and B.presses == 2 and Broom.why == "chegou", B.presses .. " " .. tostring(Broom.why))
+check("120 studs: vai de vassoura", finish(t, 20) and t.ok and B.presses == 1 and Broom.why == "chegou", B.presses .. " " .. tostring(Broom.why))
 
 -- destino bem mais alto
 reset(Vector3.new(0, 3, 0))
@@ -264,59 +288,54 @@ reset(Vector3.new(0, 3, 0))
 B.mode = "reto"
 goal = Vector3.new(3000, 120, 0)
 t = trip(goal, 7)
-check("se a camera nao fizer subir, o script completa a altura", finish(t, 60) and t.ok and (goal - root().Position).Magnitude <= 10, root().Position.Y)
+check("se a camera nao fizer subir, completa a altura montado", finish(t, 60) and t.ok and (goal - root().Position).Magnitude <= 10, root().Position.Y)
+check("e percebe que ela nao sobe com a camera", Broom.flat == true)
 
 -- vassoura que nao segue a camera
 reset(Vector3.new(0, 3, 0))
 B.mode = "teimosa"
 t = trip(Vector3.new(400, 3, 0), 7)
-runSim(9)
-check("nao obedece a camera: larga em poucos segundos e solta as teclas", not mounted() and not hands() and Broom.why == "foi para o lado errado" and root().Position.X > -200, tostring(Broom.why) .. " " .. root().Position.X)
-check("descansa antes de tentar de novo", Broom.nextAt > SIM.time and Broom.fails == 1)
-check("e o script leva ate o fim", finish(t, 120) and t.ok, root().Position.X)
+check("nao obedece a camera: desiste, e nenhum voo do hub entra no lugar", finish(t, 120) and t.ok == false and not hands() and root().Position.X < 5 and Broom.why == "foi para o lado errado", tostring(Broom.why) .. " " .. root().Position.X)
 
 -- vassoura que nao sai do lugar
 reset(Vector3.new(0, 3, 0))
 B.top = 0
 t = trip(Vector3.new(400, 3, 0), 7)
 runSim(9)
-check("montada e parada: larga em poucos segundos", not mounted() and not hands() and Broom.why == "não avançou", Broom.why)
+check("montada e parada: nao sai do lugar sozinha", math.abs(root().Position.X) < 1 and Broom.why == "não avançou", tostring(Broom.why) .. " " .. root().Position.X)
 B.top = 140
-check("e chega assim mesmo", finish(t, 60) and t.ok, root().Position.X)
+check("ela voltou a andar: chega", finish(t, 60) and t.ok, root().Position.X)
 
 -- mana do Q acaba no meio
 reset(Vector3.new(0, 3, 0))
 B.mana = 400
 t = trip(Vector3.new(4000, 3, 0), 7)
-check("acabou a mana do Q: aperta de novo e segue na vassoura", finish(t, 90) and t.ok and B.presses == 2, B.presses .. " " .. tostring(t.took))
+check("acabou a mana do Q: aperta de novo e segue na vassoura", finish(t, 90) and t.ok and B.presses == 1, B.presses .. " " .. tostring(t.took))
 B.mana, B.spent = nil, nil
 
 -- o R nao monta
 reset(Vector3.new(0, 3, 0))
 B.works = false
+onFoot()
 t = trip(Vector3.new(600, 3, 0), 7)
-runSim(2)
-check("R nao monta: segue pelo script na hora", Move.goal ~= nil and not hands())
-B.works = true
-check("volta a tentar no meio do caminho e chega montando", finish(t, 45) and t.ok and B.presses == 3, B.presses .. " " .. tostring(t.took))
+runSim(14)
+check("o R nao monta: depois de tres falhas vai andando pelo chao", root().Position.X > 30 and walked() and not hands() and Broom.fails >= 3, root().Position.X .. " " .. foot.step .. " " .. foot.high)
+foot.on, B.works = false, true
+check("e monta no meio do caminho assim que da", finish(t, 60) and t.ok and mounted() and Broom.why == "chegou", tostring(Broom.why))
+reset(Vector3.new(0, 3, 0))
+B.works = false
+onFoot()
+t = trip(Vector3.new(300, 3, 0), 7)
+check("se nunca montar, chega andando", finish(t, 90) and t.ok and walked(), tostring(t.took) .. " " .. foot.step .. " " .. foot.high)
+foot.on = false
 
--- ja montou antes e o R se perde: aperta de novo; falhando mais, espera parado em vez de viajar pelo script
+-- ja montou antes e o R se perde: aperta de novo
 reset(Vector3.new(0, 3, 0))
 Broom.ok, B.works = true, false
 t = trip(Vector3.new(4000, 3, 0), 7)
 runSim(1)
 B.works = true
-check("R perdido: aperta de novo e vai montado", finish(t, 60) and t.ok and B.presses == 3 and Broom.fails == 0, B.presses)
-reset(Vector3.new(0, 3, 0))
-Broom.ok, B.works, C.Move.FlySpeed = true, false, 300
-t = trip(Vector3.new(4000, 3, 0), 7)
-runSim(8)
-check("duas falhas seguidas: espera no lugar, sem voar pelo script", math.abs(root().Position.X) < 5 and Broom.fails >= 1, root().Position.X .. " " .. Broom.fails)
-runSim(6)
-check("na terceira o voo do script assume, para nao travar o farm", root().Position.X > 50 and Broom.fails >= 3, root().Position.X .. " " .. Broom.fails)
-B.works = true
-check("e ela volta logo que da", finish(t, 60) and t.ok and Broom.why == "chegou", Broom.why)
-C.Move.FlySpeed = 20
+check("R perdido: aperta de novo e vai montado", finish(t, 60) and t.ok and B.presses == 2 and Broom.fails == 0, B.presses)
 
 -- chat aberto antes de sair
 reset(Vector3.new(0, 3, 0))
@@ -325,9 +344,9 @@ SIM.typing = { ReleaseFocus = function() SIM.typing = nil end }
 T.Input.pressedAt = SIM.time
 t = trip(Vector3.new(4000, 3, 0), 7)
 runSim(5)
-check("digitando na hora de sair: espera, sem voar pelo script", math.abs(root().Position.X) < 5 and B.presses == 0, root().Position.X)
+check("digitando na hora de sair: espera no lugar", math.abs(root().Position.X) < 5 and B.presses == 0, root().Position.X)
 SIM.typing = nil
-check("fechou o chat: vai de vassoura", finish(t, 60) and t.ok and B.presses == 2, B.presses)
+check("fechou o chat: vai de vassoura", finish(t, 60) and t.ok and B.presses == 1, B.presses)
 C.Move.FlySpeed = 20
 
 -- derrubado no meio
@@ -337,7 +356,7 @@ runSim(8)
 seat(false)
 runSim(0.5)
 check("derrubado: solta W e Q", not hands() and Broom.why == "caiu da vassoura", Broom.why)
-check("monta de novo e chega", finish(t, 60) and t.ok and B.presses == 3, B.presses)
+check("monta de novo e chega", finish(t, 60) and t.ok and B.presses == 2, B.presses)
 
 -- troca de destino
 reset(Vector3.new(0, 3, 0))
@@ -348,7 +367,7 @@ swap = true
 runSim(0.3)
 check("trocou de destino: solta as teclas e continua montado", t.done and t.ok == false and mounted() and not hands())
 t = trip(Vector3.new(4000, 3, 2000), 7)
-check("e a proxima viagem nao desmonta para montar", finish(t, 60) and t.ok and B.presses == 2, B.presses)
+check("e a proxima viagem nao desmonta para montar", finish(t, 60) and t.ok and B.presses == 1, B.presses)
 
 -- toda saida solta as teclas
 reset(Vector3.new(0, 3, 0))
@@ -379,7 +398,7 @@ local cf = cam.CFrame
 runSim(12)
 check("minijogo: nao mexe na camera nem desiste da viagem", not hands() and cam.CFrame == cf and not t.done)
 Move.pause(false)
-check("e continua depois", finish(t, 60) and t.ok and B.presses == 2, B.presses)
+check("e continua depois", finish(t, 60) and t.ok and B.presses == 1, B.presses)
 
 T.Farm.step = function()
     S.status = "erro de teste"
@@ -421,45 +440,9 @@ T.Afk.sign()
 check("o sinal de presenca nao solta o W no meio da viagem", down("W"))
 check("e a viagem termina", finish(t, 60) and t.ok)
 
--- desligada
-reset(Vector3.new(0, 3, 0))
-t = trip(Vector3.new(4000, 3, 0), 7)
-runSim(4)
-C.Move.UseBroom = false
-runSim(1.5)
-check("desligou a opcao no meio: desce e vai pelo script", not mounted() and not hands() and Move.goal ~= nil)
-S.farming = false
-finish(t, 5)
-reset(Vector3.new(0, 3, 0))
-seat(true)
-T.Combat.hold({ root = root() }, root())
-check("opcao desligada: nao tira o jogador da vassoura dele", mounted() and B.presses == 0, B.presses)
-C.Move.UseBroom = true
-seat(false)
-
--- luta depois da viagem, com o farm de verdade
+-- montado para tudo
 Move.follow = nil
-reset(Vector3.new(0, 3, 0))
-C.Farm.Mode, C.Farm.Mobs, C.Move.FlySpeed = "Mobs", { Ogre = true }, 60
-for i = 1, 3 do W.spawnMob("Ogre", Vector3.new(1500 + i * 30, 3, 0), 30) end
-T.Farm.step = realStep
-local hits, rides = W.hits, Broom.trips
-runSim(30)
-rides = Broom.trips - rides
-check("vai de vassoura e bate desmontado", W.hits - hits >= 9 and not mounted() and not hands() and S.kills >= 3, W.hits - hits .. " " .. S.status)
-local near = 0
-for i = Broom.trips - rides + 1, Broom.trips do
-    local from = tonumber(string.match(Broom.log[#Broom.log - (Broom.trips - i)] or "", ": (%d+) studs"))
-    if not from or from <= 80 then near += 1 end
-end
-check("entre mobs a 30 studs nao monta; so de 80 para cima", rides >= 1 and near == 0 and B.presses == rides * 2, rides .. " " .. B.presses)
-
--- v57: montado para tudo
-S.farming = false
-runSim(1)
-T.Farm.step = function() end
-for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
-C.Move.BroomFight, C.Move.FlySpeed = true, 60
+C.Move.FlySpeed = 60
 reset(Vector3.new(0, 3, 0))
 t = trip(Vector3.new(50, 3, 0), 7)
 check("trecho curto: vai montado e continua montado", finish(t, 20) and t.ok and mounted() and B.presses == 1 and not hands(), B.presses)
@@ -477,15 +460,15 @@ for i = 1, 3 do W.spawnMob("Ogre", Vector3.new(1500 + i * 30, 3, 0), 30) end
 reset(Vector3.new(0, 3, 0))
 Broom.hits, Broom.misses, Broom.noFight = 0, 0, false
 T.Farm.step = realStep
-hits, rides = W.hits, S.kills
+local kills = S.kills
 runSim(30)
-check("golpe montado conta: luta de mob em mob sem descer", S.kills - rides >= 3 and mounted() and B.presses == 1 and Broom.hits >= 9 and not Broom.noFight, B.presses .. " " .. Broom.hits .. " " .. S.kills - rides)
+check("golpe montado conta: luta de mob em mob sem descer", S.kills - kills >= 3 and mounted() and B.presses == 1 and Broom.hits >= 9 and not Broom.noFight, B.presses .. " " .. Broom.hits .. " " .. S.kills - kills)
 check("relatorio: luta na vassoura funciona", string.find(H.Report(), "Luta na vassoura: funciona | %d+ acertos montado") ~= nil, string.match(H.Report(), "Luta na vassoura:[^\n]+"))
 strict = true
 Broom.hits = 0
-rides = S.kills
+kills = S.kills
 runSim(40)
-check("golpe montado nao conta: percebe, luta a pe e continua matando", Broom.noFight == true and not mounted() and S.kills - rides >= 3, tostring(Broom.noFight) .. " " .. S.kills - rides .. " " .. S.status)
+check("golpe montado nao conta: percebe, luta a pe e continua matando", Broom.noFight == true and not mounted() and S.kills - kills >= 3, tostring(Broom.noFight) .. " " .. S.kills - kills .. " " .. S.status)
 check("relatorio: diz que nao contou", string.find(H.Report(), "Luta na vassoura: os golpes montado nao contaram", 1, true) ~= nil)
 strict, Broom.noFight = false, false
 runSim(15)
@@ -493,13 +476,24 @@ check("de volta: monta outra vez", mounted())
 T.Farm.set(false)
 runSim(3)
 check("PARAR no meio da luta: desce", not mounted() and not hands())
-S.farming, W.onAttack, C.Move.BroomFight = true, attack, false
+S.farming, W.onAttack = true, attack
 for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+
+-- "ele nao ta indo para a missao": mob atras de mob batendo no caminho
+T.Farm.step = function() end
+reset(Vector3.new(0, 3, 0))
+local due, fight, fights = T.Foe.due, T.Foe.fight, 0
+T.Foe.due = function() return {} end
+T.Foe.fight = function() fights += 1; task.wait(1) end
+t = trip(Vector3.new(4000, 3, 0), 7)
+check("apanhando o caminho todo: revida tres vezes e depois segue ate a missao", finish(t, 60) and t.ok and fights == 3, fights .. " " .. root().Position.X)
+T.Foe.due, T.Foe.fight = due, fight
 
 -- puxao e skill
 T.Farm.step = function() end
 runSim(2)
 reset(Vector3.new(0, 3, 0))
+seat(true) -- a pe o hub nao segura nada, entao nao ha o que puxar
 Move.pullCount, Move.dashes = 0, 0
 Move.stay()
 runSim(0.3)
@@ -554,7 +548,7 @@ check("e sobe quando ela acaba", Move.sunk == nil and root().Position.Y >= 2.9, 
 Move.giveWay(root().Position, "vassoura")
 Move.goal = root().Position + Vector3.new(0, 0, 200)
 over = walk(15)
-check("embalo da vassoura no comeco do voo do script: nao escreve por cima", over == 0 and Move.pullCount == 0, over .. " " .. Move.pullCount)
+check("embalo da vassoura ao encostar: nao escreve por cima", over == 0 and Move.pullCount == 0, over .. " " .. Move.pullCount)
 local z = root().Position.Z
 runSim(1)
 check("e segue viagem logo depois", root().Position.Z > z + 5, root().Position.Z - z)

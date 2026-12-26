@@ -81,7 +81,8 @@ local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
 local Foe = T.Foe
 C.Safety.AntiAfk, C.Prize.Auto, C.Codes.Auto, C.Farm.BossChests = false, false, false, false
-C.Farm.Mode, C.Move.FlySpeed, C.Move.UseBroom, C.Farm.Stuck = "Current", 40, false, "Stay"
+C.Farm.Mode, C.Move.FlySpeed, C.Farm.Stuck = "Current", 40, "Stay"
+W.broomSpeed = 40 -- devagar, para os golpes do caminho alcancarem
 W.mobDps = 0
 local camp = Vector3.new(500, 3, 0)
 local function scene(at)
@@ -197,6 +198,8 @@ run:Disconnect()
 check("player que fugiu: larga e segue para a missao", ok, took .. " " .. log())
 
 -- 7) parado sem missao: revida e nao procura mais ninguem
+T.Farm.set(false)
+runSim(2)
 scene(Vector3.new(0, 3, 0))
 T.Farm.set(true)
 runSim(2)

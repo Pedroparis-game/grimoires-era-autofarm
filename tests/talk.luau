@@ -61,6 +61,7 @@ yes.Activated:Connect(function()
     setMission({ id = "Chainbound Inquisitor", cur = 0 })
 end)
 SIM.onPrompt = function(p)
+    if human().Health <= 0 then return end -- morto nao conversa
     if W.npcs[p] == nil or (spot - root().Position).Magnitude > 10 then return end
     D.opens += 1
     if D.blocked and M.frame.Visible then return end -- o jogo nao abre a conversa com o menu por cima
@@ -88,7 +89,7 @@ runSim(1)
 local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
 C.Safety.AntiAfk, C.Prize.Auto, C.Codes.Auto, C.Farm.BossChests = false, false, false, false
-C.Farm.Mode, C.Move.FlySpeed, C.Move.UseBroom = "Current", 110, false
+C.Farm.Mode, C.Move.FlySpeed = "Current", 110
 setMission(nil)
 LocalPlayer:SetAttribute("QuestAlvo", spot)
 local function scene(mobs, dps, hp)
@@ -168,7 +169,8 @@ local link = service("RunService").Heartbeat:Connect(function()
 end)
 D.deadly = true
 T.Farm.set(true)
-runSim(150)
+until_(300, function() return W.deaths >= 3 end)
+runSim(30)
 check("morreu tres vezes seguidas: espera 10 minutos", W.deaths == 3 and string.find(table.concat(T.Quest.markLog, " "), "Morri antes de terminar a conversa", 1, true) ~= nil and (T.Quest.markBad[T.Quest.mark.key] or 0) > SIM.time + 300, detail())
 D.deadly = false
 link:Disconnect()

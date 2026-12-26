@@ -64,7 +64,7 @@ local H = genv.__GrimoiresHub
 local T, C, S = H._test, H.Config, H.State
 local Boss, L = T.Boss, T.Logic
 C.Safety.AntiAfk, C.Prize.Auto, C.Codes.Auto, C.Farm.BossChests = false, false, false, false
-C.Farm.Mode, C.Move.FlySpeed, C.Move.UseBroom = "Current", 110, false
+C.Farm.Mode, C.Move.FlySpeed = "Current", 110
 W.mobDps = 0
 Boss.noTake = 1e9 -- primeiro o caminho de reserva, para quando o NPC nao da a missao; pegar com ele fica no item 9
 local function start(pos)
@@ -254,17 +254,14 @@ C.Quest.BossFill = true
 
 -- 8) tempo de viagem
 local M, Br = T.Move, T.Broom
-check("sem vassoura conta pelo voo do script", math.abs(M.eta(1100) - 10) < 0.01, M.eta(1100))
-C.Move.UseBroom, Br.pace, Br.nextAt, C.Move.FlySpeed = true, 100, -99, 20
-check("com a vassoura medida conta por ela, e perto pelo script", M.eta(5045) < 56 and M.eta(70) == 3.5, M.eta(5045) .. " " .. M.eta(70))
-Br.nextAt = SIM.time + 60
-check("vassoura de castigo: volta a contar pelo script", M.eta(5000) == 250, M.eta(5000))
+Br.pace, C.Move.FlySpeed = 100, 20
+check("com a vassoura medida conta por ela, e o fim pelo ajuste", M.eta(5045) < 56 and M.eta(30) == 1.5, M.eta(5045) .. " " .. M.eta(30))
 
 -- 9) pedido do Pedro: PEGAR a ultima missao com o NPC, repetir ela e so voltar com o boss vivo. Se o jogo aceita duas ao mesmo tempo nao foi
 -- medido, entao: uma so, que troca a do boss; duas; e o NPC que recusa.
 T.Farm.set(false)
 clear()
-Br.nextAt, C.Move.UseBroom, C.Move.FlySpeed = -99, false, 300
+C.Move.FlySpeed = 300
 local Q = { list = {}, max = 1 }
 local NPC = { ["Magma Warlock"] = "Fire Warden Quest Giver", ["Ember Acolyte"] = "Ember Acolyte Quest Giver" }
 local function sync()
@@ -546,7 +543,7 @@ born()
 LocalPlayer:SetAttribute("CurrentQuest", "Magma Warlock")
 T.Store.place().main.track = "Magma Warlock" -- MEDIDO: pegar uma missao nao muda a rastreada
 n = k("Magma Warlock")
-ok = until_(120, function() return k("Pyre Zealot") >= 7 end)
+ok = until_(300, function() return k("Pyre Zealot") >= 7 end)
 check("faz e repete a nova, mesmo com a do boss antigo rastreada e ele vivo", ok and k("Magma Warlock") == n and S.quest.mob == "Pyre Zealot" and T.Store.place().lastMob == "Pyre Zealot", k("Pyre Zealot") .. " " .. S.status .. " " .. tostring(S.hint))
 LocalPlayer:SetAttribute("CurrentQuest", "Lava Hound")
 Q.list = {}

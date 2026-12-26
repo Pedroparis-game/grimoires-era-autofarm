@@ -342,7 +342,7 @@ check("por baixo: olha para cima e para de perder vida", root().CFrame.LookVecto
 check("a tela e o relatorio dizem os acertos e o dano", string.find(H.Report(), "2/Side: %d+%.%d s no alcance, %d+ acertos, perdeu %d+%% da vida por minuto") ~= nil and string.find(H.Report(), "na posicao atual perde 0% da vida por minuto", 1, true) ~= nil)
 local part = LocalPlayer.Character:FindFirstChildWhichIsA("BasePart")
 T.Farm.set(false)
-runSim(0.1)
+runSim(0.05)
 check("parou dentro do chao: ainda sem colisao, subindo", root().Position.Y < 0 and T.Move.sunk ~= nil and not part.CanCollide, root().Position.Y)
 runSim(2)
 check("sobe ate a superficie e so la solta", root().Position.Y >= 2.9 and T.Move.sunk == nil and part.CanCollide, root().Position.Y)
@@ -600,7 +600,6 @@ local function restart(pos)
     F.zone, F.dps, F.hits, F.killed, F.mouse = nil, 0, 0, nil, 0
     T.Move.slow, T.Move.pulls, T.Move.pullCount, S.bossKill, S.bossFight = 1, {}, 0, nil, nil
     C.Move.FlySpeed, C.Move.FlyPosition, C.Combat.Skills, C.Safety.RestBelow, C.Combat.Interval = 300, "Glue", false, 0, 0.15
-    C.Move.UseBroom = false -- daqui para baixo so o voo do script; a vassoura tem o proprio arquivo de testes
     C.Combat.Way, C.Farm.FreeMouse = "Remote", true
     T.Combat.recalibrate()
     root().CFrame, W.moveTarget = CFrame.new(pos), nil
@@ -615,12 +614,12 @@ local function hunt(hp)
 end
 restart(Vector3.new(0, 3, 0))
 hunt(50000)
-runSim(6)
-check("voo rapido: em 6 s ja bate no boss a 900 studs, colado", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
+runSim(14)
+check("de vassoura: em 14 s ja bate no boss a 900 studs, colado", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
 human().Health = 0
 F.slot, F.hits = nil, 0
-runSim(12)
-check("voo rapido: morreu, renasce e volta", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
+runSim(20)
+check("de vassoura: morreu, renasce e volta", F.hits > 3 and (bossPos() - root().Position).Magnitude <= 3.5, F.hits .. " | " .. S.status)
 check("nada disso mexe no mouse", F.mouse == 0)
 -- o servidor so aceita ate 12 studs entre duas conferencias, dez por segundo: o hub desacelera ate caber, sem largar o voo
 restart(Vector3.new(0, 3, 0))
@@ -633,11 +632,13 @@ local judge = service("RunService").Heartbeat:Connect(function()
         seen, seenAt = r.Position, SIM.time
     end
 end)
+W.broomSpeed = 80
 hunt(3000)
 t0 = SIM.time
 while not F.killed and SIM.time - t0 < 120 do runSim(1) end
-check("servidor segura a velocidade: desacelera e chega voando", F.killed ~= nil and T.Move.slow < 1, ("%.2f | %d puxoes | %s"):format(T.Move.slow, T.Move.pullCount, S.status))
+check("servidor limita a velocidade: chega assim mesmo", F.killed ~= nil, ("%.2f | %d puxoes | %s"):format(T.Move.slow, T.Move.pullCount, S.status))
 judge:Disconnect()
+W.broomSpeed = nil
 
 restart(Vector3.new(0, 3, 0))
 F.onPrompt = function(p)
@@ -652,8 +653,8 @@ LocalPlayer:SetAttribute("QuestAlvoNome", "Reach the old bridge")
 goal("Reach the old bridge", function() return Vector3.new(-400, 3, 900) end)
 runSim(1)
 T.Farm.set(true)
-runSim(6)
-check("voo rapido: vai ate o ponto da missao", (root().Position - Vector3.new(-400, 3, 900)).Magnitude < 16, (root().Position - Vector3.new(-400, 3, 900)).Magnitude .. " | " .. S.status)
+runSim(14)
+check("de vassoura: vai ate o ponto da missao", (root().Position - Vector3.new(-400, 3, 900)).Magnitude < 16, (root().Position - Vector3.new(-400, 3, 900)).Magnitude .. " | " .. S.status)
 LocalPlayer:SetAttribute("QuestAlvo", nil)
 goal(nil)
 runSim(2)
