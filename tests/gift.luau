@@ -1,7 +1,7 @@
 
 ---------------- testes dos presentes de Natal ----------------
 -- MEDIDO no relatorio da v51: Workspace.ChristmasGifts.GiftN (atributos From, Ground, SpawnAt, LandAt, Kind, Guarded, Opened), prompt em Hit.ChristmasGift, 'Open',
--- segurar 0.6 s, alcance 10, e Workspace.SantaSleigh. Inventado: tempos de queda, velocidade do treno, quando os outros jogadores abrem e como o guarda protege.
+-- segurar 0.6 s, alcance 10, e Workspace.SantaSleigh. Inventado: tempos de queda, quem sai do presente, o que cai, quando os outros jogadores abrem e como o guarda protege.
 local passed, failed = 0, 0
 local function check(name, ok, detail)
     if ok then passed += 1 else
@@ -11,7 +11,7 @@ local function check(name, ok, detail)
 end
 print = realPrint
 local BASE = workspace:GetServerTimeNow() - SIM.time
-local G = { got = 0, order = {}, n = 0, fire = {}, list = {}, touched = {} }
+local G = { candy = 0, evil = {}, drops = {}, got = 0, order = {}, n = 0, fire = {}, list = {}, touched = {} }
 local folder = Instance.new("Folder")
 folder.Name, folder.Parent = "ChristmasGifts", workspace
 local V = Vector3.new
@@ -38,6 +38,15 @@ local function gift(pos, o)
             if o.stuck or o.guard and W.mobs[o.guard] or SIM.time < g.at + (o.fall or 0) or (root().Position - hit.Position).Magnitude > 10 then return end
             g.mine, G.got = true, G.got + 1
             table.insert(G.order, g.name)
+            if o.evil then
+                task.delay(o.delay or 0.6, function()
+                    for i = 1, o.evil do
+                        local mob = W.spawnMob(o.kind or "Evil Santa", pos + V(i * 6 - 12, 0, 8), o.hp or 60)
+                        if o.away then mob.Parent = workspace end
+                        G.evil[mob] = o.drop or "toque"
+                    end
+                end)
+            end
         end
         g.done = true
         m:SetAttribute("Opened", true)
@@ -68,6 +77,30 @@ local function until_(limit, fn)
     while not fn() and SIM.time - t < limit do runSim(0.1) end
     return fn(), SIM.time - t
 end
+local baseDamage = W.damage
+W.damage = function(m)
+    if not G.evil[m] then baseDamage(m); return end -- os do presente nao renascem
+    local at, kind, d = m.PrimaryPart.Position, G.evil[m], W.mobs[m]
+    d.hum.Health = math.max(0, d.hum.Health - 10)
+    if d.hum.Health > 0 then return end
+    W.mobs[m], G.evil[m] = nil, nil
+    task.delay(1, function() m:Destroy() end)
+    G.dead = (G.dead or 0) + 1
+    task.delay(0.2, function()
+        local part = newPart("Drop", at, workspace)
+        if kind == "toque" then
+            Instance.new("TouchTransmitter").Parent = part
+            G.drops[part] = true
+        else
+            local p = Instance.new("ProximityPrompt")
+            p.ObjectText, p.ActionText, p.Parent = "Sweet", "Collect", part
+            G.fire[p] = function() G.candy += 1; part:Destroy() end
+        end
+    end)
+end
+service("RunService").Heartbeat:Connect(function()
+    for part in pairs(G.drops) do if root() and (root().Position - part.Position).Magnitude < 4 then G.drops[part] = nil; G.candy += 1; part:Destroy() end end
+end)
 local function clear() for _, g in ipairs(G.list) do if g.model.Parent then g.model:Destroy() end end table.clear(G.list) end
 
 SCRIPT()
@@ -81,6 +114,7 @@ local function free() Gift.sightAt = -999; return until_(20, function() return G
 local function farms() local k = S.kills; return until_(40, function() return S.kills > k end) end
 
 -- 1) desligado nao vai; ligado larga os mobs, pega e so volta depois
+local base
 local first = gift(V(420, 3, 260))
 runSim(3)
 check("farm desligado: nao vai", not first.done)
@@ -154,6 +188,31 @@ until_(20, function() return far.done end)
 runSim(3)
 check("outro abriu antes: conta como perdido, sem erro", Gift.lost >= 1 and string.find(Gift.notes[#Gift.notes], "outro abriu antes", 1, true) ~= nil, say())
 
+-- 6b) o dourado antes de qualquer comum: na escolha, no caminho e no meio da briga com quem saiu de um presente
+clear()
+runSim(1)
+base = root().Position
+G.order = {}
+near, g = gift(base + V(90, 0, 0)), gift(base + V(700, 0, 0), { gold = true })
+ok = until_(40, function() return near.mine and g.mine end)
+check("dourado longe antes do comum perto", ok and G.order[1] == g.name, table.concat(G.order, ",") .. " | " .. say())
+base = root().Position
+G.order = {}
+near = gift(base + V(400, 0, 0))
+runSim(2)
+g = gift(base + V(-500, 0, 0), { gold = true })
+ok = until_(40, function() return near.mine and g.mine end)
+check("apareceu um dourado no caminho do comum: troca", ok and G.order[1] == g.name, table.concat(G.order, ",") .. " | " .. say())
+near = gift(root().Position + V(50, 0, 0), { evil = 4, hp = 400 })
+until_(20, function() return near.mine and string.find(S.status, "que saiu do presente", 1, true) ~= nil end)
+g = gift(root().Position + V(400, 0, 0), { gold = true })
+ok = until_(20, function() return g.mine end)
+check("e no meio da briga: larga e vai no dourado", ok and next(G.evil) ~= nil, say())
+for m in pairs(G.evil) do W.mobs[m] = nil; m:Destroy() end
+table.clear(G.evil)
+G.dead, G.candy = 0, 0
+local slain0 = Gift.foes["Evil Santa"] and Gift.foes["Evil Santa"].n or 0
+
 -- 7) com guarda; com guarda e prompt desligado; e um que nao abre
 clear()
 local elf = W.spawnMob("Christmas Elf", V(306, 3, 306), 40)
@@ -170,6 +229,30 @@ local f0 = Gift.failed
 ok = until_(200, function() return Gift.failed >= f0 + 4 end)
 free()
 check("nao abre: tenta quatro vezes, desiste e volta ao farm", ok and farms(), say())
+clear()
+
+-- 7b) os Papais Noeis do mal: mata todos antes do proximo presente e pega o que cai
+runSim(3)
+g = gift(root().Position + V(60, 0, 0), { evil = 3 })
+g2 = gift(root().Position + V(300, 0, 0))
+until_(20, function() return g.mine end)
+local early = false
+ok = until_(60, function() early = early or g2.mine and (G.dead or 0) < 3; return g2.mine end)
+check("mata os tres que sairam e so depois vai no proximo", ok and G.dead == 3 and not early and Gift.foes["Evil Santa"].n - slain0 == 3 and not Gift.foes.Bandit, (G.dead or 0) .. " | " .. say())
+check("pega o doce que caiu", G.candy == 3, G.candy .. " | " .. H.Report():match("apareceu perto.-\n"))
+g = gift(root().Position + V(60, 0, 0), { evil = 2, kind = "Bad Gnome", away = true, delay = 1, drop = "E" })
+ok = until_(60, function() return G.dead == 5 and G.candy == 5 end)
+check("com outro nome, fora da pasta dos mobs, e doce que pede E", ok, G.dead .. " " .. G.candy .. " | " .. say())
+runSim(3)
+local other = W.spawnMob("Bad Gnome", root().Position + V(20, 0, 0), 40)
+ok = until_(20, function() return W.mobs[other] == nil end)
+check("conhecido, vindo do presente de outro jogador: mata tambem", ok, say())
+local calmMob = W.spawnMob("Old Guard", root().Position + V(25, 0, 0), 40)
+runSim(5)
+check("mob comum por perto, que nao saiu de presente: deixa", W.mobs[calmMob] ~= nil, say())
+W.mobs[calmMob] = nil
+calmMob:Destroy()
+check("relatorio: quem saiu e o que caiu", string.find(H.Report(), "saiu do presente: .-Evil Santa x%d+, vida ") ~= nil and string.find(H.Report(), "Part Workspace.Drop (toque)", 1, true) ~= nil, H.Report():match("saiu do presente.-\n"))
 clear()
 
 -- 8) dentro da dungeon, desligado, e o bau do boss que acabou de morrer
@@ -205,37 +288,26 @@ ok = farms()
 runSim(5)
 check("loja, portal, conversa, bau e coleta ficam de fora", ok and next(G.touched) == nil and Gift.count == 0, (next(G.touched) or "") .. " | " .. say())
 
--- 10) o treno: anda com ele e fica embaixo do que ele solta, mesmo com um velho bem longe
+-- 10) o Papai Noel passando do lado, com presentes no chao mais longe: vai nos presentes, e sem nenhum volta ao farm
 local title = ui("TextLabel", hud, "Christmas Event ends in:", true)
 local noel = Instance.new("Model")
 noel.Name, noel.Parent = "SantaSleigh", workspace
-local sled = newPart("Santa", V(0, 303, 500), noel)
-local fly = service("RunService").Heartbeat:Connect(function(dt) sled.CFrame = CFrame.new(sled.Position + V(40 * dt, 0, 0)) end)
+local sled = newPart("Santa", root().Position + V(0, 200, 40), noel)
+local fly = service("RunService").Heartbeat:Connect(function(dt) sled.CFrame = CFrame.new(sled.Position + V(0, 0, 40 * dt)) end)
 runSim(2)
-g = gift(V(100, 3, 500))
-until_(30, function() return g.mine end)
-far = gift(V(-9000, 3, 500))
-ok = until_(40, function() return S.status == "Seguindo o trenó do Papai Noel" end)
-check("sem presente que compense: segue o treno", ok, say())
-local top = 0
-until_(60, function() top = math.max(top, root().Position.Y); return T.Move and (V(sled.Position.X, 0, 500) - V(root().Position.X, 0, root().Position.Z)).Magnitude < 90 end)
-runSim(8)
-check("e fica perto dele, sem subir a cada troca de destino", (V(sled.Position.X, 0, 500) - V(root().Position.X, 0, root().Position.Z)).Magnitude < 200 and top < 200, ("%d | altura %d | %s"):format((sled.Position - root().Position).Magnitude, top, say()))
-local n = 0
-for _ = 1, 4 do
-    g = gift(V(sled.Position.X, 3, 500 + 60), { fall = 4, rival = 5 })
-    until_(12, function() return g.done end)
-    n += g.mine and 1 or 0
-end
-check("pega os que ele solta antes dos outros", n >= 3, n .. " de 4 | " .. say())
-runSim(2)
+base = root().Position
+G.order = {}
+for i = 1, 4 do gift(V(base.X - 500 - i * 60, 3, base.Z)) end
+ok, took = until_(40, function() return #G.order == 4 end)
+check("vai nos presentes do chao, nunca atras do Papai Noel", ok and took < 20, took .. " | " .. say())
+ok = until_(45, function() return string.find(S.status, "Bandit", 1, true) ~= nil end)
+check("sem presente nenhum, com ele ainda voando: volta ao farm", ok and farms(), say())
 fly:Disconnect()
 noel:Destroy()
 title:Destroy()
-far.model:Destroy()
-ok = until_(20, function() return Gift.since == nil end)
-check("fim do evento: volta ao farm logo", ok and farms(), say())
-check("e avisa que espera o proximo", string.find(Gift.line(), "Esperando o próximo evento", 1, true) ~= nil, say())
+runSim(8)
+check("fim do evento: avisa que espera o proximo", string.find(Gift.line(), "Esperando o próximo evento", 1, true) ~= nil, say())
+
 -- 11) no meio das missoes de NPC: viagem, conversa, aceite e luta. Nada fica marcado como falha
 clear()
 C.Farm.Mode, S.blocked = "Auto", {}
@@ -272,30 +344,25 @@ local ride = service("RunService").Stepped:Connect(function(_, dt)
 end)
 T.Broom.fails, T.Broom.nextAt, T.Broom.offAt = 0, -99, -99
 local at = root().Position
-noel = Instance.new("Model")
-noel.Name, noel.Parent = "SantaSleigh", workspace
-sled = newPart("Santa", V(at.X + 900, 303, at.Z), noel)
-fly = service("RunService").Heartbeat:Connect(function(dt) sled.CFrame = CFrame.new(sled.Position + V(70 * dt, 0, 0)) end)
-runSim(1)
-g = gift(V(at.X + 500, 3, at.Z))
+g = gift(V(at.X + 900, 3, at.Z))
 local fast = 0
 until_(30, function() fast = math.max(fast, speed); return g.mine end)
 check("de vassoura: vai e abre", g.mine and fast > 100, fast .. " | " .. say())
-local n2, high, mounts = 0, 0, 0
-for i = 1, 8 do
-    g = gift(V(sled.Position.X, 3, at.Z + (i % 2 == 0 and 120 or -120)), { fall = 3, rival = 6 })
+local n2, high = 0, 0
+for i = 1, 8 do -- o alvo some no ar e aparece outro melhor: troca de destino voando
+    far = gift(V(root().Position.X + 1500, 3, at.Z), { rival = 3 })
+    runSim(2)
+    g = gift(V(root().Position.X + 500, 3, at.Z + (i % 2 == 0 and 120 or -120)), { fall = 3, rival = 8 })
     until_(14, function() high = math.max(high, root().Position.Y); return g.done end)
     n2 += g.mine and 1 or 0
 end
-check("de vassoura: acompanha o treno e pega o que ele solta", n2 >= 6, n2 .. " de 8 | " .. say())
+check("de vassoura: chega antes dos outros nos que dao tempo", n2 >= 6, n2 .. " de 8 | " .. say())
 check("trocar de destino no ar nao vai subindo sem fim", high < 260, high)
-fly:Disconnect()
-noel:Destroy()
 free()
 ride:Disconnect()
 if mounted() then LocalPlayer.Character:SetAttribute("Broom", nil); W.hover = nil end
 local rep = H.Report()
-check("relatorio: contagem, jeito, duracao, treno e os atributos crus", string.find(rep, "Presentes de Natal: ligado | evento parado ('Christmas Event ends in:')", 1, true) ~= nil and string.find(rep, "peguei, ", 1, true) == nil
+check("relatorio: contagem, jeito, duracao e os atributos crus", string.find(rep, "Presentes de Natal: ligado | evento parado ('Christmas Event ends in:')", 1, true) ~= nil and string.find(rep, "peguei, ", 1, true) == nil
     and string.find(rep, "pedido direto", 1, true) ~= nil and string.find(rep, "segundos fechado depois de cair: ", 1, true) ~= nil and string.find(rep, "comum com guarda: Gift", 1, true) ~= nil and string.find(rep, "relogio do servidor 100", 1, true) ~= nil,
     string.match(rep, "Presentes de Natal.-\nSeus"))
 T.Farm.set(false)
