@@ -214,10 +214,13 @@
       mob pelo ar; 2 de 4 viagens chegaram, a 107 studs por segundo. Agora, fora da vassoura, o hub so anda a pe (Humanoid:MoveTo), nunca escreve a posicao; a unica excecao e subir
       ate a superficie se ele cair da vassoura dentro do chao. Mais de 40 studs e sempre W e Q. Sairam a opcao de viajar sem ela, a subida e a travessia de parede pelo script. O que
       ficou, SO montado: encostar no destino (o fim da viagem) e acompanhar o mob na luta, porque W e Q nao param num ponto. Se ela trava, solta, sobe e tenta de novo.
-      NAO medido no jogo: nada da v56 a v58.
+      MEDIDO no relatorio da v58: 3 viagens, 2 chegaram, 41 acertos montado e 0 puxoes. Golpe montado conta.
+    v59: MEDIDO no mesmo relatorio: etapa "Defeat Shriek Bats 0/6", QuestAlvoNome "Shriek Bat", e o hub matou 5 "Bat" sem contar nenhum. Sem um Shriek Bat carregado
+      por perto ele so conhecia o nome "Bat", que tambem esta no texto. Agora o nome que o jogo da vale mais que o pedaco, e a procura comeca no ponto QuestAlvo,
+      que era descartado porque o texto da etapa tem o verbo. NAO medido: se QuestAlvo vem preenchido nessa etapa; a linha "Alvo dado pelo jogo" mostra o valor lido.
 ]]
 
-local VERSION = 58
+local VERSION = 59
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -454,6 +457,16 @@ function Logic.findName(text, names)
         end
     end
     return best
+end
+
+-- told: o nome que o jogo da ao alvo da etapa ("Shriek Bat"). Se ele esta no texto e so acrescenta palavras antes do nome achado ("Bat"), o alvo e ele, e nao
+-- o mob comum.
+function Logic.fullName(text, found, told)
+    if not found or type(told) ~= "string" then return found end
+    local long, short = Logic.key(told), Logic.key(found)
+    if #long <= #short or string.sub(long, -#short - 1) ~= " " .. short or Logic.objective(told) then return found end
+    if not string.find(" " .. Logic.key(text) .. " ", " " .. long .. " ", 1, true) then return found end
+    return Logic.trim((string.gsub(Logic.plain(told), "%s*[%(%[]?%d+%s*/%s*%d+[%)%]]?%s*$", "")))
 end
 
 function Logic.parseCount(text)
@@ -3088,11 +3101,13 @@ local function toVector(v)
 end
 
 -- Posicao que o proprio jogo da para a etapa rastreada. So vale se o texto for o dela ou se a bussola concordar.
+-- MEDIDO no relatorio da v58: o texto da etapa era "Defeat Shriek Bats" e QuestAlvoNome, so "Shriek Bat".
+function Quest.points(obj, name) return type(name) == "string" and (Logic.key(name) == obj.key or obj.kind == "kill" and Logic.hasWords(obj.text, name)) end
 function Quest.target(obj)
     local pos = toVector(LocalPlayer:GetAttribute(NAMES.QuestPos))
     if not pos or not obj then return nil end
     local name = LocalPlayer:GetAttribute(NAMES.QuestText)
-    if type(name) == "string" and Logic.key(name) == obj.key then return pos end
+    if Quest.points(obj, name) then return pos end
     local _, _, root = World.character()
     local d = root and Quest.compass()
     if d and math.min(math.abs((pos - root.Position).Magnitude - d), math.abs(flatDist(pos, root.Position) - d)) <= math.max(6, d * 0.02) then return pos end
@@ -3102,7 +3117,7 @@ end
 -- Guia que o jogo da para a etapa rastreada: "Mob", "Water Wizard".
 function Quest.guide(obj)
     local g, name = LocalPlayer:GetAttribute(NAMES.Guide), LocalPlayer:GetAttribute(NAMES.QuestText)
-    if type(g) ~= "string" or type(name) ~= "string" or Logic.key(name) ~= obj.key then return nil end
+    if type(g) ~= "string" or not Quest.points(obj, name) then return nil end
     return string.match(g, "^(%a+):(.+)$")
 end
 
@@ -3162,6 +3177,7 @@ function Quest.objectives()
                 mob = Logic.findName(text, names)
                 parent = parent.Parent
             end
+            mob = Logic.fullName(text, mob, LocalPlayer:GetAttribute(NAMES.QuestText))
             if mob and Logic.isKillText(text) then table.insert(out, { mob = mob, cur = cur, max = max }) end
         end
     end
@@ -7620,7 +7636,7 @@ end
 function Track.mobName(obj)
     local guide, value = Quest.guide(obj)
     if guide == "Mob" then return value end
-    local named = Store.place().alias[obj.key] or Logic.findName(obj.text, Quest.knownNames())
+    local named = Store.place().alias[obj.key] or Logic.fullName(obj.text, Logic.findName(obj.text, Quest.knownNames()), LocalPlayer:GetAttribute(NAMES.QuestText))
     if not named and obj.kind == "kill" then -- a plaquinha em cima do mob usa o mesmo idioma da missao
         for hum in pairs(World.humanoids) do
             local model = hum.Parent
@@ -8483,15 +8499,16 @@ end
 function Farm.search(targets, root)
     local id = targets[1]
     local entry = Quest.entryOf(id)
-    local s = State.spiral
-    if s.id ~= id then
+    local s, t = State.spiral, State.tracked
+    local told = State.mode() ~= "Mobs" and t and t.kind == "kill" and Logic.hasWords(t.text, id) and Quest.target(t) or nil -- o ponto que o jogo marca para essa etapa
+    if s.id ~= id or told and (not s.told or (told - s.told).Magnitude > 60) then
         local g = entry and World.giver(entry.model)
-        s = { id = id, n = 0, center = Store.position("mobs", id) or World.anchor(id) or (g and g.pos) or root.Position }
+        s = { id = id, n = 0, told = told, center = told or Store.position("mobs", id) or World.anchor(id) or (g and g.pos) or root.Position }
         State.spiral = s
     end
     State.status = "Procurando " .. id
     local boss = entry and entry.boss
-    local far = State.mode() ~= "Mobs" and s.n == 0 and not Store.position("mobs", id) and not World.anchor(id) and Nav.distance()
+    local far = State.mode() ~= "Mobs" and s.n == 0 and not s.told and not Store.position("mobs", id) and not World.anchor(id) and Nav.distance()
     if far and far > 60 then -- acampamento desconhecido, mas a bussola sabe onde e
         Nav.go(45, function()
             local _, _, r = World.character()
@@ -11719,7 +11736,7 @@ function Farm.report()
     add("Rastreada: %s | bussola: %s m | ultima opcao de dialogo: %s", tr and ("%s [%s] %s/%s"):format(tr.text, tr.kind,
         tostring(tr.cur), tostring(tr.max)) or "nenhuma", tostring(Nav.distance()), tostring(State.lastChoice))
     local at, escort = Quest.target(tr), Quest.escort()
-    add("Alvo dado pelo jogo: %s | texto '%s' | guia %s | escolta %s", at and ("%.0f, %.0f, %.0f"):format(at.X, at.Y, at.Z) or "nao usado",
+    add("Alvo dado pelo jogo: %s | ponto lido: %s | texto '%s' | guia %s | escolta %s", at and ("%.0f, %.0f, %.0f"):format(at.X, at.Y, at.Z) or "nao usado", tostring(LocalPlayer:GetAttribute(NAMES.QuestPos)),
         tostring(LocalPlayer:GetAttribute(NAMES.QuestText)), tostring(LocalPlayer:GetAttribute("QuestGuide")),
         escort and ("%s, raio %s, posicao %s"):format(tostring(escort.name), tostring(escort.radius), tostring(escort.pos)) or "nenhuma")
     add("Escolhas apertadas: %s", #Input.log > 0 and table.concat(Input.log, " | ") or "nenhuma")
