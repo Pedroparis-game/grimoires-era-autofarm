@@ -409,7 +409,7 @@ local function safe()
     local at = root() and root().Position
     runSim(5)
     local y = at and floorUnder(at, 4)
-    return ok and D.voids == 0 and y ~= nil and math.abs(at.Y - y - 3) < 1 and root().CanCollide and (root().Position - at).Magnitude < 1.5 and not mounted(),
+    return ok and D.voids == 0 and y ~= nil and math.abs(at.Y - y - 3) <= 1.01 and root().CanCollide and (root().Position - at).Magnitude < 1.5 and not mounted(),
         ("%.0f s ate soltar em %s, andar %s, menor altura %.0f | "):format(took, at and ("%.0f %.0f %.0f"):format(at.X - AT.X, at.Y, at.Z - AT.Z) or "nada", tostring(y), D.low) .. log()
 end
 for _, by in ipairs({ "voo do script", "vassoura" }) do

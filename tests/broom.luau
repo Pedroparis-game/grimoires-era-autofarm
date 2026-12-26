@@ -101,6 +101,7 @@ local T, C, S = H._test, H.Config, H.State
 local Broom, Move, L = T.Broom, T.Move, T.Logic
 C.Safety.AntiAfk, C.Prize.Auto, C.Codes.Auto = false, false, false
 C.Move.FlySpeed = 20 -- a velocidade salva no hub do Pedro
+C.Move.BroomFight = false -- a parte de cima mede so a viagem; montado para tudo tem a sua, mais embaixo
 local realStep = T.Farm.step
 T.Farm.step = function() end
 S.farming = true
@@ -109,7 +110,7 @@ local function always() return S.farming end
 local function reset(pos)
     if mounted() then seat(false) end
     Move.stop()
-    root().CFrame, W.moveTarget = CFrame.new(pos), nil
+    root().CFrame, root().AssemblyLinearVelocity, W.moveTarget = CFrame.new(pos), Vector3.zero, nil -- no Roblox ela nunca e nil
     Broom.fails, Broom.nextAt, Broom.offAt, Broom.ok = 0, -99, -99, nil
     B.presses, B.mode, B.works, B.walls, S.farming = 0, "camera", true, {}, true
     cam.CFrame = CFrame.lookAt(pos + Vector3.new(0, 10, 15), pos)
@@ -452,6 +453,48 @@ for i = Broom.trips - rides + 1, Broom.trips do
     if not from or from <= 80 then near += 1 end
 end
 check("entre mobs a 30 studs nao monta; so de 80 para cima", rides >= 1 and near == 0 and B.presses == rides * 2, rides .. " " .. B.presses)
+
+-- v57: montado para tudo
+S.farming = false
+runSim(1)
+T.Farm.step = function() end
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
+C.Move.BroomFight, C.Move.FlySpeed = true, 60
+reset(Vector3.new(0, 3, 0))
+t = trip(Vector3.new(50, 3, 0), 7)
+check("trecho curto: vai montado e continua montado", finish(t, 20) and t.ok and mounted() and B.presses == 1 and not hands(), B.presses)
+t = trip(Vector3.new(400, 3, 0), 7)
+check("e o proximo trecho nao aperta R de novo", finish(t, 20) and t.ok and mounted() and B.presses == 1, B.presses)
+task.spawn(T.Input.free)
+runSim(1)
+check("antes de um prompt, desce", not mounted() and B.presses == 2, B.presses)
+Move.stop()
+local attack = W.onAttack
+local strict = false -- strict: o jogo ignora golpe montado
+W.onAttack = function() if not (strict and mounted()) then W.swing() end end
+C.Farm.Mode, C.Farm.Mobs = "Mobs", { Ogre = true }
+for i = 1, 3 do W.spawnMob("Ogre", Vector3.new(1500 + i * 30, 3, 0), 30) end
+reset(Vector3.new(0, 3, 0))
+Broom.hits, Broom.misses, Broom.noFight = 0, 0, false
+T.Farm.step = realStep
+hits, rides = W.hits, S.kills
+runSim(30)
+check("golpe montado conta: luta de mob em mob sem descer", S.kills - rides >= 3 and mounted() and B.presses == 1 and Broom.hits >= 9 and not Broom.noFight, B.presses .. " " .. Broom.hits .. " " .. S.kills - rides)
+check("relatorio: luta na vassoura funciona", string.find(H.Report(), "Luta na vassoura: funciona | %d+ acertos montado") ~= nil, string.match(H.Report(), "Luta na vassoura:[^\n]+"))
+strict = true
+Broom.hits = 0
+rides = S.kills
+runSim(40)
+check("golpe montado nao conta: percebe, luta a pe e continua matando", Broom.noFight == true and not mounted() and S.kills - rides >= 3, tostring(Broom.noFight) .. " " .. S.kills - rides .. " " .. S.status)
+check("relatorio: diz que nao contou", string.find(H.Report(), "Luta na vassoura: os golpes montado nao contaram", 1, true) ~= nil)
+strict, Broom.noFight = false, false
+runSim(15)
+check("de volta: monta outra vez", mounted())
+T.Farm.set(false)
+runSim(3)
+check("PARAR no meio da luta: desce", not mounted() and not hands())
+S.farming, W.onAttack, C.Move.BroomFight = true, attack, false
+for m in pairs(W.mobs) do W.mobs[m] = nil; m:Destroy() end
 
 -- puxao e skill
 T.Farm.step = function() end

@@ -16,7 +16,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Pedroparis-game/grimo
 
 Também dá para copiar o arquivo [`src/GrimoiresHub.lua`](src/GrimoiresHub.lua) inteiro e colar no executor.
 
-1. Com **Combate > Voo > Vassoura para viagem** ligado, o hub monta a vassoura do jogo (tecla R) quando o destino está a mais de 80 studs, segura W e Q e vira a câmera para o destino. Perto dele, desmonta e o voo do script termina o caminho. Se ela não montar ou cair, o hub espera parado e monta de novo; o voo do script só assume depois de três falhas seguidas, ou se ela travar ou for para o lado errado. A velocidade do voo do script fica em **Combate > Voo > Velocidade do voo do script**: começa em 300 studs por segundo e vai até 600.
+1. Com **Combate > Voo > Vassoura para viagem** ligado, o hub monta a vassoura do jogo (tecla R) quando o destino está a mais de 80 studs, segura W e Q e vira a câmera para o destino. Perto dele, com **Vassoura para tudo** ligado (o padrão), continua montado no trecho final e na luta, com o hub segurando a posição; se os golpes não contarem montado, ele percebe, desce e luta a pé. Desligado, desmonta e o voo do script termina o caminho. Se ela não montar ou cair, o hub espera parado e monta de novo; o voo do script só assume depois de três falhas seguidas, ou se ela travar ou for para o lado errado. A velocidade do voo do script fica em **Combate > Voo > Velocidade do voo do script**: começa em 300 studs por segundo e vai até 600.
 2. Em **Início > O que fazer**, escolha **Por nível** (missões repetíveis, melhor para XP) ou **Missão atual** (a história rastreada no jogo).
 3. Aperte **INICIAR FARM** ou F6.
 4. O botão **–** minimiza para uma bolinha arrastável. Toque nela para reabrir.

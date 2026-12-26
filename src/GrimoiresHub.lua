@@ -206,9 +206,13 @@
       nao montasse entregava pelo menos 15 s de viagem ao voo do script (ate 300 s depois de varias falhas). Agora ela vale a partir de 80 studs e leva ate 25 a 55
       do destino; se o R falhar ou ela cair, o hub espera parado e monta de novo, e o voo do script so entra depois de tres falhas seguidas. Com chat ou cena na
       tela ele tambem espera, em vez de sair voando. A opcao da vassoura volta ligada uma vez. NAO medido: qual desses casos acontecia com ele.
+    v57: pedido do Pedro em 26/12/2026: "quero usar o voo de vassoura para tudo, ate para bater". O hub fica montado nos trechos curtos, na espera e na luta. A vassoura so
+      anda para onde a camera olha, com W e Q, entao colado no mob e nos trechos curtos quem poe o personagem no lugar continua sendo o hub, com ele montado. So desce para o que
+      usa a mao: prompt, clique, tecla de etapa e picareta, e no ponto de missao que nao contar com ele montado. NAO medido: se o jogo aceita golpe montado. O hub mede: sem acerto em 2,5 s ele desce; se a pe acertar da
+      mesma posicao, luta a pe ate o fim da sessao e avisa. A linha "Luta na vassoura" do relatorio diz o resultado.
 ]]
 
-local VERSION = 56
+local VERSION = 57
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -290,7 +294,8 @@ local DEFAULT_CONFIG = {
         BossFill = true, -- missao de boss com ele morto: faz a ultima missao comum ate ele nascer
         NextUp = true }, -- modo "Current": terminou a missao e o nivel ja serve para uma maior que o hub conhece: vai para ela
     Move = { FlySpeed = 300, FlyAltitude = 40, FlyPosition = "Glue", FlyHeight = 5, -- "Glue" | "Above" | "Side" | "Under"
-        UseBroom = true }, -- vassoura para viagem (W+Q + camera); CFrame so como fallback e combate (desmontado)
+        UseBroom = true,    -- vassoura para viagem (W+Q + camera); CFrame so como fallback
+        BroomFight = true }, -- fica montado tambem nos trechos curtos e na luta
     Combat = {
         Range = 7, Interval = 0.15,
         HitBack = true,     -- revida em quem bater no personagem, player ou NPC
@@ -1989,7 +1994,9 @@ function Input.press(btn, manual)
 end
 
 -- Segura de verdade, pelo tempo que o objeto pede. fireproximityprompt vem antes; isto e para quando o jogo confere o tempo.
+Input.free = function() end -- desce da vassoura; definida junto com ela
 function Input.hold(prompt)
+    Input.free()
     local done = false
     local c = prompt.Triggered:Connect(function() done = true end)
     local time = (prompt.HoldDuration or 0) + 0.25
@@ -2047,6 +2054,7 @@ function Input.worked(c)
 end
 
 function Input.prompt(prompt)
+    Input.free()
     if type(fireproximityprompt) == "function" then
         fireproximityprompt(prompt)
     else
@@ -2059,6 +2067,7 @@ end
 -- Comeca uma interacao de um jeito diferente a cada tentativa: pedido direto, a tecla que o jogador apertaria (E) e segurar
 -- pelo proprio objeto. No video da v10 a fogueira sagrada nao abriu com um pedido so, e o jogador teve de apertar E.
 function Input.start(prompt, n)
+    Input.free()
     local way = (n - 1) % 3 + 1
     if way == 1 and type(fireproximityprompt) == "function" then
         fireproximityprompt(prompt)
@@ -2102,7 +2111,7 @@ local function flatDist(a, b) return Vector3.new(a.X - b.X, 0, a.Z - b.Z).Magnit
 -- religa ou checagem da propria vassoura. Broom.push anota as duas coisas e o relatorio mostra.
 ------------------------------------------------------------------------------------------------
 -- MIN: distancia a partir da qual compensa montar; NEAR: a que distancia desmonta; mine: foi o hub que montou
-local Broom = { MIN = 80, NEAR = 25, REACH = 55, held = false, flying = false, mine = false, fails = 0, nextAt = -99, offAt = -99, flownAt = -99, fleeAt = -99, trips = 0, arrived = 0, log = {},
+local Broom = { MIN = 80, NEAR = 25, REACH = 55, held = false, flying = false, mine = false, fails = 0, nextAt = -99, offAt = -99, flownAt = -99, fleeAt = -99, trips = 0, arrived = 0, log = {}, hits = 0, misses = 0, benched = false, noFight = false,
     turn = { n = 0, sum = 0 }, bumps = 0, climb = -99 }
 
 function Broom.state()
@@ -2172,6 +2181,41 @@ function Broom.dismount()
     Broom.offAt = os.clock() + 10
 end
 
+Input.free = Broom.dismount
+
+-- Fica montado para tudo? Nao, se a opcao estiver desligada ou se os golpes montado nao contarem (Broom.landed).
+function Broom.rides()
+    return CONFIG.Move.UseBroom and CONFIG.Move.BroomFight and State.farming and Broom.ok ~= false and not Broom.noFight and not Broom.benched
+end
+
+-- Solta W e Q e segue montado, ou desce se nao for para ficar.
+function Broom.leave()
+    if not (Broom.rides() and Broom.state() == true) then Broom.dismount(); return end
+    Broom.hands(false)
+    Broom.flying = false
+end
+
+-- Monta para um trecho curto ou para a luta. Devolve true se tentou.
+function Broom.saddle(alive)
+    if not Broom.rides() or Broom.state() == true or os.clock() < Broom.nextAt or os.clock() - Broom.fleeAt < 0.3 or Move.sunk or Broom.blocked() then return false end
+    if Broom.mount(alive) then Broom.fails = 0
+    elseif alive() and not Broom.blocked() then Broom.fail(false, "o R não montou") end
+    return true
+end
+
+-- Um golpe acertou. mounted: ele estava na vassoura. bench: { at, id } de quando desceu nesta luta porque montado nada acertava; a pe, da mesma posicao, acertou
+-- logo em seguida: o problema era a vassoura.
+function Broom.landed(mounted, bench, id)
+    if mounted then Broom.hits, Broom.misses = Broom.hits + 1, 0; return end
+    if not bench or bench.seen or bench.id ~= id or os.clock() - bench.at > 4 then return end
+    bench.seen = true
+    Broom.misses += 1
+    if not Broom.noFight and (Broom.hits == 0 or Broom.misses >= 2) then
+        Broom.noFight = true
+        notify("Os golpes não contam em cima da vassoura. Vou lutar a pé e usar a vassoura só para viajar.")
+    end
+end
+
 -- Nao deu. moved: chegou a andar bastante. Se so nao montou ou caiu, e ela ja funcionou nesta sessao, vale esperar parado (Broom.waits) e montar de
 -- novo; a partir da terceira falha seguida, ou se ela travou no caminho, o voo do script leva um trecho enquanto ela descansa cada vez mais.
 function Broom.fail(moved, why)
@@ -2192,7 +2236,7 @@ end
 
 function Broom.far(from, goal)
     if os.clock() - Broom.fleeAt < 0.3 then return false end -- fugindo com pouca vida: parar para montar mata
-    return CONFIG.Move.UseBroom and flatDist(from, goal) > (State.dungeon and 120 or Broom.MIN)
+    return CONFIG.Move.UseBroom and flatDist(from, goal) > (State.dungeon and 120 or Broom.rides() and Broom.state() == true and 60 or Broom.MIN)
 end
 
 function Broom.wants(from, goal)
@@ -2349,7 +2393,7 @@ function Broom.travel(goal, alive)
         Broom.fail(trip.from - best > 100, why)
     end
     if cave and root and not Move.goal then Move.goal = root.Position end -- desmontar leva um instante, e embaixo pode nao ter nada
-    if why ~= "largou" or not State.farming then Broom.dismount() end -- so trocou de destino: a proxima viagem pode comecar agora
+    if why ~= "largou" or not State.farming then Broom.leave() end -- so trocou de destino: a proxima viagem pode comecar agora
     Move.stop()
     if root then Move.giveWay(root.Position, "vassoura") end -- o embalo dela acaba antes de o voo do script comecar
     return why == "chegou"
@@ -2521,7 +2565,7 @@ function Move.land(root)
     end
     if (root.Position - l.pos).Magnitude > 1 or now - Move.castAt < 1.2 or now - l.at < 0.5 then return false end -- a ultima skill ainda pode empurrar
     l.at = now
-    if Move.firm(l.pos + Vector3.new(0, 1, 0), 8) or Broom.state() == true then
+    if Move.firm(l.pos + Vector3.new(0, 1, 0), 8) or Broom.state() == true and not Broom.mine then -- montado pelo jogador
         Move.landing, Move.goal = nil, nil
         Move.landed = ("a %d studs de onde parou, em %.1f s, %d lugar(es) sem piso"):format((l.pos - l.from).Magnitude, now - l.since, #l.bad)
         if State.hint == Move.LANDING or State.hint == Move.HOLDING then State.hint = nil end
@@ -2591,7 +2635,7 @@ end
 
 -- Fica parado onde esta (voando) enquanto segura ou espera alguma coisa.
 function Move.stay()
-    Broom.dismount()
+    Broom.leave()
     local _, _, root = World.character()
     if root then Move.goal, Move.follow = Move.here(root), nil end
 end
@@ -2819,7 +2863,11 @@ function Move.fly(goal, within, alive, toGround)
     Move.rise()
     local _, _, root = World.character()
     if not root then return false end
-    Broom.dismount()
+    if (goal - root.Position).Magnitude > 25 and not Broom.far(root.Position, goal) and Broom.saddle(alive) then -- longe, quem monta e Broom.travel
+        _, _, root = World.character()
+        if not root then return false end
+    end
+    Broom.leave()
     local legs = State.dungeon and { goal } or Logic.flyLegs(root.Position, goal, CONFIG.Move.FlyAltitude) -- dentro da dungeon nao ha por onde subir
     for i, leg in ipairs(legs) do
         if toGround and i == #legs and i > 1 then
@@ -5579,7 +5627,7 @@ function Combat.lowHealth(hum) return World.health(hum) * 100 < CONFIG.Safety.Re
 function Combat.hold(target, root)
     Move.combat = true
     local _, st = Combat.parts(Combat.setup())
-    Broom.dismount() -- os acertos do relatorio da v22 sairam com o personagem fora da vassoura; bater montado nunca foi visto funcionar
+    Broom.leave()
     if Move.follow ~= target.root then
         local d = Vector3.new(root.Position.X - target.root.Position.X, 0, root.Position.Z - target.root.Position.Z)
         Move.side = d.Magnitude > 0.1 and d.Unit or Vector3.new(0, 0, 1)
@@ -5917,7 +5965,7 @@ function Shell.smash(on, c, target, sheet)
     local proxy = c.spot and Shell.proxy()
     local part = proxy or c.part
     local asked = Shell.wanted(sheet)
-    Broom.dismount()
+    if Broom.hits > 0 then Broom.leave() else Broom.dismount() end -- aqui nada mede se o golpe montado conta
     while on() do
         Shell.listen(target, sheet)
         if not Shell.alive(c) then why = "quebrou"; break end
@@ -6038,7 +6086,8 @@ function Combat.fight(target, maxTime, alive, probe)
     local lastHit, nextHit, farSince, attacked, lastLife = os.clock(), 0, os.clock(), false, nil
     local result, boss = "parado", target.world or World.isBoss(target.model) or State.mode() == "Boss" and not probe -- mob que so ocupa a espera nao deixa bau
     local sheet = boss and Combat.newSheet(target) or nil
-    Combat.mastery = nil
+    local seats, bench = 0, nil
+    Combat.mastery, Broom.benched = nil, false
     State.hint = nil
     if not (sheet and sheet.shy) then Shell.rest() end
     while alive() do
@@ -6048,6 +6097,7 @@ function Combat.fight(target, maxTime, alive, probe)
             result = attacked and "abate" or "sumiu"
             if attacked and target.hum.Health <= 0 and lastHp > 0 then -- o golpe que mata tambem acertou
                 Combat.hits += 1
+                Broom.landed(Broom.state() == true, bench, Combat.id)
                 local sc = Combat.score[Combat.id]
                 if sc then sc.hits, sc.dry = sc.hits + 1, nil end
             end
@@ -6076,6 +6126,12 @@ function Combat.fight(target, maxTime, alive, probe)
         if Quest.sceneAt and os.clock() - Quest.sceneAt < 1.5 then lastHit = os.clock() end -- cena da historia: ninguem apanha
         Combat.draw(char)
         local reach = Combat.hold(target, root)
+        if seats < 2 and Broom.saddle(function() return alive() and target.hum.Health > 0 end) then -- se a luta derruba, nao fica insistindo
+            seats += 1
+            last, lastHit, lastLife, farSince = os.clock(), os.clock(), nil, nil
+            continue
+        end
+        local mounted = Broom.state() == true
         local dist = (target.root.Position - root.Position).Magnitude
         local id = Combat.setup()
         local sc = Combat.score[id] or { t = 0, hits = 0 }
@@ -6117,8 +6173,14 @@ function Combat.fight(target, maxTime, alive, probe)
         if gain and gain > 0 or dropped and (gain == nil or Combat.foreign > 30 or target.other) then
             if not casting then sc.hits, sc.dry, lastHit = sc.hits + 1, nil, os.clock() end
             Combat.hits += 1
+            Broom.landed(mounted, bench, id)
             started = os.clock()
             if not Combat.armed(Combat.parts(id)) then Combat.hitAt = os.clock() end
+        elseif mounted and not bench and attacked and Broom.rides() and (Broom.hits == 0 or not sheet) and dist <= reach and os.clock() - lastHit > 2.5 then
+            bench = { id = id }
+            Broom.benched = true
+            Broom.dismount()
+            bench.at, last, lastHit, lastLife = os.clock(), os.clock(), os.clock(), nil
         elseif dist <= reach and os.clock() - lastHit > (probe and Combat.hits > 0 and 4 or Combat.DRY) then
             if probe and Combat.hits > 0 then result = "imune"; break end
             if Combat.calibrated then Combat.score, Combat.guard = { [id] = sc }, nil end -- a posicao salva parou de servir: mede tudo de novo
@@ -6132,7 +6194,7 @@ function Combat.fight(target, maxTime, alive, probe)
         end
         task.wait(0.05)
     end
-    Move.combat = false
+    Move.combat, Broom.benched = false, false
     Move.stop()
     if sheet then target.root = sheet.body end
     return result, sheet
@@ -6175,6 +6237,10 @@ function Farm.set(on)
         State.farmTime += os.clock() - State.farmStart
         State.status = "Parado"
         Move.stop()
+        task.spawn(function() -- desce so depois de ter piso embaixo
+            Move.settle()
+            if not State.farming and Broom.mine then Broom.dismount() end
+        end)
         Afk.saved.beat, Afk.saved.at = nil, nil -- desligado de proposito: nao religa sozinho
         Afk.write()
     end
@@ -6278,6 +6344,7 @@ function Farm.bossChest(root)
         opened = left(2)
         if not opened and (inst.HoldDuration or 0) > 0 then Input.hold(inst); opened = left(2) end
     elseif list == World.clicks then
+        Broom.dismount()
         if type(fireclickdetector) == "function" then fireclickdetector(inst) end
         opened = left(2)
     else
@@ -7173,7 +7240,7 @@ function Hunt.fight(w, on)
         Move.to(m.root.Position, within, function() return alive() and not near(within) end)
         if not alive() then return end
         if not near(120) then Hunt.pause(r, 10, "não consegui chegar nele"); return end
-        Broom.dismount()
+        Broom.leave()
     end
     State.status = "World boss: lutando com " .. label
     Park.fight = { name = label, at = os.clock() }
@@ -7295,7 +7362,7 @@ end
 
 -- Segura o personagem no lugar enquanto o numero da tela atualiza.
 local function settle(root)
-    Broom.dismount()
+    Broom.leave()
     Move.goal, Move.follow = Move.here(root), nil
     task.wait(0.5)
 end
@@ -7825,6 +7892,7 @@ function Track.mine(obj, progress)
         if not now then return true end
         if tool.Parent ~= now then hum:EquipTool(tool) end
         if (pos - root.Position).Magnitude > 1 then root.CFrame = CFrame.lookAt(root.Position, pos) end
+        Broom.dismount()
         Move.stay()
         tool:Activate()
         Input.click(pos, true)
@@ -7972,6 +8040,7 @@ function Track.other(obj)
         tried[click] = true
         State.status = "Clicando no objeto"
         if not Move.to(World.promptPos(click), 6, alive) then return end
+        Broom.dismount()
         fireclickdetector(click)
         Act.touch()
         ok = settled(2.5)
@@ -7981,6 +8050,7 @@ function Track.other(obj)
         if not Move.to(at, 1.5, alive) then return end
         local limit = os.clock() + 2.5
         repeat
+            if os.clock() > limit - 1.3 then Broom.dismount() end -- montado nao contou: tenta a pe
             ok = settled(0.15)
             local now = Track.mark(obj)
             if not ok and now and (now - at).Magnitude > 3 then return end -- o jogo ja apontou o proximo ponto (argolas, por exemplo)
@@ -7989,6 +8059,7 @@ function Track.other(obj)
         tried.swing = true
         State.status = "Batendo no objeto"
         if not Move.to(at, 5, alive) then return end
+        Broom.dismount()
         local limit = os.clock() + 4
         repeat
             local char, _, me = World.character()
@@ -8002,6 +8073,7 @@ function Track.other(obj)
         ok = ok or settled(1.5)
     elseif not tried.keys and Logic.stepKey(obj.text) then
         tried.keys = true
+        Broom.dismount()
         ok = Track.press(obj, settled)
     elseif os.clock() - Act.done < 8 then -- acabou de passar num minijogo: espera a proxima parte
         settled(3)
@@ -9107,6 +9179,7 @@ function Dungeon.take(d, s)
         if not s.click then
             how = Input.start(inst, n)
         elseif type(fireclickdetector) == "function" then
+            Broom.dismount()
             fireclickdetector(inst)
             how = "clique no objeto"
         end
@@ -9793,6 +9866,7 @@ function Mine.dig(n, on)
     local char, hum = World.character()
     if not char then return end
     State.status = "Minerando " .. name
+    Broom.dismount()
     local tool = Mine.wield(char, hum)
     local ways, prompt, click = Mine.ways(inst, tool)
     local before, lastAt, began, need = Mine.mark(inst, kind), os.clock(), os.clock(), nil
@@ -9825,6 +9899,7 @@ function Mine.dig(n, on)
         if way and not table.find(w.tried, way) then table.insert(w.tried, way) end
         if tool and tool:IsA("Tool") and tool.Parent ~= now and tool.Parent then body:EquipTool(tool) end
         if (n.pos - r.Position).Magnitude > 1 then r.CFrame = CFrame.lookAt(r.Position, n.pos) end
+        Broom.dismount()
         Move.stay()
         w.swings += 1
         if way == "ferramenta" then tool:Activate()
@@ -11518,6 +11593,8 @@ function Farm.report()
         Broom.rise and ("sobe ate %d studs por segundo com a camera para cima"):format(Broom.rise) or "subida ainda nao medida",
         Broom.sink and ("desce ate %d"):format(-Broom.sink) or "descida ainda nao medida", Broom.nextAt > os.clock() and (" | tenta de novo em %d s"):format(Broom.nextAt - os.clock()) or "")
     for i = math.max(1, #Broom.log - 3), #Broom.log do add("  %s", Broom.log[i]) end
+    add("Luta na vassoura: %s | %d acertos montado", not CONFIG.Move.BroomFight and "desligada" or Broom.noFight and "os golpes montado nao contaram, luta a pe"
+        or Broom.hits > 0 and "funciona" or "ainda nao medida", Broom.hits)
     local sc = Combat.id and Combat.score[Combat.id]
     local how, marks = {}, {}
     for k, n in pairs(Foe.how) do table.insert(how, k .. " " .. n) end
@@ -12410,7 +12487,8 @@ function UI.build()
     slider(sk, "Pausa mínima entre usos da skill", CONFIG.Combat, "SkillInterval", 0.5, 15, 0.5, " s")
     slider(sk, "Alcance das skills", CONFIG.Combat, "SkillRange", 5, 100, 5, " st")
     local fly = card(combat, "Voo")
-    toggle(fly, "Vassoura para viagem", "Longe, vai na vassoura do jogo. Perto do mob, desmonta e cola nele.", CONFIG.Move, "UseBroom")
+    toggle(fly, "Vassoura para viagem", "Longe, vai na vassoura do jogo.", CONFIG.Move, "UseBroom")
+    toggle(fly, "Vassoura para tudo", "Fica montado nos trechos curtos e na luta. Se os golpes não contarem, luta a pé.", CONFIG.Move, "BroomFight", function() Broom.noFight, Broom.misses = false, 0 end)
     note(fly, function()
         if not CONFIG.Move.UseBroom then return "Voo do script para tudo." end
         if Broom.flying then return "Na vassoura. A câmera acompanha o destino até chegar." end
