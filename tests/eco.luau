@@ -51,6 +51,9 @@ runSim(3)
 U.setMinimized(false)
 press(U.controls["Tela preta"])
 check("tela preta: cobre o jogo e deixa a bolinha e o botao", dark.Visible and night.Visible and wake.Visible and U.bubble.Visible and not U.window.Visible and not U.bar.Visible)
+check("cobre a janela inteira ate com o hub na escala menor, na frente de qualquer tela", dark.Size.X.Scale * 0.6 >= 2 and dark.Size.Y.Scale * 0.6 >= 2 and dark.AnchorPoint.X == 0.5 and dark.Position.X.Scale == 0.5
+    and dark.BackgroundColor3.R + dark.BackgroundColor3.G + dark.BackgroundColor3.B == 0 and (dark.BackgroundTransparency or 0) == 0 and S.gui.DisplayOrder == 2147483647, S.gui.DisplayOrder)
+check("nenhuma marca do hub por cima", #S.espFolder:GetChildren() == 0, #S.espFolder:GetChildren())
 local kills = S.kills
 runSim(15)
 check("o farm continua", S.kills > kills, S.kills - kills)
@@ -73,9 +76,17 @@ check("fora da luta e da viagem, como ao abrir um bau: camera normal", not Eco.c
 T.Move.combat = true
 check("na luta: camera fechada", Eco.calm())
 T.Move.combat = fight
-check("relatorio diz o que aconteceu", string.find(H.Report(), "Economia: tela preta ligada | limite nenhum | graficos leves desligados | FPS agora 30 | desligar o 3D: aceitou, desenhos por quadro 2000 para 2000, com a camera fechada 40 | setfpscap existe", 1, true) ~= nil, Eco.text())
+check("relatorio diz o que aconteceu", string.find(H.Report(), "Economia: tela preta ligada | preto: 100x10 numa janela de 1280x720, em CoreGui | limite nenhum | graficos leves desligados | FPS agora 30 | desligar o 3D: aceitou, desenhos por quadro 2000 para 2000, com a camera fechada 40 | setfpscap existe", 1, true) ~= nil, Eco.text())
+local shop = ui("TextButton", hud, "Sair")
+shop.AbsolutePosition, shop.AbsoluteSize = wake.AbsolutePosition, wake.AbsoluteSize
+U.bubble.AbsolutePosition, U.bar.AbsolutePosition, U.window.AbsolutePosition = Vector2.new(900, 500), Vector2.new(900, 540), Vector2.new(900, 580)
+local blink, hid = false, false
+task.spawn(function() T.Input.clickGui(shop, true) end)
+for _ = 1, 10 do blink, hid = blink or not S.gui.Enabled, hid or not wake.Visible; runSim(1 / 30) end
+check("clique do hub num botao do jogo atras do preto: o preto nao pisca", not blink and hid and wake.Visible and dark.Visible, tostring(blink) .. " " .. tostring(hid))
+shop:Destroy()
 press(wake)
-check("o botao volta o jogo como estava", R.draw3d and cam.FieldOfView == 85 and not dark.Visible and not wake.Visible and U.window.Visible and not C.Eco.Black, cam.FieldOfView)
+check("o botao volta o jogo como estava", S.gui.DisplayOrder == 50 and R.draw3d and cam.FieldOfView == 85 and not dark.Visible and not wake.Visible and U.window.Visible and not C.Eco.Black, cam.FieldOfView)
 R.works, cam.FieldOfView = true, 70
 key("F7")
 runSim(4)

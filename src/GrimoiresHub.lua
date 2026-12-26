@@ -189,9 +189,12 @@
       ate o corpo no meio da luta para se o jogo pedir outra coisa. A conversa dos jogadores nao conta como aviso. NAO medido: o aviso da mao e o texto em ingles.
     v50: pedido do Pedro em 26/12/2026: tela preta, menos FPS e graficos leves para farmar AFK, cada um com o seu botao na aba Inicio. A tela preta mostra o status e o
       botao de voltar. NAO medido: se o Roblox dele aceita desligar o 3D, quanto o PC alivia e se o executor tem setfpscap; a linha "Economia:" do relatorio diz isso.
+    v51: pedido do Pedro em 26/12/2026: pegar sozinho os presentes de Natal. Quando um aparece, em qualquer modo, o hub voa ate ele, aperta E e volta ao que estava
+      fazendo; no meio de uma luta com boss e dentro da dungeon, nao. As fontes e o que falta medir estao acima de Gift.judge.
+      A tela preta passa a cobrir a janela inteira em qualquer escala do hub, na frente de todas as telas, e nao some quando o hub clica num botao.
 ]]
 
-local VERSION = 50
+local VERSION = 51
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -265,6 +268,7 @@ local DEFAULT_CONFIG = {
         BossHunt = false,   -- modos "Auto" e "Current": entre um abate e outro, mata tambem os bosses do nivel do jogador que estiverem vivos
         BossEvery = 10,     -- minutos ate cacar o mesmo boss de novo
         ScrollFirst = true, -- na Mana Dungeon, procura o pergaminho em tudo antes de lutar
+        Gifts = true,       -- evento de Natal: pega cada presente que aparecer
         Dungeon = true,     -- dentro da Mana Dungeon: mata os NPCs e pega o pergaminho de espirito
     },
     Quest = { Level = 0, AutoRepeat = true, Bosses = true, -- Level 0 = ler do jogo
@@ -961,7 +965,7 @@ end
 ------------------------------------------------------------------------------------------------
 -- Mundo: personagem, mobs e NPCs achados pelo nome
 ------------------------------------------------------------------------------------------------
-local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, boards = {}, ores = {}, gems = {}, homes = {}, born = {}, names = {} }
+local World = { humanoids = {}, prompts = {}, clicks = {}, chests = {}, boards = {}, ores = {}, gems = {}, homes = {}, festive = {}, born = {}, names = {} }
 
 -- Modo Minerar; as funcoes ficam na parte do ciclo do farm. KINDS: nome do jogo e nome na tela, na ordem da lista. RARE: os que o Pedro pediu, mais o de mana
 -- (Mythic em grimoires-era.wiki/materials, lido em 24/12/2026). PLAIN: os comuns. Os outros seguem a raridade que o jogo da ao item (Mine.rare).
@@ -1004,6 +1008,7 @@ function World.track(inst)
     elseif inst:IsA("Model") or inst:IsA("BasePart") then
         local low = string.lower(inst.Name)
         if string.find(low, "chest", 1, true) then World.chests[inst] = true end
+        for _, w in ipairs({ "present", "gift", "xmas", "christmas", "santa", "noel", "candy" }) do if string.find(low, w, 1, true) then World.festive[inst] = true end end
         for _, w in ipairs({ "ruby", "diamond", "emerald", "esmerald" }) do if string.find(low, w, 1, true) then World.gems[inst] = true end end
         -- "Iron Deposit" e o nome na wiki; o do objeto nao foi medido. "Ore" com maiuscula e no fim da palavra: "Core" e "Forest" ficam de fora
         if string.find(inst.Name, "Deposit", 1, true) or string.find(inst.Name, "Ore%f[%L]") then World.ores[inst] = true end
@@ -1016,7 +1021,7 @@ connect(workspace.DescendantAdded, function(inst)
 end)
 connect(workspace.DescendantRemoving, function(inst)
     World.humanoids[inst], World.prompts[inst], World.clicks[inst], World.chests[inst], World.boards[inst], World.ores[inst] = nil, nil, nil, nil, nil, nil
-    World.gems[inst], World.homes[inst] = nil, nil
+    World.gems[inst], World.homes[inst], World.festive[inst] = nil, nil, nil
     World.born[inst], World.names[inst], State.skipMob[inst] = nil, nil, nil
 end)
 
@@ -1835,7 +1840,7 @@ function Input.hubCovers(x, y)
     for _, f in ipairs(State.hubFrames) do
         if f.Visible and f.Parent then
             local p, s = f.AbsolutePosition, f.AbsoluteSize
-            if x >= p.X - 8 and x <= p.X + s.X + 8 and y >= p.Y - 8 and y <= p.Y + s.Y + 8 then return true end
+            if x >= p.X - 8 and x <= p.X + s.X + 8 and y >= p.Y - 8 and y <= p.Y + s.Y + 8 then return f end
         end
     end
     return false
@@ -1928,19 +1933,19 @@ function Input.signal(btn)
     return false
 end
 
--- Clique de mouse no centro. Se a HUD do hub estiver por cima, ela some durante o clique.
+-- Clique de mouse no centro. Se a HUD do hub estiver por cima, ela some durante o clique; com a tela preta some so o botao, para o jogo nao aparecer.
 -- manual: o jogador acabou de pedir (codigos), entao vale mesmo com o mouse livre.
 function Input.clickGui(g, manual)
     if not manual and not Input.mouseOk() then return end
     local c = g.AbsolutePosition + g.AbsoluteSize / 2 + GuiService:GetGuiInset()
     local covered = Input.hubCovers(c.X, c.Y)
-    if covered then State.gui.Enabled = false end
+    if covered and CONFIG.Eco.Black then covered.Visible = false elseif covered then State.gui.Enabled = false end
     VirtualInputManager:SendMouseMoveEvent(c.X, c.Y, game)
     task.wait(0.05)
     VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 0)
     task.wait(0.06)
     VirtualInputManager:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 0)
-    if covered then State.gui.Enabled = true end
+    if covered and not State.gui.Enabled then State.gui.Enabled = true elseif covered then covered.Visible = true end
 end
 
 function Input.press(btn, manual)
@@ -2767,21 +2772,37 @@ function Move.fly(goal, within, alive, toGround)
     return true
 end
 
+-- Presentes do evento de Natal; as funcoes ficam antes do ciclo do farm.
+local Gift = { skip = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), normal = {}, odd = {}, log = {}, seen = {}, seenN = 0, santa = {}, readAt = os.clock(), calmFor = 0, taken = 0, lost = 0, failed = 0,
+    WORDS = { present = true, presente = true, gift = true, candy = true, doce = true }, EVENT = { christma = true, xma = true, natal = true, holiday = true }, -- sem o "s" do fim: Logic.key tira o plural
+    GET = { open = true, collect = true, claim = true, grab = true, take = true, pick = true, loot = true, abrir = true, pegar = true, coletar = true, coleta = true, recolher = true },
+    NO = { shop = true, store = true, loja = true, talk = true, speak = true, falar = true, conversar = true, buy = true, comprar = true, trade = true, trocar = true, exchange = true, portal = true, enter = true, entrar = true, purchase = true, robux = true, send = true, enviar = true, chest = true, bau = true } }
+
 -- Vai ate `within` studs do destino: longe, de vassoura; perto ou sem ela, pelo voo do script.
 function Move.to(goal, within, alive, toGround)
     local _, _, root = World.character()
     if not root then return false end
     if flatDist(root.Position, goal) > 150 then Move.preload(goal) end
-    local function go() return alive() and Foe.due() == nil end -- apanhou no caminho: para, revida e segue viagem
+    local cut = false
+    local function go() -- apanhou, ou apareceu um presente, no caminho: para, resolve e segue viagem
+        cut = cut or Gift.due() ~= nil
+        return not cut and alive() and Foe.due() == nil
+    end
     while true do
         if Broom.wants(root.Position, goal) then
             Broom.travel(goal, go)
             if not alive() then return false end
         end
-        local result = Foe.due() == nil and Move.fly(goal, within, go, toGround)
+        local result = Foe.due() == nil and not cut and Move.fly(goal, within, go, toGround)
         if result == true then return true end
         if alive() and Foe.due() then
             Foe.fight(alive)
+            _, _, root = World.character()
+            if not root then return false end
+        elseif alive() and cut then
+            cut = false
+            local gift = Gift.due()
+            if gift then Gift.take(gift, alive) end
             _, _, root = World.character()
             if not root then return false end
         elseif result ~= "vassoura" then
@@ -6026,7 +6047,10 @@ function Combat.fight(target, maxTime, alive, probe)
             Combat.skills(dist, target)
             if os.clock() - farSince > 5 then -- parede ou desnivel no caminho
                 Move.stop()
-                if not Move.to(target.root.Position, CONFIG.Combat.Range * 0.7, function() return alive() and not (sheet and Shell.due(target, sheet)) end) and not sheet then result = "tempo"; break end -- boss que corre: vai atras de novo
+                Gift.hold = sheet ~= nil -- nao larga um boss no meio da luta
+                local there = Move.to(target.root.Position, CONFIG.Combat.Range * 0.7, function() return alive() and not (sheet and Shell.due(target, sheet)) end)
+                Gift.hold = false
+                if not there and not sheet then result = "tempo"; break end -- boss que corre: vai atras de novo
                 farSince = os.clock()
             end
         end
@@ -9971,6 +9995,213 @@ function Mine.report(add, short)
     for _, t in ipairs(tables) do add("  tabela %s", t) end
 end
 
+------------------------------------------------------------------------------------------------
+-- Evento de Natal. DITO pelo Pedro (26/12/2026): acontece a cada 3 horas de servidor, o presente se pega com E e caem varios. MEDIDO no print dele: o texto "Evento de
+-- Natal termina em:" e o chat "Um presente de Natal dourado apareceu!". LIDO em grimoireseras.wiki/guides/christmas-event: dura uns 30 minutos, o Papai Noel voa
+-- soltando presentes e elfos guardam alguns. NAO medido: o nome do objeto e do prompt. Vale o prompt que fala em presente, gift ou candy; e, com 10 minutos de hub
+-- fora do evento para saber o que e normal, o prompt de pegar que so existe durante ele e aparece em 3 lugares ou mais.
+------------------------------------------------------------------------------------------------
+function Gift.judge(inst)
+    local i = Gift.info[inst]
+    if i and i.a == inst.ActionText and i.o == inst.ObjectText then return i end
+    i = { a = inst.ActionText, o = inst.ObjectText }
+    Gift.info[inst] = i
+    local name, up = i.o .. " " .. i.a, inst.Parent
+    for _ = 1, 3 do
+        if not up or up == workspace then break end
+        name ..= " " .. up.Name
+        if up:IsA("Model") and up:FindFirstChildOfClass("Humanoid") then i.no = true end -- NPC, loja ou jogador
+        up = up.Parent
+    end
+    local event = false
+    for w in string.gmatch(Logic.key(name), "%S+") do
+        i.no, i.yes, event = i.no or Gift.NO[w], i.yes or Gift.WORDS[w], event or Gift.EVENT[w]
+        i.gold = i.gold or w == "gold" or w == "golden" or w == "dourado"
+    end
+    for w in string.gmatch(Logic.key(i.a .. " " .. i.o), "%S+") do i.get = i.get or Gift.GET[w] end
+    i.yes = i.yes or event and i.get -- "Christmas Box" + "Open"
+    i.sig = Logic.key(i.o .. " " .. i.a .. " " .. (inst.Parent and inst.Parent.Name or ""))
+    return i
+end
+
+-- O texto do evento esta na tela?
+function Gift.window()
+    for _, t in ipairs(Screen.scan().texts) do
+        if #t.Text < 80 and not t:FindFirstAncestorOfClass("ScrollingFrame") then
+            local event, ends = false, false
+            for w in string.gmatch(Logic.key(t.Text), "%S+") do event, ends = event or Gift.EVENT[w] == true, ends or w == "termina" or w == "end" or w == "ending" or w == "acaba" end
+            if event and ends and Screen.onScreen(t) then return t.Text end
+        end
+    end
+    return nil
+end
+
+-- Moedas do evento, em atributo do jogador ou no contador da tela; o nome nao foi medido.
+function Gift.purse()
+    local sum = 0
+    for k, v in pairs(LocalPlayer:GetAttributes()) do if type(v) == "number" and string.find(string.lower(k), "cand", 1, true) then sum += v end end
+    for _, t in ipairs(Screen.scan(true).texts) do
+        local n = tonumber((string.gsub(t.Text, "[%s,%.]", "")))
+        if n and string.find(string.lower(Screen.path(t)), "cand", 1, true) then sum += n end
+    end
+    return sum
+end
+
+function Gift.note(line)
+    if Gift.seen[line] or Gift.seenN >= 14 then return end
+    Gift.seen[line], Gift.seenN = true, Gift.seenN + 1
+end
+
+function Gift.read()
+    local now = os.clock()
+    local step = math.min(now - Gift.readAt, 5)
+    Gift.readAt = now
+    if now - (Gift.lookAt or -99) > 2 then
+        Gift.lookAt = now
+        local text = Gift.window()
+        if text and not Gift.active then Gift.activeAt, Gift.followed = now, 0 end
+        if text then Gift.activeText = text end
+        Gift.active = text ~= nil
+        for inst in pairs(World.festive) do
+            if inst.Parent and Gift.seenN < 14 then Gift.note((string.gsub(Shell.describe(inst), "%d%d+", "N"))) end
+            local low = string.lower(inst.Name)
+            if inst:IsA("Model") and (string.find(low, "santa", 1, true) or string.find(low, "noel", 1, true)) then
+                local pos, s = World.partPos(inst), Gift.santa[inst] or {}
+                if pos and s.pos and (pos - s.pos).Magnitude > 10 then s.movedAt = now end
+                s.pos = pos
+                Gift.santa[inst] = s
+            end
+        end
+        for inst in pairs(Gift.santa) do if not World.festive[inst] then Gift.santa[inst] = nil end end
+    end
+    if not Gift.active then Gift.calmFor += step end
+    local _, _, root = World.character()
+    local best, score, count, odd = nil, nil, 0, {}
+    for inst in pairs(World.prompts) do
+        local i = Gift.judge(inst)
+        if not i.no and inst.Enabled then
+            local ok = i.yes
+            if not ok and i.get then
+                if not Gift.active then Gift.normal[i.sig] = true
+                elseif not Gift.normal[i.sig] and Gift.calmFor > 600 and (World.born[inst] or -99) >= Gift.activeAt - 10 then
+                    odd[i.sig] = (odd[i.sig] or 0) + 1
+                    if odd[i.sig] >= 3 then Gift.odd[i.sig] = true end
+                    ok = Gift.odd[i.sig]
+                end
+            end
+            local pos = ok and World.promptPos(inst)
+            if pos then
+                count += 1
+                Gift.note(("prompt '%s' '%s' em %s"):format(i.o, i.a, (string.gsub(inst:GetFullName(), "%d%d+", "N"))))
+                local d = root and (pos - root.Position).Magnitude - (i.gold and 1000 or 0)
+                if d and (Gift.skip[inst] or 0) <= now and (not best or d < score) then best, score = inst, d end
+            end
+        end
+    end
+    Gift.next, Gift.count = best, count
+end
+
+function Gift.due()
+    if not CONFIG.Farm.Gifts or Gift.busy or Gift.hold or not State.farming or State.dungeon or Act.busy then return nil end
+    local inst = Gift.next
+    if inst and inst.Parent and inst.Enabled and inst:IsDescendantOf(workspace) and (Gift.skip[inst] or 0) <= os.clock() then return inst end
+    return nil
+end
+
+function Gift.take(inst, alive)
+    Gift.busy = true -- a ida ate ele usa o mesmo Move.to
+    local status, hint = State.status, State.hint
+    local ok, err = pcall(Gift.grab, inst, alive)
+    Gift.busy, State.status, State.hint = false, status, hint
+    Move.stop()
+    if not ok then
+        Gift.skip[inst] = os.clock() + 60
+        State.fault("presente", err)
+    end
+end
+function Gift.grab(inst, alive)
+    local i, began, how, why = Gift.judge(inst), os.clock(), nil, nil
+    local function on() return alive() and CONFIG.Farm.Gifts and inst.Parent ~= nil and inst:IsDescendantOf(workspace) and inst.Enabled end
+    local reach = math.clamp(inst.MaxActivationDistance * 0.6, 3, 5)
+    local function come() -- pode estar caindo: confere de novo onde ele esta
+        for _ = 1, 4 do
+            local pos, _, _, root = World.promptPos(inst), World.character()
+            if not (pos and root and on()) then return false end
+            if (pos - root.Position).Magnitude <= reach + 2 then Move.stay(); return true end
+            State.status, State.hint = i.gold and "Indo até o presente dourado" or "Indo até o presente de Natal", nil
+            if not Move.to(pos, reach, on) then return false end
+        end
+        return true
+    end
+    local purse, got = Gift.purse(), false
+    if come() then
+        for n = 1, 6 do
+            State.status = "Pegando o presente de Natal"
+            how = Input.start(inst, n)
+            local limit = os.clock() + 1.2
+            repeat task.wait(0.1) until not on() or os.clock() > limit
+            if not alive() then break end
+            if not on() or Gift.purse() > purse then got = true; break end
+            local guards = n % 2 == 1 and World.hostiles(World.promptPos(inst) or Vector3.zero, 40) or {}
+            for k = 1, math.min(#guards, 4) do -- da wiki: elfos guardam alguns presentes
+                if not on() then break end
+                State.status = "Matando quem guarda o presente"
+                Combat.fight(guards[k], 40, on)
+            end
+            if not come() then break end
+        end
+    end
+    if not alive() then return end
+    if got then
+        Gift.taken, Gift.way, Gift.lastAt, Gift.skip[inst] = Gift.taken + 1, how, os.clock(), os.clock() + 600
+        why = "pegou com " .. how
+    elseif not on() then
+        Gift.lost += 1
+        why = "sumiu antes de eu pegar"
+    else
+        Gift.failed += 1
+        Gift.skip[inst], why = os.clock() + 60 * Gift.failed, how and "apertei e nada mudou" or "nao cheguei nele"
+    end
+    table.insert(Gift.log, ("'%s' '%s': %s em %d s | segurar %s s, alcance %s | %s"):format(i.o, i.a, why, os.clock() - began, tostring(inst.HoldDuration), tostring(inst.MaxActivationDistance), inst.Parent and inst:GetFullName() or "ja saiu do mapa"))
+    if #Gift.log > 8 then table.remove(Gift.log, 1) end
+end
+
+-- Uma volta: pega o que esta a vista; sem nenhum, segue o Papai Noel enquanto isso render presente.
+function Gift.step(root)
+    Gift.hold = false
+    local inst = Gift.due()
+    if inst then Gift.take(inst, Farm.alive); return true end
+    if not (CONFIG.Farm.Gifts and Gift.active) or Gift.followed > 180 then return false end
+    local best, bestD
+    for _, s in pairs(Gift.santa) do
+        local d = s.pos and s.movedAt and os.clock() - s.movedAt < 10 and flatDist(s.pos, root.Position)
+        if d and (not best or d < bestD) then best, bestD = s, d end
+    end
+    if not best then return false end
+    local began = os.clock()
+    State.status, State.hint = "Seguindo o Papai Noel", nil
+    if bestD > 80 then
+        Move.to(Vector3.new(best.pos.X, root.Position.Y, best.pos.Z), 40, function() return Farm.alive() and CONFIG.Farm.Gifts and os.clock() - began < 20 end)
+    else
+        Move.stay()
+        Farm.wait(0.5)
+    end
+    Gift.followed = os.clock() - (Gift.lastAt or -999) < 180 and 0 or Gift.followed + os.clock() - began
+    return true
+end
+
+function Gift.line()
+    local tally = Gift.taken > 0 and ("  ·  %d pego(s)"):format(Gift.taken) or ""
+    if (Gift.count or 0) > 0 then return ("%d presente(s) à vista"):format(Gift.count) .. tally end
+    return (Gift.active and "Evento ativo, nenhum presente à vista" or "Esperando o próximo evento") .. tally
+end
+function Gift.report(add)
+    add("Presentes de Natal: %s | evento %s%s | a vista %d, pegos %d, sumiram %d, falharam %d | jeito: %s | fora do evento por %d min", CONFIG.Farm.Gifts and "ligado" or "desligado", Gift.active and "ativo" or "parado",
+        Gift.activeText and " ('" .. Gift.activeText .. "')" or "", Gift.count or 0, Gift.taken, Gift.lost, Gift.failed, Gift.way or "nenhum ainda", Gift.calmFor / 60)
+    for _, l in ipairs(Gift.log) do add("  presente: %s", l) end
+    for l in pairs(Gift.seen) do add("  visto: %s", string.sub(l, 1, 200)) end
+end
+
 function Farm.step()
     if CONFIG.Safety.StopAfterMin > 0 and os.clock() - State.farmStart > CONFIG.Safety.StopAfterMin * 60 then
         Farm.set(false)
@@ -9988,6 +10219,7 @@ function Farm.step()
     if Foe.due() then Foe.fight(Farm.alive); return end
     if Dungeon.step(root) then return end
     if not Combat.lowHealth(hum) and Farm.bossChest(root) then return end
+    if Gift.step(root) then return end
     if Hunt.step(root) then return end
     if Mine.step(root) then return end
     local q = State.quest
@@ -10463,8 +10695,10 @@ function Eco.off()
 end
 function Eco.text()
     local e = CONFIG.Eco
-    return ("tela preta %s | limite %s | graficos leves %s | FPS agora %s | desligar o 3D: %s, desenhos por quadro %s para %s, com a camera fechada %s | setfpscap %s%s | qualidade: %s, %d efeitos desligados"):format(
-        e.Black and "ligada" or "desligada", e.Fps > 0 and e.Fps or "nenhum", e.Light and "ligados" or "desligados", Eco.fps and math.floor(Eco.fps + 0.5) or "?",
+    local cover, vp = Eco.cover, workspace.CurrentCamera.ViewportSize
+    local size = cover and ("%dx%d numa janela de %dx%d, em %s"):format(cover.AbsoluteSize.X, cover.AbsoluteSize.Y, vp.X, vp.Y, State.gui.Parent and State.gui.Parent.Name or "?") or "desligado"
+    return ("tela preta %s | preto: %s | limite %s | graficos leves %s | FPS agora %s | desligar o 3D: %s, desenhos por quadro %s para %s, com a camera fechada %s | setfpscap %s%s | qualidade: %s, %d efeitos desligados"):format(
+        e.Black and "ligada" or "desligada", size, e.Fps > 0 and e.Fps or "nenhum", e.Light and "ligados" or "desligados", Eco.fps and math.floor(Eco.fps + 0.5) or "?",
         Eco.engine or "nao usado", tostring(Eco.before), tostring(Eco.after), Eco.narrow and tostring(Eco.last or "?") or "nao precisou",
         type(setfpscap) == "function" and "existe" or "NAO existe", Eco.capErr and " (" .. Eco.capErr .. ")" or "", Eco.levelNote or "nao usada", Eco.dimmed)
 end
@@ -10501,6 +10735,7 @@ end
 
 function Esp.tick()
     local _, _, root = World.character()
+    if Eco.black then root = nil end -- na tela preta nenhuma marca aparece por cima
     for _, m in pairs(Esp.marks) do m.seen = false end
     local c, targets, bosses = CONFIG.Esp, Quest.targets(), {}
     for _, e in ipairs(ROUTE) do if e.boss then table.insert(bosses, e.id) end end
@@ -11050,6 +11285,7 @@ function Farm.report()
     add("Nivel: %s (%s) | modo %s | voo %d | status: %s | aviso: %s", tostring(lvl), tostring(src), CONFIG.Farm.Mode,
         CONFIG.Move.FlySpeed, State.status, tostring(State.filling or State.hint))
     add("Economia: %s", Eco.text())
+    Gift.report(add)
     if CONFIG.Farm.Mode == "Mine" then Mine.report(add) end -- a copia corta o fim: no modo Minerar, ele vem antes dos itens
     table.insert(out, "Seus itens:")
     local ok, bag = pcall(Farm.bag)
@@ -11459,7 +11695,8 @@ function UI.build()
     local barText = label(bar, "", 12, C.text, MEDIUM, { Size = UDim2.new(1, -28, 1, 0), Position = UDim2.fromOffset(14, 0), TextXAlignment = Enum.TextXAlignment.Center })
 
     ---------------- tela preta ----------------
-    local dark = frame(gui, { Name = "Dark", Size = UDim2.fromScale(1.2, 1.2), Position = UDim2.fromScale(-0.1, -0.1), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = -10, Visible = false })
+    -- Bem maior que a janela: o UIScale do hub vai ate 0.6 e encolheria um quadro do tamanho exato.
+    local dark = frame(gui, { Name = "Dark", Size = UDim2.fromScale(8, 8), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = Color3.new(0, 0, 0), ZIndex = -10, Visible = false })
     local night = frame(gui, { Name = "Night", Size = UDim2.fromOffset(460, 230), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, ZIndex = -9, Visible = false })
     local function line(y, h, size, color, font)
         return label(night, "", size, color, font, { Size = UDim2.new(1, 0, 0, h), Position = UDim2.fromOffset(0, y), TextXAlignment = Enum.TextXAlignment.Center })
@@ -11724,6 +11961,9 @@ function UI.build()
     toggle(away, "Mouse livre", "O hub não move nem clica com o seu mouse", CONFIG.Farm, "FreeMouse")
     toggle(away, "Mouse só quando você sair", "Só em minijogo de clique, 90 s depois de você parar", CONFIG.Farm, "MouseWhenAway")
 
+    local xmas = card(home, "Evento de Natal")
+    toggle(xmas, "Pegar presentes de Natal", "Quando aparecer um, vai nele, aperta E e volta", CONFIG.Farm, "Gifts")
+    note(xmas, function() return CONFIG.Farm.Gifts and Gift.line() or nil end)
     local eco = card(home, "Economia para farmar AFK")
     toggle(eco, "Tela preta", "Esconde o jogo e mostra só o status. F7 liga e desliga", CONFIG.Eco, "Black")
     toggle(eco, "Gráficos leves", "Sem sombras, partículas e efeitos. Ao desligar, volta", CONFIG.Eco, "Light")
@@ -12103,6 +12343,8 @@ function UI.build()
     local reopen = false
     watch(function() return CONFIG.Eco.Black == true end, function(on)
         dark.Visible, night.Visible, wake.Visible = on, on, on
+        gui.DisplayOrder = on and 2147483647 or 50 -- na frente de qualquer tela do jogo ou do Roblox
+        Eco.cover = on and dark or nil
         if on then reopen = not CONFIG.UI.Minimized; UI.setMinimized(true) elseif reopen then reopen = false; UI.setMinimized(false) end
     end)
     table.insert(UI.updaters, function()
@@ -12185,6 +12427,7 @@ every(0.5, "vida", Combat.watch)
 every(0.15, "revide", Foe.poll)
 every(0.5, "esp", Esp.tick)
 every(0.25, "economia", Eco.tick)
+every(0.5, "presente", function() if CONFIG.Farm.Gifts then Gift.read() end end)
 every(5, "config", Store.save)
 every(5, "camara AFK", Afk.tick)
 every(5, "recompensas", Prize.tick)
@@ -12229,7 +12472,7 @@ env.__GrimoiresHub = {
     Version = VERSION, Job = game.JobId, Unload = State.unload,
     Auto = Afk.saved.at and os.time() - Afk.saved.at < 900 and os.clock() or nil, -- reaberto sozinho depois de uma troca de place
     Config = CONFIG, State = State, Report = Farm.report,
-    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, Mine = Mine, Shell = Shell, Eco = Eco, ROUTE = ROUTE },
+    _test = { Foe = Foe, Logic = Logic, World = World, Screen = Screen, Quest = Quest, Combat = Combat, Move = Move, Broom = Broom, Farm = Farm, Codes = Codes, UI = UI, Store = Store, Input = Input, Nav = Nav, Track = Track, Spy = Spy, Act = Act, Boss = Boss, Park = Park, Afk = Afk, Prize = Prize, Dungeon = Dungeon, Hunt = Hunt, Mine = Mine, Shell = Shell, Eco = Eco, Gift = Gift, ROUTE = ROUTE },
 }
 
 if not Farm.gameOk() then State.hint = "Este não é o Grimoires Era novo (place " .. GAME.PlaceId .. "). O farm fica travado aqui." end
