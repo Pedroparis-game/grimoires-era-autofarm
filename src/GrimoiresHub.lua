@@ -183,9 +183,13 @@
       hub le a tela a cada meio segundo contra o Demon Bone Boss, e o aviso mais novo escolhe o alvo na hora: cristal, mao, ou o corpo quando os cristais acabam. Um
       aviso que aparece no meio troca de alvo. Sem aviso, a ordem e a da v47. NAO medido: o texto do aviso; o hub reconhece as palavras crystal, cristal, hand e mao
       com um verbo de bater ou quebrar, e o relatorio lista os textos que apareceram na luta ("textos novos na tela").
+    v49: MEDIDO no print do Pedro (26/12/2026, interface em portugues): o aviso e "Quebre os cristais da alma • 0/4", numa faixa no alto da tela, com o boss em
+      95.5k/95.5k e os cristais com a placa "CRISTAL"; a v48 ja reconhece esse texto. No mesmo print o hub dizia "indo até Demon Bone Boss" com o personagem ja
+      encostado nele: a luta, e a leitura do aviso, so comecavam a 12 studs do centro do corpo. Agora comecam quando ele encosta no corpo de um boss grande, e a volta
+      ate o corpo no meio da luta para se o jogo pedir outra coisa. A conversa dos jogadores nao conta como aviso. NAO medido: o aviso da mao e o texto em ingles.
 ]]
 
-local VERSION = 48
+local VERSION = 49
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -5524,6 +5528,8 @@ end
 -- verbo ("Crystals 1/4"); a placa "CRISTAL" em cima do cristal esta sempre la e nao e pedido.
 function Shell.ask(text, loose)
     if #text > 140 then return nil end
+    local got, all = string.match(text, "(%d+)%s*/%s*(%d+)")
+    if got and tonumber(all) > 0 and tonumber(got) >= tonumber(all) then return nil end -- "4/4": ja foi
     local verb, first, after, n = false, nil, nil, 0
     for w in string.gmatch(Logic.key(text), "%S+") do
         local rank = Shell.WORDS[w]
@@ -5718,12 +5724,12 @@ function Shell.listen(target, sheet)
         local raw, i = t.Text, sheet.labels[t]
         if (not i or i.raw ~= raw or i.rank) and Screen.onScreen(t) then
             local text, key = Shell.clean(raw)
-            local flat = t:FindFirstAncestorOfClass("BillboardGui") == nil
-            i = { raw = raw, rank = Shell.ask(text, flat), line = i and i.line }
+            local flat, chat = t:FindFirstAncestorOfClass("BillboardGui") == nil, t:FindFirstAncestorOfClass("ScrollingFrame") ~= nil -- conversa dos jogadores
+            i = { raw = raw, rank = not chat and Shell.ask(text, flat) or nil, line = i and i.line }
             sheet.labels[t] = i
             if i.rank then Shell.hear(sheet, i.rank, text, Screen.path(t)) end
             if first then sheet.base[key] = true
-            elseif sheet.shy and flat and #text <= 140 and not sheet.base[key] and not Shell.calm[key] and string.find(key, "%a%a%a") then
+            elseif sheet.shy and flat and not chat and #text <= 140 and not sheet.base[key] and not Shell.calm[key] and string.find(key, "%a%a%a") then
                 sheet.base[key] = true
                 if i.line and string.sub(text, 1, #i.line.text) == i.line.text then i.line.text = text -- escrito letra por letra
                 elseif not Shell.texts[key] then
@@ -5765,9 +5771,10 @@ function Shell.due(target, sheet)
                 if (Shell.bad[c.key] or 0) <= now and (not best or d < bestD) then best, bestD = c, d end
             end
         end
-        sheet.bare = not any and not want.broke -- pediu e nenhum tem placa: na proxima leitura vale qualquer objeto com vida
+        want.had = want.had or any
+        sheet.bare = not want.had -- pediu e nenhum tem placa: na proxima leitura vale qualquer objeto com vida
         if best then want.over = nil; return best end
-        if want.broke and not want.over then want.over, sheet.probeAt = true, now + 2; return nil end -- quebrou todos: o corpo primeiro
+        if want.had and not any and not want.over then want.over, sheet.probeAt = true, now + 2; return nil end -- acabaram: o corpo primeiro
         if open or probing then return nil end
     end
     for _, c in ipairs(root and Shell.list or {}) do
@@ -5877,7 +5884,7 @@ function Shell.smash(on, c, target, sheet)
     local good = here and (why ~= nil and why ~= "a mao subiu" and not turned or moved)
     if why == "quebrou" and here then
         Shell.broken += 1
-        if asked and asked.rank == 1 then asked.broke, asked.till = true, os.clock() + Shell.HOLD end
+        if asked and asked.rank == 1 then asked.till = os.clock() + Shell.HOLD end
     elseif here and not hand and not turned then Shell.bad[c.key] = os.clock() + 30 end
     if hand and not turned then
         sheet.slapped[c.key] = true
@@ -6016,7 +6023,7 @@ function Combat.fight(target, maxTime, alive, probe)
             Combat.skills(dist, target)
             if os.clock() - farSince > 5 then -- parede ou desnivel no caminho
                 Move.stop()
-                if not Move.to(target.root.Position, CONFIG.Combat.Range * 0.7, alive) and not sheet then result = "tempo"; break end -- boss que corre: vai atras de novo
+                if not Move.to(target.root.Position, CONFIG.Combat.Range * 0.7, function() return alive() and not (sheet and Shell.due(target, sheet)) end) and not sheet then result = "tempo"; break end -- boss que corre: vai atras de novo
                 farSince = os.clock()
             end
         end
@@ -7078,9 +7085,17 @@ function Hunt.fight(w, on)
     local label = m.model.Name
     local function alive() return on() and m.hum.Health > 0 and m.model.Parent ~= nil end
     State.status, State.hint = (m.dist > 60 and "World boss: indo até " or "World boss: lutando com ") .. label, nil
-    if m.dist > 25 and not Move.to(m.root.Position, 12, alive) then
-        if alive() then Hunt.pause(r, 10, "não consegui chegar nele") end
-        return
+    local ok, size = pcall(function() return m.model:GetExtentsSize() end)
+    local within = math.clamp(ok and typeof(size) == "Vector3" and size.Magnitude / 2 or 0, 12, 60) -- boss gigante: encostou no corpo, a luta comeca
+    local function near(d)
+        local _, _, me = World.character()
+        return me ~= nil and (me.Position - m.root.Position).Magnitude <= d
+    end
+    if m.dist > math.max(25, within) then
+        Move.to(m.root.Position, within, function() return alive() and not near(within) end)
+        if not alive() then return end
+        if not near(120) then Hunt.pause(r, 10, "não consegui chegar nele"); return end
+        Broom.dismount()
     end
     State.status = "World boss: lutando com " .. label
     Park.fight = { name = label, at = os.clock() }
@@ -7134,8 +7149,21 @@ function Hunt.step(root)
             return true
         end
         if w.up then -- o painel diz vivo e aqui nao tem ninguem
+            State.status = "World boss: procurando " .. r.name .. " aqui"
             r.hereAt = r.hereAt and os.clock() - r.hereAt < 20 and r.hereAt or os.clock()
-            if os.clock() - r.hereAt > 8 then Hunt.bad[r.name], r.hereAt, r.skip = os.clock() + 120, nil, "não achei ele no lugar que conheço" end
+            if os.clock() - r.hereAt > 8 then
+                local list = {}
+                for hum in pairs(World.humanoids) do
+                    local model = hum.Parent
+                    local part = model and model:IsA("Model") and not World.isPlayer(model) and World.rootOf(model)
+                    if part and #list < 6 and (part.Position - root.Position).Magnitude < 150 then
+                        table.insert(list, ("%s vida %d/%d hostil %s Boss %s"):format(model.Name, hum.Health, hum.MaxHealth, tostring(World.hostile(model)), tostring(model:GetAttribute("Boss"))))
+                    end
+                end
+                table.insert(Hunt.log, ("%s: o painel diz vivo e não achei ele; perto: %s"):format(r.name, #list > 0 and table.concat(list, ", ") or "ninguém"))
+                if #Hunt.log > 10 then table.remove(Hunt.log, 1) end
+                Hunt.bad[r.name], r.hereAt, r.skip = os.clock() + 120, nil, "não achei ele no lugar que conheço"
+            end
         elseif Hunt.left(r) and Hunt.left(r) <= 0 then -- o tempo acabou e ele nao veio
             r.zeroAt = r.zeroAt and os.clock() - r.zeroAt < 60 and r.zeroAt or os.clock()
             if os.clock() - r.zeroAt > 30 then Hunt.rest[r.name], r.zeroAt = os.clock() + 120, nil end

@@ -418,6 +418,7 @@ ok, took, say = finish()
 check("as duas no chao e sem aviso: bate numa e depois na outra", ok and G.gem == 0, say)
 
 -- 8d) relatado em 26/12/2026: as vezes o jogo pede na tela para quebrar os cristais, e ai a bolha so cai sem eles. Inventado: o texto e quanto tempo ele fica
+check("o aviso do print dele", Shell.ask("Quebre os cristais da alma • 0/4", true) == 1 and Shell.ask("Break the Soul Crystals • 3/4", true) == 1 and Shell.ask("Quebre os cristais da alma • 4/4", true) == nil)
 check("pedido na tela: cristal, mao ou nada", Shell.ask("Break the Soul Crystals", true) == 1 and Shell.ask("DESTRUA OS CRISTAIS PARA QUEBRAR O ESCUDO!", true) == 1 and Shell.ask("Crystals: 1/4", true) == 1
     and Shell.ask("The hands are up! Break the crystals", true) == 1 and Shell.ask("The crystals are gone, hit the hand!", true) == 2 and Shell.ask("Bata na mão!", true) == 2
     and Shell.ask("CRISTAL") == nil and Shell.ask("Fire Crystal", true) == nil and Shell.ask("1% Crystalized Blood", true) == nil and Shell.ask("Defeat Demon Bone Boss 0/1", true) == nil)
@@ -442,7 +443,7 @@ local function plead(hp, text, seconds, wait)
         G.asked, G.label, G.before = SIM.time, notice(text, seconds), G.hand
     end)
 end
-plead(300, "DESTROY THE CRYSTALS!", nil, 1)
+plead(300, "Quebre os cristais da alma • 0/4", nil, 1)
 ok, took = until_(60, function() return G.first ~= nil end)
 check("pediu os cristais: vai neles na hora", ok and G.first - G.asked < 5, ("%s s depois | %s"):format(tostring(G.first and G.first - G.asked), S.status))
 ok, took, say = finish()
@@ -454,7 +455,7 @@ ok, took, say = finish()
 check("ja batia na mao e o aviso so ficou 2 s: larga a mao e quebra os quatro", ok and G.before > 0 and G.first - G.asked < 5 and G.broken == 4 and G.hand <= G.before + 4, say .. " | " .. tostring(G.first and G.first - G.asked))
 rep = H.Report()
 check("relatorio: o aviso e o pedido", string.find(rep, "aviso na tela: 'Destrua os cristais para quebrar o escudo' em GameUI.", 1, true) ~= nil and string.find(rep, "pedido: cristal", 1, true) ~= nil
-    and string.find(rep, "textos novos na tela nessas lutas: [^\n]*DESTROY THE CRYSTALS![^\n]*Destrua os cristais") ~= nil, string.match(rep, "protecao.-\nMortes"))
+    and string.find(rep, "textos novos na tela nessas lutas: [^\n]*Quebre os cristais da alma • 0/4[^\n]*Destrua os cristais") ~= nil, string.match(rep, "protecao.-\nMortes"))
 -- pede cristal e, no meio, pede a mao: o aviso mais novo manda
 plead(300, "Break the crystals", 3, 1)
 until_(60, function() return G.gem > 0 end)
@@ -466,6 +467,23 @@ check("aviso novo no meio: troca para a mao", ok and G.handAt - swap < 5 and G.b
 notice("Break the crystals", 3)
 ok, took, say = finish()
 check("e volta para os cristais no proximo aviso", ok and G.broken == 4, say)
+-- print dele: "indo ate Demon Bone Boss" com o personagem ja encostado no corpo. Inventado: a bolha segura quem chega perto do centro, e o aviso ja esta la
+root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
+methods.GetExtentsSize = function(self) return self == giant and Vector3.new(60, 40, 50) or nil end
+plead(300, "Quebre os cristais da alma • 0/4", nil, 0)
+task.spawn(function()
+    local me = giant
+    while giant == me and me.Parent and not G.open do
+        local center, at = bone + Vector3.new(0, 14, 0), root().Position
+        if (at - center).Magnitude < 24 then root().CFrame = CFrame.new(center + (at - center).Unit * 24) end
+        task.wait()
+    end
+end)
+n = k("Bandit")
+ok, took, say = finish()
+G.label:Destroy()
+methods.GetExtentsSize = nil
+check("encostou no corpo do gigante: comeca a luta e obedece ao aviso", ok and G.broken == 4 and G.first - G.asked < 6 and k("Bandit") <= n + 1, say .. " | " .. tostring(G.first and G.first - G.asked) .. " | bandidos " .. k("Bandit") - n)
 G.lift = nil
 for _, g in ipairs(gems) do g.part:Destroy() end
 gems = {}
@@ -497,6 +515,7 @@ check("sem mao nem placa: acha pela vida do objeto", ok and #gems == 0, say)
 
 -- nada adianta: larga e diz por que
 G.hard = true
+for _, p in pairs(panels) do p.dead(1200) end
 panels["Demon Bone Boss"].alive()
 ring()
 giant = spawnBoss("Demon Bone Boss", bone, 200, { panel = "Demon Bone Boss" })
