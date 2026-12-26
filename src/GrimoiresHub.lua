@@ -199,9 +199,12 @@
       dao doce. O hub mata todos antes do proximo presente e pega o que cair. O nome deles nao foi medido: ver Gift.evil.
     v54: o Pedro disse em 26/12/2026 que no Demon Bone Boss o hub ainda ia nas maos em vez dos cristais. Agora cristal de pe vem primeiro, com ou sem aviso na tela, e
       depois o corpo. Se o cristal nao perder a barra, vai nas maos e tenta de novo mais tarde.
+    v55: o Pedro pediu em 26/12/2026 para arrancar as maos do Demon Bone Boss: o hub nunca mais vai nelas nem bate nelas. Alem de escolher as maos como alvo, ate a v54
+      ele podia seguir uma sem querer: a peca mais alta do boss servia de "cabeca" para saber se ele deitou, e uma mao erguida que cai no chao passava por ela. Agora
+      ficam so os cristais e o corpo; com cristal que nao quebra, bate no corpo e tenta o cristal de novo mais tarde.
 ]]
 
-local VERSION = 54
+local VERSION = 55
 -- GameId e PlaceId confirmados pelo relatorio dentro do jogo.
 local GAME = { GameId = 10770749098, PlaceId = 120299741604934 }
 -- Nomes medidos no jogo, PlaceVersion 2762.
@@ -1041,8 +1044,28 @@ function World.character()
     return char, hum, root
 end
 
+-- Nome de mao ou braco: "LeftHand", "BoneHand_L", "Arm R", "Mão". "Handle" e "Armor" nao sao.
+function World.limb(name)
+    local low = string.lower(name)
+    if string.find(low, "hand", 1, true) and not string.find(low, "handle", 1, true) then return true end
+    for w in string.gmatch(Logic.fold((string.gsub(name, "(%l)(%u)", "%1 %2"))), "%a+") do
+        if w == "arm" or w == "arms" or w == "forearm" or w == "finger" or w == "fingers" or w == "palm" or w == "fist" or w == "mao" or w == "maos" or w == "braco" or w == "bracos" or w == "punho" then return true end
+    end
+    return false
+end
+-- Mao de um boss feita como um mob a parte: o Pedro pediu para o hub nunca ir nela (26/12/2026). Vale dentro do corpo de outro mob, com "bone" no nome, ou na luta com ele.
+function World.paw(model)
+    if not World.limb(model.Name) then return false end
+    local owner = model:FindFirstAncestorOfClass("Model")
+    return owner ~= nil and owner:FindFirstChildOfClass("Humanoid") ~= nil or string.find(string.lower(model.Name), "bone", 1, true) ~= nil or os.clock() - (State.bony or -99) < 15
+end
 function World.rootOf(model)
     local r = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+    if r and World.limb(r.Name) then -- a peca principal e uma mao: vale a maior peca que nao e
+        local big
+        for _, d in ipairs(model:GetDescendants()) do if d:IsA("BasePart") and not World.limb(d.Name) and (not big or d.Size.Magnitude > big.Size.Magnitude) then big = d end end
+        r = big or r
+    end
     if not r or not r:IsA("BasePart") then return nil end
     local p = r.Position
     if p.X ~= p.X or p.Y ~= p.Y or p.Z ~= p.Z or p.Magnitude > 1e6 then return nil end
@@ -1091,7 +1114,7 @@ function World.hostiles(from, maxDist)
     local out = {}
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and World.hostile(model) then
+        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and World.hostile(model) and not World.paw(model) then
             local root = World.rootOf(model)
             local dist = root and (root.Position - from).Magnitude
             if dist and dist <= maxDist and not model:FindFirstChildWhichIsA("ProximityPrompt", true) then
@@ -1124,7 +1147,7 @@ function World.mobs(targets, from, maxDist)
     local out = {}
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and (World.hostile(model) or model:GetAttribute("Boss") == true) and World.isNamed(model, targets) then
+        if model and model:IsA("Model") and hum.Health > 0 and not World.isPlayer(model) and (World.hostile(model) or model:GetAttribute("Boss") == true) and World.isNamed(model, targets) and not World.paw(model) then
             local root = World.rootOf(model)
             local dist = root and (root.Position - from).Magnitude
             if dist and dist <= maxDist and (State.skipMob[model] or 0) <= os.clock() then
@@ -5526,30 +5549,26 @@ function Combat.hold(target, root)
 end
 
 ------------------------------------------------------------------------------------------------
--- Boss protegido: o Demon Bone Boss. O Pedro explicou (25/12/2026): as maos dele caem no chao e aparece um aviso para bater na mao; batendo em cada uma ele deita,
--- e ai da para bater nele; os cristais em volta nao precisam ser destruidos. MEDIDO no print dele ("Câmara dos Ossos"): o boss dentro de uma bolha roxa com a vida
--- parada, uma mao no chao fora dela e quatro cristais com a placa "CRISTAL" e barra propria. NAO medido: o nome e a classe das maos, o texto do aviso, quanto uma
--- mao aguenta e como o jogo marca que ele deitou. Em 26/12/2026 ele corrigiu: as vezes o jogo pede na tela para quebrar os cristais. O aviso mais novo escolhe o
--- alvo na hora. Depois de jogar a v53 ele disse que o hub ainda ia na mao em vez do cristal: agora, com cristal de pe, o cristal vem primeiro mesmo sem aviso, e a
--- mao so passa na frente enquanto a tela estiver pedindo ela, ou se o cristal nao perder a barra.
+-- Boss protegido: o Demon Bone Boss. MEDIDO no print do Pedro ("Câmara dos Ossos"): o boss dentro de uma bolha roxa com a vida parada, uma mao no chao fora dela e
+-- quatro cristais com a placa "CRISTAL" e barra propria; o aviso no alto da tela e "Quebre os cristais da alma • 0/4". O hub quebra os cristais e depois bate no
+-- corpo. As maos sairam na v55 a pedido dele (26/12/2026): nenhuma peca, osso ou mob com nome de mao ou braco vira alvo. NAO medido: se os cristais quebram antes do
+-- aviso e se ele perde vida sem ninguem bater nas maos.
 ------------------------------------------------------------------------------------------------
-local Shell = { RANGE = 300, HAND = 8, PROBE = 2.8, LATE = 60, HOLD = 25, bad = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), list = {}, log = {}, texts = {}, calm = {}, calmAt = -99, known = {}, broken = 0,
+local Shell = { RANGE = 300, HOLD = 25, bad = setmetatable({}, { __mode = "k" }), info = setmetatable({}, { __mode = "k" }), list = {}, log = {}, texts = {}, calm = {}, calmAt = -99, known = {}, broken = 0,
     at = -99, sayAt = -99, guis = {}, guiAt = -99, wide = {}, wideAt = -99, WORDS = { crystal = 1, cristal = 1, cristai = 1, hand = 2, mao = 2 }, VERBS = {},
     SPOTS = { function() return Move.side * 3 end, function() return Vector3.new(0, 3, 0) end, function() return Move.side * 1.5 end, function() return Move.side * 5 + Vector3.new(0, 1, 0) end } }
 
 for w in string.gmatch("break destroy shatter smash hit strike attack quebre quebrem quebrar destrua destruam destruir bata batam bater ataque ataquem atacar acerte acertem acertar", "%S+") do Shell.VERBS[w] = true end
 
--- "CRISTAL", "Soul Crystals": 1; "Hit the hand!", "BoneHand_L": 2; "Crystalized Blood" e frases longas: nada.
+-- "CRISTAL", "Soul Crystals": e cristal. "Crystalized Blood", frases longas e o que fala de mao: nao.
 function Shell.kind(text)
     local rank, n = nil, 0
     for w in string.gmatch(Logic.key(text), "%S+") do rank, n = rank or Shell.WORDS[w], n + 1 end
-    return n <= (rank == 2 and 8 or 4) and rank or nil
+    return rank == 1 and n <= 4 and 1 or nil
 end
-function Shell.isHand(name)
-    local low = string.lower(name)
-    return string.find(low, "hand", 1, true) ~= nil and not string.find(low, "handle", 1, true) or Shell.kind(name) == 2
-end
--- O que um texto pede: 1 cristal, 2 mao. Com verbo vale o que vem depois dele ("The hands are up! Break the crystals"). loose: aviso da tela, que pode vir sem
+-- O mesmo para nome de objeto: "SoulCrystal_2".
+function Shell.named(inst) return Shell.kind((string.gsub(string.gsub(inst.Name, "(%l)(%u)", "%1 %2"), "[%d_]+", " "))) end
+-- 1 se o texto pede para quebrar os cristais. Pedido de bater na mao nao vale nada. Com verbo vale o que vem depois dele ("The hands are up! Break the crystals"). loose: aviso da tela, que pode vir sem
 -- verbo ("Crystals 1/4"); a placa "CRISTAL" em cima do cristal esta sempre la e nao e pedido.
 function Shell.ask(text, loose)
     if #text > 140 then return nil end
@@ -5560,10 +5579,10 @@ function Shell.ask(text, loose)
         local rank = Shell.WORDS[w]
         n, first, after, verb = n + 1, first or rank, after or verb and rank or nil, verb or Shell.VERBS[w] == true
     end
-    if after and n <= 16 then return after end
-    if not loose or not first or n > (first == 2 and 8 or 12) then return nil end
+    if after and n <= 16 then return after == 1 and 1 or nil end
+    if not loose or first ~= 1 or n > 12 then return nil end
     local low = Logic.fold(text)
-    if first == 1 and not (string.find(low, "crystals", 1, true) or string.find(low, "cristais", 1, true) or string.find(low, "%d%s*/%s*%d")) then return nil end
+    if not (string.find(low, "crystals", 1, true) or string.find(low, "cristais", 1, true) or string.find(low, "%d%s*/%s*%d")) then return nil end
     return first
 end
 -- Onde o alvo esta: a peca, ou o Bone/Attachment que a placa ou o esqueleto apontam.
@@ -5571,13 +5590,6 @@ function Shell.pos(c)
     if not c.spot then return c.part.Position end
     local ok, cf = pcall(function() return c.spot.TransformedWorldCFrame end) -- so Bone tem: a posicao com a animacao
     return ok and typeof(cf) == "CFrame" and cf.Position or c.spot.WorldPosition
-end
-
--- "Demon Bone Arm" e parente de "Demon Bone Boss"; outro boss igual a ele nao e.
-function Shell.kin(name, boss)
-    local a, b = Logic.key(name), " " .. Logic.key(boss) .. " "
-    for w in string.gmatch(a, "%S+") do if w ~= "boss" and #w > 3 and string.find(b, " " .. w .. " ", 1, true) then return " " .. a .. " " ~= b end end
-    return false
 end
 
 -- Vida guardada num atributo do proprio objeto, ou no Humanoid dele.
@@ -5606,19 +5618,19 @@ function Shell.alive(c)
     return not hp or hp > 0
 end
 
--- Tudo o que se destroi perto do boss. wide: procura tambem objetos com vida que nao dizem o que sao.
+-- Tudo o que se destroi perto do boss, menos as maos dele. wide: procura tambem objetos com vida que nao dizem o que sao (no Demon Bone Boss, so com nome de cristal).
 function Shell.find(target, wide, sheet)
     local now, at, body, out, used, shared = os.clock(), target.root.Position, target.model, {}, {}, {}
     local function add(part, rank, name, gui, spot)
         local key = spot or part
-        if not part or not part:IsA("BasePart") or used[key] or key == target.root then return end
+        if not part or not part:IsA("BasePart") or used[key] or key == target.root or World.limb(part.Name) or spot and World.limb(spot.Name) then return end
         local c = { part = part, key = key, rank = rank, name = name, gui = gui, spot = spot, solid = not spot and part.Transparency < 1 }
         local pos = Shell.pos(c)
         if (pos - at).Magnitude > Shell.RANGE then return end
-        for _, o in ipairs(rank == 2 and out or {}) do if o.rank == 2 and (Shell.pos(o) - pos).Magnitude < 6 then return end end -- a peca e a caixa de acerto da mesma mao
         local model = part:FindFirstAncestorOfClass("Model")
         if model and World.isPlayer(model) then return end
         if model and (body == model or body:IsDescendantOf(model)) then model = nil end
+        if model and World.limb(model.Name) then return end
         if model then shared[model] = (shared[model] or 0) + 1 end
         used[key], c.model = true, model
         table.insert(out, c)
@@ -5643,19 +5655,15 @@ function Shell.find(target, wide, sheet)
                     if i.ask == 1 and on:IsDescendantOf(body) then i.rank = nil end -- pedido escrito em cima do boss: ele nao e o cristal
                     Shell.info[gui] = i
                 end
-                if i.ask and gui.Enabled and ((World.partPos(on) or at) - at).Magnitude < Shell.RANGE then Shell.hear(sheet, i.ask, i.text, gui:GetFullName()) end
+                if i.ask and gui.Enabled and ((World.partPos(on) or at) - at).Magnitude < Shell.RANGE then Shell.hear(sheet, i.text, gui:GetFullName()) end
                 if i.rank and gui.Enabled then add(on:IsA("Model") and World.rootOf(on) or on, i.rank, i.text, gui, spot) end
             end
         end
     end
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        local rank = model and model ~= body and model:IsA("Model") and hum.Health > 0 and (Shell.kind(model.Name) or wide and Shell.kin(model.Name, body.Name) and 2)
+        local rank = model and model ~= body and model:IsA("Model") and hum.Health > 0 and Shell.named(model)
         if rank and not shared[model] then add(World.rootOf(model), rank, model.Name) end -- o que ja veio pela placa nao entra de novo
-    end
-    for _, d in ipairs(body:GetDescendants()) do
-        if d:IsA("BasePart") then if Shell.isHand(d.Name) then add(d, 2, d.Name) end
-        elseif d:IsA("Bone") and Shell.isHand(d.Name) then add(d:FindFirstAncestorWhichIsA("BasePart") or target.root, 2, d.Name, nil, d) end
     end
     if wide then
         if now - Shell.wideAt > 3 then
@@ -5666,6 +5674,7 @@ function Shell.find(target, wide, sheet)
                 for _ = 1, 3 do
                     if owner == nil or owner == workspace or owner == body or body:IsDescendantOf(owner) then break end
                     local hp = Shell.vital(owner)
+                    if sheet.bone then hp = Shell.named(owner) and (hp or 1) end
                     if hp then
                         local mob = owner:IsA("Model") and owner:FindFirstChildOfClass("Humanoid") ~= nil
                         if hp > 0 and not mob and owner:GetAttribute("MiningOre") == nil and not p:IsDescendantOf(body) then table.insert(Shell.wide, { p, owner.Name }) end
@@ -5685,14 +5694,14 @@ function Shell.find(target, wide, sheet)
     return out
 end
 
--- Ele deitou? A cabeca (ou a peca mais alta) desceu mais de um terco da altura dele. So para bosses grandes; deitado e sem perder vida por 10 s, nao era isso.
+-- Ele deitou? A cabeca (ou a peca mais alta, menos no Demon Bone Boss, em que ela pode ser uma mao erguida) desceu mais de um terco da altura dele. So para bosses grandes; deitado e sem perder vida por 10 s, nao era isso.
 function Shell.lying(target, sheet)
     if not sheet.top or not sheet.top.Parent then
         local head, high, low
         for _, d in ipairs(target.model:GetDescendants()) do
             if d:IsA("BasePart") and d.Transparency < 1 then
                 if not head and Logic.key(d.Name) == "head" then head = d end
-                if not high or d.Position.Y > high.Position.Y then high = d end
+                if not sheet.bone and not World.limb(d.Name) and (not high or d.Position.Y > high.Position.Y) then high = d end
                 if not low or d.Position.Y < low then low = d.Position.Y end
             end
         end
@@ -5708,14 +5717,15 @@ function Shell.lying(target, sheet)
 end
 
 -- Um pedido visto agora. at: quando apareceu; till: ate quando vale depois de sumir da tela.
-function Shell.hear(sheet, rank, text, where, flat)
+function Shell.hear(sheet, text, where)
     local now, key = os.clock(), string.gsub(text, "%d+", "N")
     local a = sheet.asks[key]
     if not a or now - a.seen > 2 then
-        a = { rank = rank, text = text, at = now, flat = flat }
+        a = { text = text, at = now }
         sheet.asks[key], sheet.shy = a, true
-        if rank == 1 then sheet.gemsOff = nil; table.clear(Shell.bad) end -- o que nao quebrava antes do pedido pode quebrar agora
-        Shell.note("aviso " .. key, ("aviso na tela: '%s' em %s (%s)"):format(text, where, rank == 1 and "cristal" or "mao"))
+        sheet.gemsOff = nil
+        table.clear(Shell.bad) -- o que nao quebrava antes do pedido pode quebrar agora
+        Shell.note("aviso " .. key, ("aviso na tela: '%s' em %s"):format(text, where))
     end
     a.seen, a.till = now, now + Shell.HOLD
 end
@@ -5753,7 +5763,7 @@ function Shell.listen(target, sheet)
             local flat, chat = t:FindFirstAncestorOfClass("BillboardGui") == nil, t:FindFirstAncestorOfClass("ScrollingFrame") ~= nil -- conversa dos jogadores
             i = { raw = raw, rank = not chat and Shell.ask(text, flat) or nil, line = i and i.line }
             sheet.labels[t] = i
-            if i.rank then Shell.hear(sheet, i.rank, text, Screen.path(t), flat) end
+            if i.rank then Shell.hear(sheet, text, Screen.path(t)) end
             if first then sheet.base[key] = true
             elseif sheet.shy and flat and not chat and #text <= 140 and not sheet.base[key] and not Shell.calm[key] and string.find(key, "%a%a%a") then
                 sheet.base[key] = true
@@ -5769,8 +5779,6 @@ function Shell.listen(target, sheet)
     end
 end
 
--- A tela (e nao a placa em cima da mao) esta pedindo a mao agora.
-function Shell.slap(want) return want ~= nil and want.rank == 2 and want.flat and os.clock() - want.seen < 1.5 end
 -- O cristal de pe mais perto, e se ha algum. Nao vale por um tempo depois de um que nao perdeu a barra.
 function Shell.standing(sheet, from)
     local now, best, bestD, any = os.clock(), nil, nil, false
@@ -5785,29 +5793,27 @@ function Shell.standing(sheet, from)
     return best, any
 end
 
--- No que bater agora em vez do corpo; nil se o boss esta perdendo vida ou deitado, ou se e hora de experimentar o corpo. Cristal de pe ou pedido na tela: cada
--- cristal, e depois o corpo. Senao uma volta: cada mao que esta embaixo (a que tem aviso primeiro), depois o corpo por uns segundos.
+-- O que quebrar agora em vez de bater no corpo; nil se o boss esta perdendo vida ou deitado, ou se nao ha cristal de pe. Cristal de pe ou pedido na tela: cada
+-- cristal, e depois o corpo. As maos nunca entram.
 function Shell.due(target, sheet)
     local now = os.clock()
     local quiet = now - (sheet.fellAt or sheet.at)
     local open = sheet.fellAt and quiet < 3 or not sheet.fellAt and not sheet.shy and quiet < 4
     if sheet.shy or not open then Shell.listen(target, sheet) end
     local want = Shell.wanted(sheet)
-    local gems = want ~= nil and want.rank == 1
-    if open and not gems or Shell.lying(target, sheet) and not (gems and want.at > sheet.lieAt) then return nil end
-    local probing = now - sheet.probeAt < Shell.PROBE and not (want and want.rank == 2 and now - want.at < 2)
-    if probing and not gems then return nil end
+    if open and not want or Shell.lying(target, sheet) and not (want and want.at > sheet.lieAt) then return nil end
+    if now < sheet.probeAt and not want then return nil end
     if now - Shell.at > 0.5 or Shell.owner ~= target.model then
-        local many = #Shell.list > 0 and Shell.owner == target.model
-        Shell.at, Shell.owner, Shell.list = now, target.model, Shell.find(target, quiet > (many and Shell.LATE or 12) or gems and sheet.bare, sheet)
-        if #Shell.list == 0 and (quiet > 12 or gems) and not sheet.told then sheet.told = true; Shell.survey(target) end
+        Shell.at, Shell.owner, Shell.list = now, target.model, Shell.find(target, quiet > 12 or want and sheet.bare, sheet)
+        if #Shell.list == 0 and (quiet > 12 or want) and not sheet.told then sheet.told = true; Shell.survey(target) end
     end
     local _, _, root = World.character()
-    local low, hands, best, bestD = math.huge, 0, nil, nil
-    if gems then
+    if not root then return nil end
+    local best, bestD = nil, nil
+    if want then
         local any = false
-        for _, c in ipairs(root and Shell.list or {}) do
-            if (c.rank == 1 or c.rank == 3 and sheet.bare) and Shell.alive(c) then
+        for _, c in ipairs(Shell.list) do
+            if (c.rank == 1 or sheet.bare) and Shell.alive(c) then
                 local d = (Shell.pos(c) - root.Position).Magnitude
                 any = true
                 if (Shell.bad[c.key] or 0) <= now and (not best or d < bestD) then best, bestD = c, d end
@@ -5816,29 +5822,17 @@ function Shell.due(target, sheet)
         want.had = want.had or any
         sheet.bare = not want.had -- pediu e nenhum tem placa: na proxima leitura vale qualquer objeto com vida
         if best then want.over = nil; return best end
-        if want.had and not any and not want.over then want.over, sheet.probeAt = true, now + 2; return nil end -- acabaram: o corpo primeiro
-        if open or probing then return nil end
-    elseif root and not Shell.slap(want) then
+        if want.had and not any and not want.over then want.over, sheet.probeAt = true, now + 5; return nil end -- acabaram: o corpo primeiro
+        if open or now < sheet.probeAt then return nil end
+    else
         local c, any = Shell.standing(sheet, root.Position)
         if c then sheet.gemming = true; return c end
-        if sheet.gemming and not any then sheet.gemming, sheet.probeAt = nil, now + 2; return nil end -- quebrou todos: agora o corpo
+        if sheet.gemming and not any then sheet.gemming, sheet.probeAt = nil, now + 5; return nil end -- quebrou todos: agora o corpo
     end
-    for _, c in ipairs(root and Shell.list or {}) do
-        if c.rank == 2 and Shell.alive(c) then low, hands = math.min(low, Shell.pos(c).Y), hands + 1 end
-    end
-    for _, c in ipairs(hands > 0 and Shell.list or {}) do
-        local pos = Shell.pos(c)
-        if c.rank == 2 and not sheet.slapped[c.key] and (c.gui or pos.Y <= low + 6) and Shell.alive(c) then
-            local d = (pos - root.Position).Magnitude + (c.gui and 0 or 1000)
-            if not best or d < bestD then best, bestD = c, d end
-        end
-    end
-    if best then return best end
-    if next(sheet.slapped) then table.clear(sheet.slapped); sheet.probeAt = now end
-    if quiet < (hands > 0 and Shell.LATE or 12) then return nil end
-    for _, c in ipairs(root and Shell.list or {}) do
+    if quiet < 12 then return nil end
+    for _, c in ipairs(Shell.list) do
         local d = (Shell.pos(c) - root.Position).Magnitude
-        if c.rank ~= 2 and (Shell.bad[c.key] or 0) <= now and (not best or d < bestD) and Shell.alive(c) then best, bestD = c, d end
+        if c.rank == 3 and (Shell.bad[c.key] or 0) <= now and (not best or d < bestD) and Shell.alive(c) then best, bestD = c, d end
     end
     return best
 end
@@ -5858,7 +5852,7 @@ function Shell.describe(inst)
 end
 -- O boss nao perde vida e o hub nao achou nada para quebrar: guarda o que ha em volta, para o relatorio.
 function Shell.survey(target)
-    local texts, hands = {}, {}
+    local texts, parts = {}, {}
     for _, set in ipairs({ World.boards, Shell.guis }) do
         for gui in pairs(set) do
             local on = gui.Adornee or gui.Parent
@@ -5867,35 +5861,27 @@ function Shell.survey(target)
             if part and part:IsA("BasePart") and label and #texts < 8 and (part.Position - target.root.Position).Magnitude < 250 then table.insert(texts, ("'%s' em %s"):format(string.sub(label.Text, 1, 30), on:GetFullName())) end
         end
     end
-    for _, d in ipairs(target.model:GetDescendants()) do if d:IsA("BasePart") and #hands < 12 then table.insert(hands, d.Name) end end
-    Shell.note("em volta", ("%s nao perde vida e nao achei o que quebrar | placas perto: %s | partes dele: %s"):format(target.model.Name, #texts > 0 and table.concat(texts, " ; ") or "nenhuma", table.concat(hands, ", ")))
+    for _, d in ipairs(target.model:GetDescendants()) do if d:IsA("BasePart") and #parts < 12 then table.insert(parts, d.Name) end end
+    Shell.note("em volta", ("%s nao perde vida e nao achei o que quebrar | placas perto: %s | partes dele: %s"):format(target.model.Name, #texts > 0 and table.concat(texts, " ; ") or "nenhuma", table.concat(parts, ", ")))
 end
 
--- Voa ate o alvo e bate nele. Mao: por HAND segundos (mais, se ela tem aviso), ate ela subir, sumir, ou o boss deitar ou perder vida. O resto: ate quebrar.
--- Um pedido novo na tela por outro alvo larga este na hora.
--- Devolve true se mudou alguma coisa.
+-- Voa ate o cristal, ou outra protecao, e bate ate quebrar. Devolve true se mudou alguma coisa.
 function Shell.smash(on, c, target, sheet)
-    local status, boss, hand = State.status, target.model.Name, c.rank == 2
-    State.status = hand and "Batendo na mão do " .. boss or ("Quebrando %s que protege %s"):format(c.rank == 1 and "o cristal" or c.name, boss)
+    local status, boss = State.status, target.model.Name
+    State.status = ("Quebrando %s que protege %s"):format(c.rank == 1 and "o cristal" or c.name, boss)
     local first, bar0 = Shell.left(c)
-    local hp, bar, spot, swings, nextHit, life = first, bar0, 1, 0, 0, target.hum.Health
-    local began, lastFall, arrived, startY, why = os.clock(), os.clock(), nil, nil, nil
-    local where, wait, moved = Shell.describe(c.spot or c.model or c.part), hand and 2.5 or (first or bar0) and 3 or 6, false
+    local hp, bar, spot, swings, nextHit = first, bar0, 1, 0, 0
+    local began, lastFall, arrived, why = os.clock(), os.clock(), nil, nil
+    local where, wait, moved = Shell.describe(c.spot or c.model or c.part), (first or bar0) and 3 or 6, false
     local proxy = c.spot and Shell.proxy()
     local part = proxy or c.part
-    local asked, turned, lookAt = Shell.wanted(sheet), false, os.clock() + 1
+    local asked = Shell.wanted(sheet)
     Broom.dismount()
     while on() do
         Shell.listen(target, sheet)
-        local want = Shell.wanted(sheet)
-        if want and want.at > began and (want.rank == 2) ~= hand and (want.rank == 1 or want.flat) then why, turned = "o jogo pediu " .. (hand and "os cristais" or "a mao"), true; break end
-        if not Shell.alive(c) then why = hand and "sumiu" or "quebrou"; break end
+        if not Shell.alive(c) then why = "quebrou"; break end
         local char, _, root = World.character()
         if not char or Act.busy then break end
-        if hand and os.clock() >= lookAt and not Shell.slap(want) then
-            lookAt, Shell.list = os.clock() + 1, Shell.find(target, false, sheet)
-            if Shell.standing(sheet, root.Position) then why, turned = "tem cristal de pe", true; break end
-        end
         Combat.draw(char)
         local pos = Shell.pos(c)
         if proxy then proxy.CFrame = CFrame.new(pos) end
@@ -5907,7 +5893,7 @@ function Shell.smash(on, c, target, sheet)
         Move.combat, Move.offset, Move.upright = true, Shell.SPOTS[spot](), false
         local dist = (pos - root.Position).Magnitude
         if dist <= Move.offset.Magnitude + 3 then
-            if not arrived then arrived, lastFall, startY = os.clock(), os.clock(), pos.Y end
+            if not arrived then arrived, lastFall = os.clock(), os.clock() end
             if os.clock() >= nextHit then
                 nextHit, swings = os.clock() + CONFIG.Combat.Interval, swings + 1
                 Combat.hit({ root = part })
@@ -5919,39 +5905,29 @@ function Shell.smash(on, c, target, sheet)
         if now and hp and now < hp or size and bar and size < bar - 1e-4 then lastFall, moved = os.clock(), true end
         hp, bar = now, size
         if State.bossFight and State.bossFight.model == target.model then State.bossFight.at = os.clock() end
-        if hand then
-            if target.hum.Health < life then why = "o boss perdeu vida"; break end
-            if Shell.lying(target, sheet) then why = "ele deitou"; break end
-            if arrived and Shell.pos(c).Y > startY + 8 then why = "a mao subiu"; break end
-            if arrived and os.clock() - arrived > (c.gui and 20 or Shell.HAND) then break end
-        end
         if os.clock() - lastFall > (arrived and wait or 20) then
-            if not arrived or spot == #Shell.SPOTS and not hand then break end
-            spot, lastFall = spot % #Shell.SPOTS + 1, os.clock()
+            if not arrived or spot == #Shell.SPOTS then break end
+            spot, lastFall = spot + 1, os.clock()
         end
     end
     local here = on() and World.character() ~= nil
-    local good = here and (why ~= nil and why ~= "a mao subiu" and not turned or moved)
-    if why == "quebrou" and here then
+    if why and here then
         Shell.broken += 1
-        if asked and asked.rank == 1 then asked.till = os.clock() + Shell.HOLD end
-    elseif here and not hand and not turned then
+        if c.rank == 1 then Shell.known[boss] = true end
+        if asked then asked.till = os.clock() + Shell.HOLD end
+    elseif here then
         Shell.bad[c.key] = os.clock() + 30
-        if c.rank == 1 and not moved and not (asked and asked.rank == 1) then -- este nao quebra agora: vai nas maos, e tenta de novo mais tarde
+        if c.rank == 1 and not moved and not asked then -- este nao quebra agora: bate no corpo, e tenta de novo mais tarde
             sheet.gemTries = (sheet.gemTries or 0) + 1
             sheet.gemsOff, sheet.gemming = os.clock() + 25 * sheet.gemTries, nil
         end
     end
-    if hand and not turned then
-        sheet.slapped[c.key] = true
-        if good then Shell.known[boss] = true end
-    end
-    Shell.note(c.name .. (why or ""), ("%s: '%s' %s em %.0f s, %d golpes, posicao %d | vida %s para %s, barra %s para %s | altura %.0f, boss %.0f | pedido: %s | %s"):format(boss, c.name, why or "nada mudou", os.clock() - began, swings, spot,
-        tostring(first), tostring(hp), tostring(bar0), tostring(bar), startY or -1, sheet.body.Position.Y, asked and (asked.rank == 1 and "cristal" or "mao") or "nenhum", where))
+    Shell.note(c.name .. (why or ""), ("%s: '%s' %s em %.0f s, %d golpes, posicao %d | vida %s para %s, barra %s para %s | pedido: %s | %s"):format(boss, c.name, why or "nada mudou", os.clock() - began, swings, spot,
+        tostring(first), tostring(hp), tostring(bar0), tostring(bar), asked and "cristal" or "nenhum", where))
     if proxy then proxy:Destroy() end
     Shell.at, State.status, Move.combat = -99, status, false
     Move.stop()
-    return good
+    return here and (why ~= nil or moved)
 end
 -- Peca invisivel, so deste cliente, para o voo seguir um ponto do esqueleto.
 function Shell.proxy()
@@ -5997,8 +5973,9 @@ function Combat.sheet(target, f, step, dist, reach)
 end
 function Combat.newSheet(target)
     local ok, size = pcall(function() return target.model:GetExtentsSize() end)
+    local bone = Logic.hasWords(target.model.Name, "demon bone")
     return { hp = target.hum.Health, first = target.hum.Health, max = target.hum.MaxHealth, lost = 0, falls = 0, near = 0, far = 0, close = math.huge, readAt = -99, attrs = {}, turns = {},
-        around = {}, crowd = 0, ids = {}, at = os.clock(), body = target.root, partAt = -99, probeAt = -99, slapped = {}, asks = {}, labels = {}, smashed = 0, lies = 0, shy = Shell.known[target.model.Name] or Logic.hasWords(target.model.Name, "demon bone"), hits = Combat.hits, swings = Combat.clicks, size = ok and typeof(size) == "Vector3" and size or nil }
+        around = {}, crowd = 0, ids = {}, at = os.clock(), body = target.root, partAt = -99, probeAt = -99, asks = {}, labels = {}, smashed = 0, lies = 0, bone = bone, shy = Shell.known[target.model.Name] or bone, hits = Combat.hits, swings = Combat.clicks, size = ok and typeof(size) == "Vector3" and size or nil }
 end
 function Combat.sheetText(f)
     local turns, ids, around = {}, {}, {}
@@ -6007,8 +5984,8 @@ function Combat.sheetText(f)
     for name in pairs(f.around) do if #around < 5 then table.insert(around, name) end end
     table.sort(turns)
     table.sort(ids)
-    return ("bateu %d vez(es) em mao ou protecao, deitou %d vez(es)%s | vida %d para %d de %d, baixou %d vez(es), %d no total | %d acertos em %d golpes | no alcance %d s, fora %d s, mais perto %.1f studs | tamanho %s | posicoes %s | mudou nele: %s | em volta: %s"):format(
-        f.smashed, f.lies, f.works and ", apanhou em " .. f.works or "", f.first, f.hp, f.max, f.falls, f.lost, Combat.hits - f.hits, Combat.clicks - f.swings, f.near, f.far, f.close < 1e5 and f.close or -1,
+    return ("corpo %s | bateu %d vez(es) em cristal ou protecao, deitou %d vez(es)%s | vida %d para %d de %d, baixou %d vez(es), %d no total | %d acertos em %d golpes | no alcance %d s, fora %d s, mais perto %.1f studs | tamanho %s | posicoes %s | mudou nele: %s | em volta: %s"):format(
+        f.body.Name, f.smashed, f.lies, f.works and ", apanhou em " .. f.works or "", f.first, f.hp, f.max, f.falls, f.lost, Combat.hits - f.hits, Combat.clicks - f.swings, f.near, f.far, f.close < 1e5 and f.close or -1,
         f.size and ("%dx%dx%d"):format(f.size.X, f.size.Y, f.size.Z) or "?", table.concat(ids, " "), #turns > 0 and string.sub(table.concat(turns, " "), 1, 260) or "nada",
         f.crowd > 0 and f.crowd .. " (" .. table.concat(around, ", ") .. ")" or "ninguem")
 end
@@ -6044,8 +6021,9 @@ function Combat.fight(target, maxTime, alive, probe)
             started, lastHit, last, lastLife, farSince = started + os.clock() - before, os.clock(), os.clock(), nil, nil
             continue
         end
+        if sheet and sheet.bone then State.bony = os.clock() end
         local shell = sheet and Shell.due(target, sheet)
-        if shell then -- o corpo nao perde vida: as maos vem primeiro
+        if shell then -- os cristais vem primeiro
             if Shell.smash(function() return alive() and target.hum.Health > 0 and target.model.Parent ~= nil end, shell, target, sheet) then started = os.clock() end
             sheet.smashed, attacked = sheet.smashed + 1, true
             lastHit, last, lastLife, farSince = os.clock(), os.clock(), nil, nil
@@ -7167,7 +7145,7 @@ function Hunt.fight(w, on)
         Farm.loot(pos)
     elseif result == "tempo" or result == "imune" then
         if w.more then State.skipMob[m.model] = os.clock() + 60 -- outro com o mesmo nome por perto: pode ser aquele
-        else Hunt.pause(r, Hunt.AWAY, sheet and sheet.smashed > 0 and "bati nas mãos e ele não perdeu vida" or "não perdeu vida em " .. Logic.formatTime(Hunt.DRY), m.hum) end
+        else Hunt.pause(r, Hunt.AWAY, sheet and sheet.smashed > 0 and "bati nos cristais e ele não perdeu vida" or "não perdeu vida em " .. Logic.formatTime(Hunt.DRY), m.hum) end
     end
     if result == "abate" and took < 60 or took < 3 then
         table.insert(Hunt.log, ("%s: %s em %d s"):format(label, result, took))
@@ -8440,7 +8418,7 @@ function Foe.around(from, dist)
     local out, ward = {}, State.ward
     for hum in pairs(World.humanoids) do
         local model = hum.Parent
-        if model and model:IsA("Model") and hum.Health > 0 and model ~= LocalPlayer.Character then
+        if model and model:IsA("Model") and hum.Health > 0 and model ~= LocalPlayer.Character and not World.paw(model) then
             local root = World.rootOf(model)
             local d = root and (root.Position - from).Magnitude
             if d and d <= dist and not (ward and os.clock() - ward.at < 120 and Logic.hasWords(ward.text, model.Name)) then

@@ -307,11 +307,14 @@ check("o primeiro nao apanha: vai no outro do mesmo nome", ok and k("Bandit") <=
 W.mobs[fake] = nil
 fake:Destroy()
 
--- 8c) o Demon Bone Boss como o Pedro explicou: as maos caem no chao, cada uma com um aviso; batendo nas duas ele deita, e so deitado perde vida. Ha cristais em
--- volta, com a placa "CRISTAL" do print; desde a v54 eles vem primeiro, a pedido dele. Inventado: medidas, golpes por mao, tempos e o texto do aviso
+-- 8c) o Demon Bone Boss: as maos caem no chao, cada uma com um aviso, e desde a v55 o hub nunca vai nelas, a pedido do Pedro; so nos cristais com a placa "CRISTAL"
+-- do print dele, e depois no corpo. Inventado: medidas, tempos, o texto do aviso da mao e que sem os cristais a bolha cai
 local Shell = T.Shell
-check("nomes: o que e cristal ou mao", Shell.kind("CRISTAL") == 1 and Shell.kind("Soul Crystals") == 1 and Shell.isHand("BoneHand_L") and Shell.isHand("Mão") and not Shell.isHand("Handle")
-    and Shell.kind("HIT THE HAND!") == 2 and Shell.kind("Bata na mão!") == 2 and Shell.kind("1% Crystalized Blood") == nil and Shell.kind("Beast Tamer") == nil)
+check("nomes: o que e cristal", Shell.kind("CRISTAL") == 1 and Shell.kind("Soul Crystals") == 1 and Shell.named({ Name = "SoulCrystal_2" }) == 1 and Shell.named({ Name = "Thing" }) == nil and Shell.kind("HIT THE HAND!") == nil and Shell.kind("Bata na mão!") == nil
+    and Shell.kind("1% Crystalized Blood") == nil and Shell.kind("Beast Tamer") == nil)
+local limb = T.World.limb
+check("nomes: o que e mao ou braco", limb("LeftHand") and limb("BoneHand_L") and limb("bonehand") and limb("Mão") and limb("Right Arm") and limb("LeftUpperArm") and limb("Arm_R") and limb("Fist1")
+    and not limb("Handle") and not limb("Armor") and not limb("Demon Bone Boss") and not limb("Head") and not limb("Charm") and not limb("Crystal"))
 local gems, G = {}, { broken = 0, gem = 0, hand = 0, order = {}, wasted = 0, falls = 0 }
 local function gem(pos)
     local part = newPart("Part", pos, workspace)
@@ -320,7 +323,7 @@ local function gem(pos)
     table.insert(gems, { part = part, bar = bar, hp = 60 })
 end
 local function ring() for _, o in ipairs({ { 45, 45 }, { -45, 45 }, { 45, -45 }, { -45, -45 } }) do gem(bone + Vector3.new(o[1], 8, o[2])) end end
-local giant, head, hands
+local giant, hands
 local swing = W.damage
 W.damage = function(m)
     if m == giant and (G.open == false or G.open == nil and #gems > 0) then G.wasted += 1; return end
@@ -341,13 +344,7 @@ local function strike(center)
         end
     end
     for _, h in ipairs(hands or {}) do
-        if h.down and (h.part.Position - center).Magnitude < 6 then
-            h.left -= 1
-            G.hand += 1
-            G.handAt = G.handAt or SIM.time
-            if h.left == 0 and not G.lift then h.lift() end
-            return true
-        end
+        if h.down and (h.part.Position - center).Magnitude < 6 then G.hand += 1; return true end
     end
 end
 W.onAttack = function()
@@ -358,79 +355,91 @@ end
 -- o gigante: corpo no alto, cabeca e duas maos; both: as duas caem juntas e sem aviso
 local function colossus(hp, both)
     giant = spawnBoss("Demon Bone Boss", bone + Vector3.new(0, 14, 0), hp, { panel = "Demon Bone Boss" })
-    head = newPart("Head", bone + Vector3.new(0, 30, 0), giant)
+    if not G.bald then newPart("Head", bone + Vector3.new(0, 30, 0), giant) end
     newPart("Feet", bone, giant)
     G.open, hands = false, {}
-    local me = giant
     for i, name in ipairs({ "LeftHand", "RightHand" }) do
         local x = i == 1 and 24 or -24
         local h = { name = name, part = newPart(name, bone + Vector3.new(x, 26, 10), giant) }
         function h.fall()
-            h.down, h.left = true, 12
+            h.down = true
             h.part.CFrame = CFrame.new(bone + Vector3.new(x, 1, 10))
             if not both then
                 local gui, l = Instance.new("BillboardGui"), Instance.new("TextLabel")
                 l.Text, l.Parent, gui.Parent, h.gui = "HIT THE HAND!", gui, h.part, gui
             end
         end
-        function h.lift()
-            h.down = false
-            table.insert(G.order, name)
-            if h.gui then h.gui:Destroy() end
-            h.part.CFrame = CFrame.new(bone + Vector3.new(x, 26, 10))
-            local other = hands[3 - i]
-            if not both and i == 1 then task.delay(3, function() if me.Parent then other.fall() end end) return end
-            if other.down then return end
-            G.open, G.falls = true, G.falls + 1 -- as duas: deita por 12 s
-            table.insert(G.order, "deitou")
-            head.CFrame = CFrame.new(bone + Vector3.new(20, 2, 0))
-            task.delay(12, function()
-                if not me.Parent or giant ~= me then return end
-                G.open = false
-                head.CFrame = CFrame.new(bone + Vector3.new(0, 30, 0))
-                hands[1].fall()
-                if both then hands[2].fall() end
-            end)
-        end
         hands[i] = h
     end
-    task.delay(4, function() hands[1].fall(); if both then hands[2].fall() end end)
+    local me, mine = giant, hands
+    task.delay(4, function() mine[1].fall(); if both then mine[2].fall() end end)
+    task.spawn(function() -- o hub nunca pode seguir uma mao
+        while giant == me and me.Parent do
+            local on = T.Move.follow
+            if on and limb(on.Name) then G.chased = on.Name end
+            for _, h in ipairs(mine) do if h.down then G.near = math.min(G.near or 1e9, (root().Position - h.part.Position).Magnitude) end end
+            task.wait()
+        end
+    end)
 end
 local function finish()
     local n = k("Demon Bone Boss") + 1
     local ok, took = until_(240, function() return k("Demon Bone Boss") == n end)
-    return ok, took, ("%s | golpes na bolha %d, nas maos %d, em cristal %d | %s | %s"):format(tostring(took), G.wasted, G.hand, G.gem, table.concat(G.order, ","), S.status)
+    return ok, took, ("%s | golpes na bolha %d, nas maos %d, em cristal %d | seguiu %s, mao mais perto %.0f | %s"):format(tostring(took), G.wasted, G.hand, G.gem, tostring(G.chased), G.near or -1, S.status)
 end
 panels["Demon Bone Boss"].alive()
+G.lift = true -- sem os cristais a bolha cai
 ring()
 colossus(700)
 n = k("Bandit")
 local say
 ok, took, say = finish()
-check("quebra os cristais, bate em cada mao que cai, espera ele deitar e mata", ok and G.broken == 4 and G.falls >= 2 and table.concat(G.order, ",", 1, 3) == "LeftHand,RightHand,deitou", say)
+local function clean() return G.hand == 0 and G.chased == nil and (G.near or 99) > 8 end -- passa perto a caminho dos cristais
+check("quebra os cristais e mata, sem ir em mao nenhuma", ok and G.broken == 4 and G.hit - G.opened < 6 and clean(), say)
 check("sem ir para a missao", k("Bandit") == n, say)
 rep = H.Report()
-check("relatorio: em que mao bateu e o que houve", string.find(rep, "protecao: [^\n]*'HIT THE HAND!' a mao subiu") ~= nil and string.find(rep, "LeftHand", 1, true) ~= nil, string.match(rep, "protecao[^\n]+"))
-G.order, G.hand, G.wasted = {}, 0, 0
+check("relatorio: os cristais que quebrou, e nada de mao", string.find(rep, "protecao: [^\n]*'CRISTAL' quebrou") ~= nil and string.find(rep, "'HIT THE HAND!' ", 1, true) == nil, string.match(rep, "protecao[^\n]+"))
+-- sem cristal de pe e com as duas maos no chao: fica no corpo. bald: sem peca "Head", a mais alta do modelo e uma mao, que depois cai
+G.wasted, G.bald = 0, true
 panels["Demon Bone Boss"].alive()
 colossus(300, true)
+until_(60, function() return dist(bone) < 60 end)
+runSim(45)
+check("so as maos no chao: continua batendo no corpo", G.wasted > 40 and clean() and Hunt.cur == "Demon Bone Boss", ("golpes na bolha %d, nas maos %d, seguiu %s, mao mais perto %.0f | %s"):format(G.wasted, G.hand, tostring(G.chased), G.near or -1, S.status))
+G.open = true
 ok, took, say = finish()
-check("as duas no chao e sem aviso: bate numa e depois na outra", ok, say)
--- os cristais de pe nao quebram agora: nao insiste, e as maos resolvem
-G.order, G.hand, G.wasted, G.gem, G.hard = {}, 0, 0, 0, true
+check("e mata assim que ele perde vida", ok and took < 60 and clean(), say)
+G.bald = nil
+-- os cristais de pe nao quebram agora: vai no corpo, e volta neles mais tarde
+G.wasted, G.gem, G.broken, G.hard = 0, 0, 0, true
 panels["Demon Bone Boss"].alive()
 ring()
 colossus(300, true)
-ok, took = until_(60, function() return G.hand > 0 end)
-check("cristal que nao perde a barra: larga e vai nas maos", ok and G.gem > 0 and took < 40, took .. " | cristal " .. G.gem)
-ok, took, say = finish()
-check("e mata pelas maos", ok, say)
+ok, took = until_(60, function() return G.wasted > 5 and G.gem > 0 end)
+check("cristal que nao perde a barra: larga e bate no corpo", ok and clean(), took .. " | cristal " .. G.gem .. " | corpo " .. G.wasted)
 G.hard = nil
+ok, took, say = finish()
+check("tenta os cristais de novo, quebra e mata", ok and G.broken == 4 and clean(), say)
+-- a mao como peca principal, e a mao como um mob a parte
+local torso, fake = newPart("Rib", bone, workspace), Instance.new("Model")
+torso.Parent = nil
+newPart("LeftHand", bone, fake)
+torso.Size, torso.Parent = Vector3.new(9, 9, 9), fake
+check("peca principal: nunca a mao", T.World.rootOf(fake) == torso, tostring(T.World.rootOf(fake)))
+fake:Destroy()
+local paw = spawnBoss("Demon Bone Hand", bone, 100, {})
+local seen = false
+for _, m in ipairs(T.World.hostiles(bone, 100)) do seen = seen or m.model == paw end
+for _, m in ipairs(T.Foe.around(bone, 100)) do seen = seen or m.model == paw end
+check("mao feita como mob: nao e alvo nem revida nela", not seen and #T.World.mobs({ "Demon Bone Hand" }, bone, 100) == 0)
+W.mobs[paw] = nil
+paw:Destroy()
+G.lift = nil
 
 -- 8d) relatado em 26/12/2026: as vezes o jogo pede na tela para quebrar os cristais, e ai a bolha so cai sem eles. Inventado: o texto e quanto tempo ele fica
 check("o aviso do print dele", Shell.ask("Quebre os cristais da alma • 0/4", true) == 1 and Shell.ask("Break the Soul Crystals • 3/4", true) == 1 and Shell.ask("Quebre os cristais da alma • 4/4", true) == nil)
-check("pedido na tela: cristal, mao ou nada", Shell.ask("Break the Soul Crystals", true) == 1 and Shell.ask("DESTRUA OS CRISTAIS PARA QUEBRAR O ESCUDO!", true) == 1 and Shell.ask("Crystals: 1/4", true) == 1
-    and Shell.ask("The hands are up! Break the crystals", true) == 1 and Shell.ask("The crystals are gone, hit the hand!", true) == 2 and Shell.ask("Bata na mão!", true) == 2
+check("pedido na tela: cristal ou nada", Shell.ask("Break the Soul Crystals", true) == 1 and Shell.ask("DESTRUA OS CRISTAIS PARA QUEBRAR O ESCUDO!", true) == 1 and Shell.ask("Crystals: 1/4", true) == 1
+    and Shell.ask("The hands are up! Break the crystals", true) == 1 and Shell.ask("The crystals are gone, hit the hand!", true) == nil and Shell.ask("Bata na mão!", true) == nil
     and Shell.ask("CRISTAL") == nil and Shell.ask("Fire Crystal", true) == nil and Shell.ask("1% Crystalized Blood", true) == nil and Shell.ask("Defeat Demon Bone Boss 0/1", true) == nil)
 local function notice(text, seconds)
     local l = ui("TextLabel", hud, text, true)
@@ -440,7 +449,7 @@ end
 local function plead(hp, text, seconds, wait, locked) -- locked: antes do pedido os cristais nao quebram
     for _, g in ipairs(gems) do g.part:Destroy() end
     gems = {}
-    G.order, G.hand, G.gem, G.broken, G.wasted, G.first, G.asked, G.handAt = {}, 0, 0, 0, 0, nil, nil, nil
+    G.hand, G.gem, G.broken, G.wasted, G.first, G.asked, G.near = 0, 0, 0, 0, nil, nil, nil
     panels["Demon Bone Boss"].alive()
     ring()
     colossus(hp, true)
@@ -450,7 +459,7 @@ local function plead(hp, text, seconds, wait, locked) -- locked: antes do pedido
     task.spawn(function()
         repeat task.wait() until dist(bone) < 60 or giant ~= me
         task.wait(wait)
-        G.asked, G.label, G.before, G.hard = SIM.time, notice(text, seconds), G.hand, nil
+        G.asked, G.label, G.before, G.hard = SIM.time, notice(text, seconds), G.wasted, nil
     end)
 end
 plead(300, "Quebre os cristais da alma • 0/4", nil, 1)
@@ -459,24 +468,19 @@ check("pediu os cristais: vai neles na hora", ok and G.first - G.asked < 5, ("%s
 ok, took, say = finish()
 G.label:Destroy()
 check("quebra os quatro, bate no corpo e mata", ok and G.broken == 4 and G.opened ~= nil and G.hit - G.opened < 6, say .. " | " .. tostring(G.hit and G.hit - G.opened))
-check("sem voltar para a mao enquanto o jogo pede cristal", G.hand == G.before, say)
+check("sem ir em mao nenhuma", clean(), say)
 plead(300, "<b>Destrua os <font color=\"#ff0000\">cristais</font></b> para quebrar o escudo", 2, 24, true)
 ok, took, say = finish()
-check("ja batia na mao e o aviso so ficou 2 s: larga a mao e quebra os quatro", ok and G.before > 0 and G.first - G.asked < 5 and G.broken == 4 and G.hand <= G.before + 4, say .. " | " .. tostring(G.first and G.first - G.asked))
+check("ja batia no corpo e o aviso so ficou 2 s: larga e quebra os quatro", ok and G.before > 0 and G.first - G.asked < 5 and G.broken == 4 and clean(), say .. " | " .. tostring(G.first and G.first - G.asked))
 rep = H.Report()
 check("relatorio: o aviso e o pedido", string.find(rep, "aviso na tela: 'Destrua os cristais para quebrar o escudo' em GameUI.", 1, true) ~= nil and string.find(rep, "pedido: cristal", 1, true) ~= nil
     and string.find(rep, "textos novos na tela nessas lutas: [^\n]*Quebre os cristais da alma • 0/4[^\n]*Destrua os cristais") ~= nil, string.match(rep, "protecao.-\nMortes"))
--- pede cristal e, no meio, pede a mao: o aviso mais novo manda
+-- pede cristal e, no meio, pede a mao: ignora
 plead(300, "Break the crystals", 3, 1)
 until_(60, function() return G.gem > 0 end)
-local swap = SIM.time
 notice("HIT THE HAND!", 3)
-G.handAt = nil
-ok = until_(20, function() return G.handAt ~= nil end)
-check("aviso novo no meio: troca para a mao", ok and G.handAt - swap < 5 and G.broken == 0, ("%s | quebrou %d"):format(tostring(G.handAt and G.handAt - swap), G.broken))
-notice("Break the crystals", 3)
 ok, took, say = finish()
-check("e volta para os cristais no proximo aviso", ok and G.broken == 4, say)
+check("aviso para bater na mao no meio: ignora e quebra os quatro", ok and G.broken == 4 and clean(), say)
 -- print dele: "indo ate Demon Bone Boss" com o personagem ja encostado no corpo. Inventado: a bolha segura quem chega perto do centro, e o aviso ja esta la
 root().CFrame = CFrame.new(Vector3.new(0, 3, 0))
 methods.GetExtentsSize = function(self) return self == giant and Vector3.new(60, 40, 50) or nil end
@@ -516,12 +520,19 @@ methods.GetPartBoundsInRadius = function(self, pos, r)
 end
 panels["Demon Bone Boss"].alive()
 local seal = Instance.new("Model")
-seal.Name, seal.Parent = "Seal", workspace
+seal.Name, seal.Parent = "SoulCrystal2", workspace
+local odd = Instance.new("Model") -- objeto com vida que nao diz que e cristal: pode ser a mao
+odd.Name, odd.Parent = "Thing", workspace
+odd:SetAttribute("Health", 50)
+local lump = newPart("Lump", bone + Vector3.new(0, 4, 20), odd)
+G.lump = nil
+task.spawn(function() while lump.Parent do if T.Move.follow == lump then G.lump = true end task.wait() end end)
 seal:SetAttribute("Health", 50)
 gems = { { part = newPart("Core", bone + Vector3.new(0, 4, 50), seal), bar = {}, hp = 50 } }
 giant = spawnBoss("Demon Bone Boss", bone, 200, { panel = "Demon Bone Boss" })
 ok, took, say = finish()
-check("sem mao nem placa: acha pela vida do objeto", ok and #gems == 0, say)
+check("cristal sem placa: acha pelo nome do objeto, e nao vai no que nao diz o que e", ok and #gems == 0 and G.lump == nil, say)
+odd:Destroy()
 
 -- nada adianta: larga e diz por que
 G.hard = true
@@ -532,7 +543,7 @@ giant = spawnBoss("Demon Bone Boss", bone, 200, { panel = "Demon Bone Boss" })
 newPart("LeftHand", bone + Vector3.new(10, 0, 0), giant)
 until_(60, function() return Hunt.cur == "Demon Bone Boss" and dist(bone) < 60 end)
 ok, took = until_(260, function() return Hunt.cur == nil end)
-check("nada adianta: larga e diz por que", ok and string.find(Hunt.line(), "mas bati nas mãos e ele não perdeu vida. Volto nele em", 1, true) ~= nil, tostring(took) .. " | " .. Hunt.line())
+check("nada adianta: larga e diz por que", ok and string.find(Hunt.line(), "mas bati nos cristais e ele não perdeu vida. Volto nele em", 1, true) ~= nil, tostring(took) .. " | " .. Hunt.line())
 for _, g in ipairs(gems) do g.part:Destroy() end
 gems = {}
 W.mobs[giant] = nil
